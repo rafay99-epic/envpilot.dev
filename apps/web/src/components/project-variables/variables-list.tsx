@@ -105,7 +105,7 @@ export function VariablesList({
                   canEdit={
                     shared
                       ? shared.canEdit ||
-                        canEditOnlyHere(variable.ownOverlaps, {
+                        canEditOnlyHere(shared, variable.ownOverlaps, {
                           canCreate: canCreateVariable,
                           canUpdate: canUpdateVariable,
                         })

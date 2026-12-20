@@ -53,6 +53,7 @@ function shared(id: string, key: string, environments: string[]): SharedRow {
       { _id: B, name: "Crisp" },
     ],
     overriddenHere: false,
+    canRevert: true,
     canEdit: true,
     canDelete: true,
   };
@@ -210,18 +211,34 @@ describe("mergeSharedRows with several shared rows for one key", () => {
 });
 
 describe("ownValueEnvironments", () => {
+  const sharedEnvs = { environments: ["development", "production"] };
+
   it("keeps the own row's environments outside the shared row", () => {
     expect(
       ownValueEnvironments(
         ["development", "production"],
-        ["development", "production"],
-        ["production", "staging"]
+        { ...sharedEnvs, overriddenHere: true },
+        [["production", "staging"]]
       )
     ).toEqual(["development", "production", "staging"]);
   });
 
   it("is just the picked ones when there is no own row", () => {
-    expect(ownValueEnvironments(["development"], ["development"], [])).toEqual([
+    expect(
+      ownValueEnvironments(
+        ["development"],
+        { ...sharedEnvs, overriddenHere: false },
+        []
+      )
+    ).toEqual(["development"]);
+  });
+
+  it("leaves an own row off the loaded page to the server", () => {
+    const row = { ...sharedEnvs, overriddenHere: true };
+    expect(
+      ownValueEnvironments(["development", "production"], row, [])
+    ).toBeUndefined();
+    expect(ownValueEnvironments(["development"], row, [])).toEqual([
       "development",
     ]);
   });
@@ -274,15 +291,31 @@ describe("rotationChange", () => {
 });
 
 describe("canEditOnlyHere", () => {
+  const rights = { canCreate: true, canUpdate: false };
+
   it("needs update when this project already has its own value", () => {
-    const rights = { canCreate: true, canUpdate: false };
-    expect(canEditOnlyHere([["production"]], rights)).toBe(false);
-    expect(canEditOnlyHere([], rights)).toBe(true);
+    expect(
+      canEditOnlyHere({ overriddenHere: false }, [["production"]], rights)
+    ).toBe(false);
+    expect(canEditOnlyHere({ overriddenHere: false }, [], rights)).toBe(true);
   });
 
-  it("needs create when it does not", () => {
+  it("trusts the server flag when the own row is not loaded", () => {
+    expect(canEditOnlyHere({ overriddenHere: true }, [], rights)).toBe(false);
     expect(
-      canEditOnlyHere(undefined, { canCreate: false, canUpdate: true })
+      canEditOnlyHere({ overriddenHere: true }, undefined, {
+        canCreate: false,
+        canUpdate: true,
+      })
+    ).toBe(true);
+  });
+
+  it("needs create when it has none", () => {
+    expect(
+      canEditOnlyHere({ overriddenHere: false }, undefined, {
+        canCreate: false,
+        canUpdate: true,
+      })
     ).toBe(false);
   });
 });

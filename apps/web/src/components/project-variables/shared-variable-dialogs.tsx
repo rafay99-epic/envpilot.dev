@@ -24,6 +24,7 @@ import {
 import {
   otherSharingProjects,
   canEditOnlyHere,
+  hasOwnValue,
   ownValueEnvironments,
   reachWithout,
   rotationChange,
@@ -156,8 +157,8 @@ export function SharedVariableEditDialog({
             scope === "this"
               ? ownValueEnvironments(
                   data.environments,
-                  row.environments,
-                  variable?.ownOverlaps?.[0] ?? []
+                  row,
+                  variable?.ownOverlaps
                 )
               : data.environments,
           description: data.description,
@@ -249,7 +250,7 @@ export function SharedVariableEditDialog({
               {
                 value: "this",
                 label: `Only ${projectName}`,
-                disabled: !canEditOnlyHere(variable?.ownOverlaps, {
+                disabled: !canEditOnlyHere(row, variable?.ownOverlaps, {
                   canCreate: canCreateVariable,
                   canUpdate: canUpdateVariable,
                 }),
@@ -292,9 +293,9 @@ function saveSummary(
 /**
  * Why "Only this project" cannot save, or null. The server writes one own
  * row, so a key this project splits across several own rows for these
- * environments has to be edited row by row. An own value without a new one
- * starts from the shared value, which only someone who may reveal it here
- * can copy.
+ * environments has to be edited row by row. A NEW own value without a new
+ * one starts from the shared value, which only someone who may reveal it
+ * here can copy; an existing own value keeps its own.
  */
 function ownValueProblem(
   row: SharedRow,
@@ -305,7 +306,7 @@ function ownValueProblem(
   if (ownOverlaps.length > 1) {
     return `${projectName} already has ${ownOverlaps.length} own values for ${row.key} in these environments. Edit those rows directly.`;
   }
-  if (data.value === "" && !row.canReveal) {
+  if (data.value === "" && !row.canReveal && !hasOwnValue(row, ownOverlaps)) {
     return `Enter a value to give ${projectName} its own.`;
   }
   return null;

@@ -161,15 +161,28 @@ export function rotationChange(
 }
 
 /**
+ * Whether this project already has its own value for a shared row's key.
+ * The server's `overriddenHere` is exact; the loaded list page may not hold
+ * the own row, so it only adds detail when it does.
+ */
+export function hasOwnValue(
+  row: Pick<SharedRow, "overriddenHere">,
+  ownOverlaps: readonly string[][] | undefined
+): boolean {
+  return row.overriddenHere || (ownOverlaps?.length ?? 0) > 0;
+}
+
+/**
  * Whether "Only this project" is open to the caller: it updates the
  * project's existing own value when there is one (update right), else
  * creates one (create right).
  */
 export function canEditOnlyHere(
+  row: Pick<SharedRow, "overriddenHere">,
   ownOverlaps: readonly string[][] | undefined,
   rights: { canCreate: boolean; canUpdate: boolean }
 ): boolean {
-  return (ownOverlaps?.length ?? 0) > 0 ? rights.canUpdate : rights.canCreate;
+  return hasOwnValue(row, ownOverlaps) ? rights.canUpdate : rights.canCreate;
 }
 
 /** "A", "A and B", "A, B and C". */
@@ -227,16 +240,24 @@ export function mergeSharedRows<T extends ListableRow>(
 /**
  * Environments for "Only this project": the ones picked in the drawer, plus
  * any this project's own value already has outside the shared row, so the
- * own row never loses an environment the edit was not about.
+ * own row never loses an environment the edit was not about. When the own
+ * row exists but is not on the loaded page, its environments are left to
+ * the server (undefined) unless the user changed the picked set.
  */
 export function ownValueEnvironments(
   picked: readonly string[],
-  sharedEnvironments: readonly string[],
-  ownEnvironments: readonly string[]
-): string[] {
-  const taken = new Set([...sharedEnvironments, ...picked]);
-  const kept = ownEnvironments.filter((env) => !taken.has(env));
-  return [...picked, ...kept];
+  row: Pick<SharedRow, "environments" | "overriddenHere">,
+  ownOverlaps: readonly string[][] | undefined
+): string[] | undefined {
+  const own = ownOverlaps?.[0];
+  if (own) {
+    const taken = new Set([...row.environments, ...picked]);
+    return [...picked, ...own.filter((env) => !taken.has(env))];
+  }
+  if (row.overriddenHere && sameMembers(picked, row.environments)) {
+    return undefined;
+  }
+  return [...picked];
 }
 
 /**
