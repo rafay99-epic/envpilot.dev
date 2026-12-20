@@ -325,7 +325,7 @@ jobs:
           base=""
           if [ "$EVENT" = "pull_request" ]; then
             base="origin/$BASE_REF"
-          elif [ "$EVENT" = "push" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+          elif [ "$EVENT" = "push" ] && git merge-base --is-ancestor "$BEFORE" HEAD 2>/dev/null; then
             base="$BEFORE"
           fi
 
