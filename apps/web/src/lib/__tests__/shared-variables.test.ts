@@ -1,0 +1,208 @@
+// Shared variables v2: the project-wins resolver rule and the uniqueness
+// rule, tested against the backend source (resolved via the @convex alias).
+import { describe, expect, it } from "vitest";
+
+import {
+  assertNoDuplicatePairs,
+  mergeOwnAndShared,
+} from "@convex/features/variables/resolve";
+import { findEnvironmentConflicts } from "@convex/features/variables/helpers";
+import type { Doc, Id } from "@convex/_generated/dataModel";
+
+const HOLDER = "holder" as Id<"projects">;
+const PROJECT = "projectA" as Id<"projects">;
+
+function row(
+  id: string,
+  key: string,
+  environments: string[],
+  extra: Partial<Doc<"environmentVariables">> = {}
+): Doc<"environmentVariables"> {
+  return {
+    _id: id as Id<"environmentVariables">,
+    _creationTime: 0,
+    key,
+    vaultRef: `ref-${id}`,
+    environments,
+    projectId: PROJECT,
+    isSensitive: false,
+    createdBy: "user" as Id<"users">,
+    lastModifiedBy: "user" as Id<"users">,
+    version: 1,
+    createdAt: 0,
+    updatedAt: 0,
+    ...extra,
+  };
+}
+
+const holder = { holderId: HOLDER, name: "Shared variables" };
+
+describe("mergeOwnAndShared", () => {
+  it("returns shared rows untouched when the project has no own value", () => {
+    const shared = row("s1", "API_URL", ["development", "production"], {
+      projectId: HOLDER,
+    });
+    const merged = mergeOwnAndShared([], [shared], holder);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].environments).toEqual(["development", "production"]);
+    expect(merged[0].source).toEqual({ kind: "shared", ...holder });
+  });
+
+  it("lets the project's own value win, environment by environment", () => {
+    const own = row("o1", "API_URL", ["production"]);
+    const shared = row("s1", "API_URL", ["development", "production"], {
+      projectId: HOLDER,
+    });
+    const merged = mergeOwnAndShared([own], [shared], holder);
+
+    const ownRow = merged.find((r) => r._id === own._id)!;
+    const sharedRow = merged.find((r) => r._id === shared._id)!;
+    expect(ownRow.overridesShared).toBe(true);
+    expect(sharedRow.environments).toEqual(["development"]);
+    expect(() => assertNoDuplicatePairs(merged)).not.toThrow();
+  });
+
+  it("drops a shared row entirely when own rows cover all its environments", () => {
+    const merged = mergeOwnAndShared(
+      [
+        row("o1", "API_URL", ["development"]),
+        row("o2", "API_URL", ["production"]),
+      ],
+      [
+        row("s1", "API_URL", ["development", "production"], {
+          projectId: HOLDER,
+        }),
+      ],
+      holder
+    );
+    expect(merged.map((r) => r._id)).toEqual(["o1", "o2"]);
+    expect(merged.every((r) => r.overridesShared)).toBe(true);
+  });
+
+  it("does not flag own rows of other keys or other environments", () => {
+    const merged = mergeOwnAndShared(
+      [row("o1", "API_URL", ["staging"]), row("o2", "OTHER", ["production"])],
+      [row("s1", "API_URL", ["production"], { projectId: HOLDER })],
+      holder
+    );
+    expect(merged.find((r) => r._id === "o1")!.overridesShared).toBeUndefined();
+    expect(merged.find((r) => r._id === "o2")!.overridesShared).toBeUndefined();
+    expect(merged.find((r) => r._id === "s1")!.environments).toEqual([
+      "production",
+    ]);
+  });
+
+  it("still refuses two shared rows claiming one pair", () => {
+    const merged = mergeOwnAndShared(
+      [],
+      [
+        row("s1", "API_URL", ["production"], { projectId: HOLDER }),
+        row("s2", "API_URL", ["production"], { projectId: HOLDER }),
+      ],
+      holder
+    );
+    expect(() => assertNoDuplicatePairs(merged)).toThrow(/two variables/);
+  });
+});
+
+/** Just enough of ctx.db for findEnvironmentConflicts' indexed key read. */
+function fakeCtx(
+  rows: Doc<"environmentVariables">[],
+  projects: Record<string, { kind?: "workspace" }>
+) {
+  return {
+    db: {
+      get: async (id: string) =>
+        projects[id] ? { _id: id, ...projects[id] } : null,
+      query: () => ({
+        withIndex: (
+          _index: string,
+          range: (q: {
+            eq: (field: string, value: unknown) => unknown;
+          }) => unknown
+        ) => {
+          const wanted: Record<string, unknown> = {};
+          const q = {
+            eq: (field: string, value: unknown) => {
+              wanted[field] = value;
+              return q;
+            },
+          };
+          range(q);
+          return {
+            collect: async () =>
+              rows.filter((r) =>
+                Object.entries(wanted).every(
+                  ([field, value]) =>
+                    (r as Record<string, unknown>)[field] === value
+                )
+              ),
+          };
+        },
+      }),
+    },
+  } as unknown as Parameters<typeof findEnvironmentConflicts>[0];
+}
+
+describe("findEnvironmentConflicts", () => {
+  const projects = { [PROJECT]: {}, [HOLDER]: { kind: "workspace" as const } };
+
+  it("does not treat a shared row as a clash for an own write", async () => {
+    const ctx = fakeCtx(
+      [row("s1", "API_URL", ["production"], { projectId: HOLDER })],
+      projects
+    );
+    await expect(
+      findEnvironmentConflicts(ctx, {
+        projectId: PROJECT,
+        key: "API_URL",
+        environments: ["production"],
+      })
+    ).resolves.toEqual([]);
+  });
+
+  it("does not treat an own row as a clash for a shared write", async () => {
+    const ctx = fakeCtx([row("o1", "API_URL", ["production"])], projects);
+    await expect(
+      findEnvironmentConflicts(ctx, {
+        projectId: HOLDER,
+        key: "API_URL",
+        environments: ["production"],
+      })
+    ).resolves.toEqual([]);
+  });
+
+  it("refuses two shared rows with overlapping environments, whatever their reach", async () => {
+    const ctx = fakeCtx(
+      [
+        row("s1", "API_URL", ["staging", "production"], {
+          projectId: HOLDER,
+          appliesTo: ["projectB" as Id<"projects">],
+        }),
+      ],
+      projects
+    );
+    await expect(
+      findEnvironmentConflicts(ctx, {
+        projectId: HOLDER,
+        key: "API_URL",
+        environments: ["production"],
+      })
+    ).resolves.toEqual([
+      { source: { kind: "shared" }, environments: ["production"] },
+    ]);
+  });
+
+  it("keeps own rows unique among themselves", async () => {
+    const ctx = fakeCtx([row("o1", "API_URL", ["production"])], projects);
+    await expect(
+      findEnvironmentConflicts(ctx, {
+        projectId: PROJECT,
+        key: "API_URL",
+        environments: ["development", "production"],
+      })
+    ).resolves.toEqual([
+      { source: { kind: "self" }, environments: ["production"] },
+    ]);
+  });
+});

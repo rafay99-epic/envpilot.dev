@@ -19,17 +19,20 @@ import {
   normalizeOrgRole,
 } from "../../lib/authz";
 import {
-  protectedEnvironmentsIn,
+  protectedEnvironmentsFor,
   touchedEnvironments,
 } from "../../lib/protection";
 import {
   allowlistPayload,
   applyChangeRequest,
+  parseVariablePayload,
   payloadEnvironments,
+  payloadReach,
   payloadTargetVersion,
 } from "./apply";
 import {
   assertCouldWriteDirectly,
+  requestReaches,
   type ChangeKind,
   type ResourceType,
 } from "./authorize";
@@ -322,6 +325,12 @@ async function fileChangeRequest(
     throw new ConvexError("A create request cannot name a target");
   }
 
+  // A shared row's reach is part of what the proposal writes.
+  const proposedReach =
+    args.resourceType === "variable"
+      ? payloadReach(ctx, parseVariablePayload(payload).reach)
+      : undefined;
+
   const { target, currentEnvironments } = await assertCouldWriteDirectly(
     ctx,
     actor._id,
@@ -331,6 +340,7 @@ async function fileChangeRequest(
       kind: args.kind,
       targetId,
       targetVersion: payloadTargetVersion(payload),
+      reach: proposedReach,
     }
   );
 
@@ -362,7 +372,16 @@ async function fileChangeRequest(
 
   // A change request exists only to unblock a protected write. Anything
   // else belongs on the direct path, where it is applied immediately.
-  const protectedEnvs = protectedEnvironmentsIn(project, environments);
+  const holderRow =
+    target && "key" in target && target.projectId === project._id
+      ? target
+      : null;
+  const protectedEnvs = await protectedEnvironmentsFor(
+    ctx,
+    project,
+    environments,
+    requestReaches(holderRow, proposedReach)
+  );
   if (protectedEnvs.length === 0) {
     throw new ConvexError(
       "This change does not touch a protected environment — make it directly"

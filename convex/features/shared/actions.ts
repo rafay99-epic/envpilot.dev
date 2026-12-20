@@ -1,0 +1,403 @@
+import { v } from "convex/values";
+import { action, type ActionCtx } from "../../_generated/server";
+import { api, internal } from "../../_generated/api";
+import type { Id } from "../../_generated/dataModel";
+import { computeValueHash } from "../vault/hashes";
+import {
+  reachValidator,
+  toReach,
+  type Clash,
+  type SharePlan,
+  type SharedRowForProject,
+} from "./queries";
+
+/**
+ * Shared-variable writes that touch the vault. Values travel in, never out:
+ * same/different verdicts are computed here from keyed hashes (or, for rows
+ * written before hashes existed, by reading the vault server side).
+ *
+ * Order in every write: all checks (`_plan`), then the vault write, then the
+ * mutation that re-checks and persists. A failure after the vault write
+ * deletes the new secret, so a refused write never orphans one.
+ */
+
+type Verdict = "same" | "different";
+
+const writeResult = v.union(
+  v.object({ variableId: v.id("environmentVariables") }),
+  v.object({ requested: v.literal(true), requestId: v.id("changeRequests") })
+);
+type WriteResult =
+  | { variableId: Id<"environmentVariables"> }
+  | { requested: true; requestId: Id<"changeRequests"> };
+
+/** Plaintext equality for one stored value, by hash when both sides have one. */
+async function sameValue(
+  ctx: Pick<ActionCtx, "runAction">,
+  source: { hash: string | null; read: () => Promise<string | null> },
+  clash: Clash
+): Promise<boolean> {
+  if (source.hash !== null && clash.hash !== null) {
+    return source.hash === clash.hash;
+  }
+  const [mine, theirs] = await Promise.all([
+    source.read(),
+    ctx
+      .runAction(internal.features.vault.vault.readSecret, {
+        vaultRef: clash.vaultRef,
+      })
+      .catch(() => null),
+  ]);
+  return mine !== null && theirs !== null && mine === theirs;
+}
+
+/**
+ * "same" only when the own row covers nothing the shared row does not and
+ * holds the same value. Anything else is "different" and stays an own value
+ * unless the caller chose to replace it.
+ */
+async function verdicts(
+  ctx: Pick<ActionCtx, "runAction">,
+  plan: SharePlan,
+  value: string | undefined
+): Promise<Map<Id<"environmentVariables">, Verdict>> {
+  const hash =
+    value !== undefined
+      ? await computeValueHash(plan.organizationId, value)
+      : (plan.source?.hash ?? null);
+  let cached: Promise<string | null> | undefined;
+  const read = () =>
+    (cached ??=
+      value !== undefined
+        ? Promise.resolve(value)
+        : plan.source
+          ? ctx
+              .runAction(internal.features.vault.vault.readSecret, {
+                vaultRef: plan.source.vaultRef,
+              })
+              .catch(() => null)
+          : Promise.resolve(null));
+
+  const out = new Map<Id<"environmentVariables">, Verdict>();
+  for (const clash of plan.clashes) {
+    const covered = clash.environments.every((env) =>
+      plan.environments.includes(env)
+    );
+    const same =
+      covered &&
+      (value !== undefined || plan.source !== null) &&
+      (await sameValue(ctx, { hash, read }, clash));
+    out.set(clash.variableId, same ? "same" : "different");
+  }
+  return out;
+}
+
+/**
+ * The own copies a shared write replaces: same-value copies always, and
+ * different ones unless their project is in `keepTheirs`. A copy that also
+ * covers environments outside the shared row is never trashed; it stays an
+ * own value for every environment it has.
+ */
+function copiesToTrash(
+  plan: SharePlan,
+  byVariable: Map<Id<"environmentVariables">, Verdict>,
+  keepTheirs: readonly Id<"projects">[]
+): Id<"environmentVariables">[] {
+  return plan.clashes
+    .filter((clash) =>
+      clash.environments.every((env) => plan.environments.includes(env))
+    )
+    .filter(
+      (clash) =>
+        byVariable.get(clash.variableId) === "same" ||
+        !keepTheirs.includes(clash.projectId)
+    )
+    .map((clash) => clash.variableId);
+}
+
+/**
+ * Projects that already hold their own value for this key in these
+ * environments, with whether it matches. Pass the typed `value` for a new
+ * shared variable, or `variableId` when making an existing one shared.
+ */
+export const checkClashes = action({
+  args: {
+    projectId: v.id("projects"),
+    key: v.string(),
+    environments: v.array(v.string()),
+    reach: reachValidator,
+    value: v.optional(v.string()),
+    variableId: v.optional(v.id("environmentVariables")),
+  },
+  returns: v.array(
+    v.object({
+      projectId: v.id("projects"),
+      name: v.string(),
+      verdict: v.union(v.literal("same"), v.literal("different")),
+    })
+  ),
+  handler: async (
+    ctx,
+    args
+  ): Promise<
+    { projectId: Id<"projects">; name: string; verdict: Verdict }[]
+  > => {
+    const plan: SharePlan = await ctx.runQuery(
+      internal.features.shared.queries._plan,
+      {
+        mode: "check",
+        projectId: args.projectId,
+        key: args.key,
+        environments: args.environments,
+        reach: args.reach,
+        variableId: args.variableId,
+      }
+    );
+    const byVariable = await verdicts(ctx, plan, args.value);
+    // One line per project: "different" wins when it holds several rows.
+    const byProject = new Map<
+      Id<"projects">,
+      { projectId: Id<"projects">; name: string; verdict: Verdict }
+    >();
+    for (const clash of plan.clashes) {
+      const verdict = byVariable.get(clash.variableId) ?? "different";
+      const seen = byProject.get(clash.projectId);
+      if (seen && seen.verdict === "different") continue;
+      byProject.set(clash.projectId, {
+        projectId: clash.projectId,
+        name: clash.name,
+        verdict,
+      });
+    }
+    return [...byProject.values()];
+  },
+});
+
+/** Create a variable shared by several projects (or all of them). */
+export const create = action({
+  args: {
+    projectId: v.id("projects"),
+    key: v.string(),
+    value: v.string(),
+    environments: v.array(v.string()),
+    description: v.optional(v.string()),
+    isSensitive: v.optional(v.boolean()),
+    reach: reachValidator,
+    keepTheirs: v.array(v.id("projects")),
+  },
+  returns: writeResult,
+  handler: async (ctx, args): Promise<WriteResult> => {
+    const plan: SharePlan = await ctx.runQuery(
+      internal.features.shared.queries._plan,
+      {
+        mode: "create",
+        projectId: args.projectId,
+        key: args.key,
+        environments: args.environments,
+        description: args.description,
+        reach: args.reach,
+      }
+    );
+    const trashIds = copiesToTrash(
+      plan,
+      await verdicts(ctx, plan, args.value),
+      args.keepTheirs
+    );
+    const holderId: Id<"projects"> = await ctx.runMutation(
+      internal.features.shared.mutations._ensureHolder,
+      { organizationId: plan.organizationId }
+    );
+
+    const vault = await ctx.runAction(
+      internal.features.vault.vault.createSecret,
+      {
+        name: args.key,
+        value: args.value,
+        organizationId: plan.organizationId,
+        projectId: holderId,
+      }
+    );
+    const dropSecret = () =>
+      ctx
+        .runAction(internal.features.vault.vault.deleteSecret, {
+          vaultRef: vault.id,
+        })
+        .catch(() => {});
+
+    try {
+      if (plan.protectedEnvironments.length > 0) {
+        const requestId: Id<"changeRequests"> = await ctx.runMutation(
+          internal.features.changeRequests.mutations.createStaged,
+          {
+            projectId: holderId,
+            resourceType: "variable",
+            kind: "create",
+            environments: args.environments,
+            payload: JSON.stringify({
+              key: args.key,
+              description: args.description,
+              environments: args.environments,
+              isSensitive: args.isSensitive ?? false,
+              reach: toReach(args.reach),
+              duplicateIds: trashIds,
+            }),
+            vaultRef: vault.id,
+            label: args.key,
+            source: "web",
+          }
+        );
+        return { requested: true, requestId };
+      }
+      const variableId: Id<"environmentVariables"> = await ctx.runMutation(
+        internal.features.shared.mutations._create,
+        {
+          holderId,
+          key: args.key,
+          vaultRef: vault.id,
+          environments: args.environments,
+          description: args.description,
+          isSensitive: args.isSensitive,
+          reach: args.reach,
+          trashIds,
+        }
+      );
+      return { variableId };
+    } catch (error) {
+      await dropSecret();
+      throw error;
+    }
+  },
+});
+
+/**
+ * Turn an existing own variable into a shared one. The row itself moves, so
+ * its value, history and grants come with it.
+ */
+export const makeShared = action({
+  args: {
+    variableId: v.id("environmentVariables"),
+    reach: reachValidator,
+    keepTheirs: v.array(v.id("projects")),
+  },
+  returns: writeResult,
+  handler: async (ctx, args): Promise<WriteResult> => {
+    const plan: SharePlan = await ctx.runQuery(
+      internal.features.shared.queries._plan,
+      { mode: "share", variableId: args.variableId, reach: args.reach }
+    );
+    const trashIds = copiesToTrash(
+      plan,
+      await verdicts(ctx, plan, undefined),
+      args.keepTheirs
+    );
+    const holderId: Id<"projects"> = await ctx.runMutation(
+      internal.features.shared.mutations._ensureHolder,
+      { organizationId: plan.organizationId }
+    );
+
+    if (plan.protectedEnvironments.length > 0) {
+      const requestId: Id<"changeRequests"> = await ctx.runMutation(
+        internal.features.changeRequests.mutations.createStaged,
+        {
+          projectId: holderId,
+          resourceType: "variable",
+          kind: "share",
+          targetId: args.variableId,
+          environments: plan.environments,
+          payload: JSON.stringify({
+            key: plan.key,
+            environments: plan.environments,
+            reach: toReach(args.reach),
+            duplicateIds: trashIds,
+          }),
+          label: plan.key,
+          source: "web",
+        }
+      );
+      return { requested: true, requestId };
+    }
+    await ctx.runMutation(internal.features.shared.mutations._makeShared, {
+      holderId,
+      variableId: args.variableId,
+      key: plan.key,
+      reach: args.reach,
+      trashIds,
+    });
+    return { variableId: args.variableId };
+  },
+});
+
+/**
+ * Edit a shared variable from one project. `scope: "all"` edits the shared
+ * row for every project it reaches. `scope: "this"` writes an own value in
+ * `viaProjectId` (creating the override, or updating the existing one) and
+ * leaves the shared row alone; with no new value it starts from the shared
+ * one.
+ */
+export const update = action({
+  args: {
+    variableId: v.id("environmentVariables"),
+    viaProjectId: v.id("projects"),
+    value: v.optional(v.string()),
+    environments: v.optional(v.array(v.string())),
+    description: v.optional(v.string()),
+    isSensitive: v.optional(v.boolean()),
+    scope: v.union(v.literal("all"), v.literal("this")),
+  },
+  returns: writeResult,
+  handler: async (ctx, args): Promise<WriteResult> => {
+    const row: SharedRowForProject = await ctx.runQuery(
+      internal.features.shared.queries._sharedRowFor,
+      { variableId: args.variableId, projectId: args.viaProjectId }
+    );
+
+    if (args.scope === "all") {
+      const result = await ctx.runAction(
+        api.features.variables.values.updateWithValue,
+        {
+          variableId: args.variableId,
+          value: args.value,
+          environments: args.environments,
+          description: args.description,
+          isSensitive: args.isSensitive,
+          source: "web",
+        }
+      );
+      return "requested" in result ? result : { variableId: result._id };
+    }
+
+    if (row.ownVariableId !== null) {
+      const result = await ctx.runAction(
+        api.features.variables.values.updateWithValue,
+        {
+          variableId: row.ownVariableId,
+          value: args.value,
+          environments: args.environments,
+          description: args.description,
+          isSensitive: args.isSensitive,
+          source: "web",
+        }
+      );
+      return "requested" in result ? result : { variableId: result._id };
+    }
+
+    const value =
+      args.value ??
+      (await ctx.runAction(internal.features.vault.vault.readSecret, {
+        vaultRef: row.vaultRef,
+      }));
+    const result = await ctx.runAction(
+      api.features.variables.values.createWithValue,
+      {
+        projectId: args.viaProjectId,
+        key: row.key,
+        value,
+        environments: args.environments ?? row.environments,
+        description: args.description ?? row.description,
+        isSensitive: args.isSensitive ?? row.isSensitive,
+        source: "web",
+      }
+    );
+    return "requested" in result ? result : { variableId: result._id };
+  },
+});

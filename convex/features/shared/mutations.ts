@@ -1,0 +1,248 @@
+import { v, ConvexError } from "convex/values";
+import {
+  internalMutation,
+  mutation,
+  type MutationCtx,
+} from "../../_generated/server";
+import type { Doc, Id } from "../../_generated/dataModel";
+import { requireAuthedUser } from "../../lib/identity";
+import {
+  activeProjectsQuery,
+  appliesToOf,
+  getOrCreateSharedHolder,
+  isSharedHolder,
+  reaches,
+} from "../../lib/projectKind";
+import { createCore, removeCore, updateCore } from "../variables/mutations";
+import { adoptIntoHolderCore, trashOwnCopies } from "./core";
+import { reachValidator, toReach } from "./queries";
+
+/**
+ * Writes on shared variables. Each goes through the variable cores, which
+ * authorize across every project the row reaches and refuse a protected
+ * environment with PROTECTED_ENVIRONMENT; the client files the change
+ * request against `forProject().holderId`, exactly as for a project row.
+ */
+
+async function loadShared(
+  ctx: MutationCtx,
+  variableId: Id<"environmentVariables">
+): Promise<{ row: Doc<"environmentVariables">; holder: Doc<"projects"> }> {
+  const row = await ctx.db.get(variableId);
+  const holder = row ? await ctx.db.get(row.projectId) : null;
+  if (
+    !row ||
+    row.deletedAt !== undefined ||
+    !holder ||
+    !isSharedHolder(holder)
+  ) {
+    throw new ConvexError("Shared variable not found");
+  }
+  return { row, holder };
+}
+
+/** Add or remove projects, or switch to every project. */
+export const setReach = mutation({
+  args: {
+    variableId: v.id("environmentVariables"),
+    reach: reachValidator,
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const actor = await requireAuthedUser(ctx);
+    await loadShared(ctx, args.variableId);
+    await updateCore(ctx, {
+      variableId: args.variableId,
+      reach: toReach(args.reach),
+      updatedBy: actor._id,
+      changeReason: "Changed the projects it reaches",
+    });
+    return null;
+  },
+});
+
+/**
+ * Stop one project reading a shared variable. An every-project row becomes
+ * the explicit list of the others, so projects created later no longer get
+ * it. Removing the last project moves the row to the trash.
+ */
+export const removeFromProject = mutation({
+  args: {
+    variableId: v.id("environmentVariables"),
+    projectId: v.id("projects"),
+  },
+  returns: v.object({ trashed: v.boolean() }),
+  handler: async (ctx, args): Promise<{ trashed: boolean }> => {
+    const actor = await requireAuthedUser(ctx);
+    const { row, holder } = await loadShared(ctx, args.variableId);
+    if (!reaches(row.appliesTo, args.projectId)) {
+      throw new ConvexError("That project does not use this shared variable.");
+    }
+    const current =
+      row.appliesTo ??
+      (await activeProjectsQuery(ctx.db, holder.organizationId).collect()).map(
+        (project) => project._id
+      );
+    const remaining = current.filter((id) => id !== args.projectId);
+    if (remaining.length === 0) {
+      await removeCore(ctx, {
+        variableId: args.variableId,
+        deletedBy: actor._id,
+      });
+      return { trashed: true };
+    }
+    await updateCore(ctx, {
+      variableId: args.variableId,
+      reach: remaining,
+      updatedBy: actor._id,
+      changeReason: "Removed from a project",
+    });
+    return { trashed: false };
+  },
+});
+
+/** Trash a shared variable everywhere. Restore keeps its reach. */
+export const remove = mutation({
+  args: { variableId: v.id("environmentVariables") },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const actor = await requireAuthedUser(ctx);
+    await loadShared(ctx, args.variableId);
+    await removeCore(ctx, {
+      variableId: args.variableId,
+      deletedBy: actor._id,
+    });
+    return null;
+  },
+});
+
+/**
+ * Drop this project's own value for a shared key so the shared value applies
+ * again. An own row that also covers environments the shared row does not
+ * keeps those and only loses the overlap.
+ */
+export const useSharedValue = mutation({
+  args: {
+    projectId: v.id("projects"),
+    variableId: v.id("environmentVariables"),
+  },
+  returns: v.object({ removed: v.number(), narrowed: v.number() }),
+  handler: async (
+    ctx,
+    args
+  ): Promise<{ removed: number; narrowed: number }> => {
+    const actor = await requireAuthedUser(ctx);
+    const { row } = await loadShared(ctx, args.variableId);
+    if (!reaches(row.appliesTo, args.projectId)) {
+      throw new ConvexError("That project does not use this shared variable.");
+    }
+    const own = (
+      await ctx.db
+        .query("environmentVariables")
+        .withIndex("by_project_and_key", (q) =>
+          q.eq("projectId", args.projectId).eq("key", row.key)
+        )
+        .collect()
+    ).filter(
+      (candidate) =>
+        candidate.deletedAt === undefined &&
+        candidate.environments.some((env) => row.environments.includes(env))
+    );
+    let removed = 0;
+    let narrowed = 0;
+    for (const candidate of own) {
+      const kept = candidate.environments.filter(
+        (env) => !row.environments.includes(env)
+      );
+      if (kept.length === 0) {
+        await removeCore(ctx, {
+          variableId: candidate._id,
+          deletedBy: actor._id,
+        });
+        removed++;
+      } else {
+        await updateCore(ctx, {
+          variableId: candidate._id,
+          environments: kept,
+          updatedBy: actor._id,
+          changeReason: "Uses the shared value in the other environments",
+        });
+        narrowed++;
+      }
+    }
+    return { removed, narrowed };
+  },
+});
+
+// ─── Internal: called by actions.ts after its vault work ───────────────────
+
+export const _ensureHolder = internalMutation({
+  args: { organizationId: v.id("organizations") },
+  returns: v.id("projects"),
+  handler: async (ctx, args): Promise<Id<"projects">> => {
+    const actor = await requireAuthedUser(ctx);
+    return (await getOrCreateSharedHolder(ctx, args.organizationId, actor._id))
+      ._id;
+  },
+});
+
+export const _create = internalMutation({
+  args: {
+    holderId: v.id("projects"),
+    key: v.string(),
+    vaultRef: v.string(),
+    environments: v.array(v.string()),
+    description: v.optional(v.string()),
+    isSensitive: v.optional(v.boolean()),
+    reach: reachValidator,
+    trashIds: v.array(v.id("environmentVariables")),
+  },
+  returns: v.id("environmentVariables"),
+  handler: async (ctx, args): Promise<Id<"environmentVariables">> => {
+    const actor = await requireAuthedUser(ctx);
+    const holder = await ctx.db.get(args.holderId);
+    if (!holder || holder.deletedAt || !isSharedHolder(holder)) {
+      throw new ConvexError(
+        "Shared variables are not set up for this project."
+      );
+    }
+    const variableId = await createCore(ctx, {
+      projectId: args.holderId,
+      key: args.key,
+      vaultRef: args.vaultRef,
+      environments: args.environments,
+      description: args.description,
+      isSensitive: args.isSensitive,
+      createdBy: actor._id,
+      appliesTo: appliesToOf(toReach(args.reach)),
+    });
+    await trashOwnCopies(ctx, {
+      ids: args.trashIds,
+      key: args.key,
+      actorId: actor._id,
+    });
+    return variableId;
+  },
+});
+
+export const _makeShared = internalMutation({
+  args: {
+    holderId: v.id("projects"),
+    variableId: v.id("environmentVariables"),
+    key: v.string(),
+    reach: reachValidator,
+    trashIds: v.array(v.id("environmentVariables")),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const actor = await requireAuthedUser(ctx);
+    return adoptIntoHolderCore(ctx, {
+      holderId: args.holderId,
+      survivorId: args.variableId,
+      duplicateIds: args.trashIds,
+      key: args.key,
+      reach: toReach(args.reach),
+      actorId: actor._id,
+    });
+  },
+});

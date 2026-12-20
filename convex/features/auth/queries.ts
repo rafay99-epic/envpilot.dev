@@ -204,10 +204,14 @@ export const resolveLegacyRoles = query({
         effectiveEnvironments(legacyProfile, projectMembership?.environments) ??
         null;
     }
-    // A shared row counts as assigned when the caller is assigned to every
-    // project that reads it, matching assertProjectCapability.
+    // The shared holder counts as assigned when the caller is assigned to
+    // every project in the organization, matching assertProjectCapability.
     if (!assigned && isWorkspace(project)) {
-      const members = await reachedProjects(ctx.db, project._id);
+      const members = await reachedProjects(
+        ctx.db,
+        project.organizationId,
+        undefined
+      );
       const rows = await Promise.all(
         members.map((member) =>
           ctx.db

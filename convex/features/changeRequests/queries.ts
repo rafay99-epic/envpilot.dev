@@ -11,9 +11,10 @@ import {
   isEnvironmentScopeAllowed,
 } from "../../lib/authz";
 import {
-  protectedEnvironmentsIn,
+  protectedEnvironmentsFor,
   touchedEnvironments,
 } from "../../lib/protection";
+import { reachOf } from "../../lib/projectKind";
 import { assertCouldWriteDirectly } from "./authorize";
 import { collectVisibleInOrg, orgRequestScopes } from "./visibility";
 
@@ -481,7 +482,7 @@ export const canProposeVariableChange = internalQuery({
       "project:read",
       project
     );
-    const { currentEnvironments } = await assertCouldWriteDirectly(
+    const { target, currentEnvironments } = await assertCouldWriteDirectly(
       ctx,
       args.userId,
       project,
@@ -501,7 +502,12 @@ export const canProposeVariableChange = internalQuery({
         `Your access is limited to these environments: ${(environmentScope ?? []).join(", ")}`
       );
     }
-    return protectedEnvironmentsIn(project, environments);
+    return protectedEnvironmentsFor(
+      ctx,
+      project,
+      environments,
+      target && "key" in target ? [reachOf(target.appliesTo)] : undefined
+    );
   },
 });
 
@@ -546,9 +552,12 @@ export const protectedEnvironmentsForWrite = internalQuery({
     if (!project || project.deletedAt) return [];
     const targetId = args.variableId ?? args.accountId ?? args.fileId;
     const target = targetId ? await ctx.db.get(targetId) : null;
-    return protectedEnvironmentsIn(
+    // A shared row is protected across every project it reaches.
+    return protectedEnvironmentsFor(
+      ctx,
       project,
-      touchedEnvironments(target?.environments, args.environments)
+      touchedEnvironments(target?.environments, args.environments),
+      target && "key" in target ? [reachOf(target.appliesTo)] : undefined
     );
   },
 });

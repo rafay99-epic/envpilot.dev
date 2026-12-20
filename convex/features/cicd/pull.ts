@@ -256,8 +256,8 @@ export const _readScopedVariables = internalQuery({
     // let a CI run "succeed" while deploying with missing secrets. If a
     // project legitimately outgrows this, raise the bound deliberately.
     const MAX_PULL_VARIABLES = 1000;
-    // Own rows plus the ones inherited from linked workspaces, already
-    // narrowed to the requested environment.
+    // Own rows plus the shared rows that reach this project (own value
+    // wins), already narrowed to the requested environment.
     const variables = await resolveEffectiveVariables(ctx, {
       projectId: args.projectId,
       environment: args.environment,

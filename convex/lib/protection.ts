@@ -18,7 +18,12 @@ import { ConvexError } from "convex/values";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { getActiveMembership, getRoleProfile, hasCapability } from "./authz";
-import { reachedProjects } from "./projectKind";
+import {
+  appliesToOf,
+  isWorkspace,
+  reachedProjects,
+  type Reach,
+} from "./projectKind";
 
 export const PROTECTED_ENVIRONMENT_CODE = "PROTECTED_ENVIRONMENT";
 
@@ -77,19 +82,55 @@ export interface ProtectedWriteArgs {
   viaRequestId?: Id<"changeRequests">;
   /** Break-glass. Caller must audit change.overridden when this is used. */
   override?: boolean;
+  /**
+   * Shared rows only: the reach before and after the write. Ignored for an
+   * ordinary project; absent on a shared row means every project.
+   */
+  reach?: Reach[];
 }
 
 /**
- * Refuse a direct write into a protected environment. Returns normally when
- * the write is unprotected, applies an approved request, or is an
- * authorized override.
+ * The protected subset of `envs` for a write. An ordinary project answers
+ * from its own setting. A shared row is protected for E when ANY project it
+ * reaches, before or after the write, protects E.
+ */
+export async function protectedEnvironmentsFor(
+  ctx: MutationCtx | QueryCtx,
+  project: Doc<"projects">,
+  envs: readonly string[],
+  reach: Reach[] = ["all"]
+): Promise<string[]> {
+  if (!isWorkspace(project)) return protectedEnvironmentsIn(project, envs);
+  const found = new Set<string>();
+  for (const one of reach.length > 0 ? reach : ["all" as const]) {
+    for (const reached of await reachedProjects(
+      ctx.db,
+      project.organizationId,
+      appliesToOf(one)
+    )) {
+      for (const env of protectedEnvironmentsIn(reached, envs)) found.add(env);
+    }
+  }
+  return envs.filter((env) => found.has(env));
+}
+
+/**
+ * Refuse a direct write into a protected environment. Returns the protected
+ * environments the write touched (empty when unprotected) when it may go
+ * ahead: unprotected, applying an approved request, or an authorized
+ * override.
  */
 export async function assertProtectedWrite(
   ctx: MutationCtx | QueryCtx,
   args: ProtectedWriteArgs
-): Promise<void> {
-  const protectedEnvs = protectedEnvironmentsIn(args.project, args.envs);
-  if (protectedEnvs.length === 0) return;
+): Promise<string[]> {
+  const protectedEnvs = await protectedEnvironmentsFor(
+    ctx,
+    args.project,
+    args.envs,
+    args.reach
+  );
+  if (protectedEnvs.length === 0) return [];
 
   if (args.viaRequestId) {
     const request = await ctx.db.get(args.viaRequestId);
@@ -114,7 +155,7 @@ export async function assertProtectedWrite(
         "This change request does not describe the change being applied"
       );
     }
-    return;
+    return protectedEnvs;
   }
 
   if (args.override) {
@@ -131,7 +172,7 @@ export async function assertProtectedWrite(
         "Overriding protection needs the break-glass capability. Ask an owner."
       );
     }
-    return;
+    return protectedEnvs;
   }
 
   const list = protectedEnvs.join(", ");
@@ -141,29 +182,4 @@ export async function assertProtectedWrite(
     environments: protectedEnvs,
   };
   throw new ConvexError(error);
-}
-
-/**
- * A workspace's protection is derived: the union of what its member projects
- * protect. Keeping it on the row means every call site above stays a plain
- * `project.protection` read. Call after membership or a member's protection
- * changes.
- */
-export async function syncWorkspaceProtection(
-  ctx: MutationCtx,
-  workspaceId: Id<"projects">,
-  actorId: Id<"users">
-): Promise<void> {
-  const members = await reachedProjects(ctx.db, workspaceId);
-  const environments = [
-    ...new Set(members.flatMap((m) => m.protection?.environments ?? [])),
-  ];
-  const now = Date.now();
-  await ctx.db.patch(workspaceId, {
-    protection:
-      environments.length > 0
-        ? { environments, updatedBy: actorId, updatedAt: now }
-        : undefined,
-    updatedAt: now,
-  });
 }

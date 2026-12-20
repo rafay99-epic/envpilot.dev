@@ -27,15 +27,6 @@ export const listMigrations = query({
         runOnce: false,
       },
       {
-        name: "resync-shared-variables-tier-features",
-        description:
-          "Force-sets the five shared-variables tier values (workspaces, max_workspaces, max_projects_per_workspace, max_workspaces_per_project, max_variables_per_workspace) from TIER_CONFIGS. Run once after a deploy that changed them; seed-tier-features never overwrites.",
-        category: "Core",
-        priority: 8,
-        destructive: false,
-        runOnce: false,
-      },
-      {
         name: "backfill-value-hashes",
         description:
           "Writes a per-organization HMAC for every active variable that has none, so duplicate detection never reads the vault. Runs in the background in pages of 100. Idempotent.",
@@ -56,7 +47,7 @@ export const listMigrations = query({
       {
         name: "purge-retired-features",
         description:
-          "DELETES registry rows for features whose code no longer exists, plus every tierFeatures override pointing at them. Currently: anomaly_detection and anomaly_detection_limit, removed from the product in July 2026 but still seeded into any deployment that ran seed-feature-registry before then — they render in Tiers & Limits as dials that control nothing. Reads RETIRED_FEATURE_KEYS, so retiring another feature is one array entry. Idempotent: a second run finds nothing and reports zero.",
+          "DELETES registry rows for features whose code no longer exists, plus every tierFeatures override pointing at them. Currently: anomaly_detection and anomaly_detection_limit (removed July 2026) and the five per-group shared-variables keys (workspaces, max_workspaces, max_projects_per_workspace, max_workspaces_per_project, max_variables_per_workspace) replaced by shared_variables_limit. Without this they render in Tiers & Limits as dials that control nothing. Reads RETIRED_FEATURE_KEYS, so retiring another feature is one array entry. Idempotent: a second run finds nothing and reports zero.",
         category: "Core",
         priority: 2,
         destructive: true,
@@ -158,6 +149,13 @@ const RETIRED_FEATURE_KEYS = [
   // gone; only these registry rows survived the removal.
   "anomaly_detection",
   "anomaly_detection_limit",
+  // Per-group shared variables (PR #187), replaced by one holder per
+  // organization and the single shared_variables_limit.
+  "workspaces",
+  "max_workspaces",
+  "max_projects_per_workspace",
+  "max_workspaces_per_project",
+  "max_variables_per_workspace",
 ];
 
 const TIER_CONFIGS: Record<string, Record<string, string>> = {
@@ -208,13 +206,7 @@ const TIER_CONFIGS: Record<string, Record<string, string>> = {
     doc_sharing: "true",
     doc_public_links: "false",
     max_active_doc_links: "0",
-    // Shared variables are Pro. The switch in org settings still exists on
-    // free but reads "Not available on this plan".
-    workspaces: "false",
-    max_workspaces: "0",
-    max_projects_per_workspace: "0",
-    max_workspaces_per_project: "0",
-    max_variables_per_workspace: "0",
+    shared_variables_limit: "10",
   },
   pro: {
     max_projects: "null",
@@ -263,55 +255,13 @@ const TIER_CONFIGS: Record<string, Record<string, string>> = {
     doc_sharing: "true",
     doc_public_links: "true",
     max_active_doc_links: "null",
-    workspaces: "true",
-    max_workspaces: "null",
-    // These two are NOT paywalls. 50 member projects bounds the conflict
-    // lookups one variable write performs inside a mutation; 5 workspaces
-    // bounds the indexed reads one pull performs. Raise them in tier config
-    // when someone actually reaches them.
-    max_projects_per_workspace: "50",
-    max_workspaces_per_project: "5",
-    max_variables_per_workspace: "null",
+    shared_variables_limit: "null",
   },
 };
 
 async function runMigrationByName(ctx: MutationCtx, name: string) {
   // Keeps the original `args.name` references below working untouched.
   const args = { name };
-
-  if (args.name === "resync-shared-variables-tier-features") {
-    const keys = [
-      "workspaces",
-      "max_workspaces",
-      "max_projects_per_workspace",
-      "max_workspaces_per_project",
-      "max_variables_per_workspace",
-    ] as const;
-    let updated = 0;
-    for (const [tierName, features] of Object.entries(TIER_CONFIGS)) {
-      for (const featureKey of keys) {
-        const value = features[featureKey];
-        const existing = await ctx.db
-          .query("tierFeatures")
-          .withIndex("by_tier_and_feature", (q) =>
-            q.eq("tierName", tierName).eq("featureKey", featureKey)
-          )
-          .first();
-        if (existing) {
-          await ctx.db.patch(existing._id, { value, updatedAt: Date.now() });
-        } else {
-          await ctx.db.insert("tierFeatures", {
-            tierName,
-            featureKey,
-            value,
-            updatedAt: Date.now(),
-          });
-        }
-        updated++;
-      }
-    }
-    return { success: true, updated };
-  }
 
   if (args.name === "backfill-value-hashes") {
     await ctx.scheduler.runAfter(0, internal.features.vault.hashes.backfill, {

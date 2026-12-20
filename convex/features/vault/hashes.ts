@@ -36,24 +36,46 @@ async function hmacHex(key: string, value: string): Promise<string> {
     .join("");
 }
 
+/** The org-keyed hash of a plaintext, or null when hashing is not set up. */
+export async function computeValueHash(
+  organizationId: string,
+  value: string
+): Promise<string | null> {
+  const secret = process.env.VALUE_HASH_SECRET;
+  if (!secret) return null;
+  return hmacHex(await hmacHex(secret, organizationId), value);
+}
+
 /** Record the hash for a freshly minted vault object. Never throws. */
 export async function recordValueHash(
   ctx: ActionCtx,
   args: { organizationId: string; vaultRef: string; value: string }
 ): Promise<void> {
-  const secret = process.env.VALUE_HASH_SECRET;
-  if (!secret) return;
   try {
-    const key = await hmacHex(secret, args.organizationId);
+    const hash = await computeValueHash(args.organizationId, args.value);
+    if (hash === null) return;
     await ctx.runMutation(internal.features.vault.hashes._upsert, {
       organizationId: args.organizationId,
       vaultRef: args.vaultRef,
-      hash: await hmacHex(key, args.value),
+      hash,
     });
   } catch {
     // A missing hash only means "compare on merge"; the write itself stands.
   }
 }
+
+/** The stored hash of a vault object's plaintext, when one was recorded. */
+export const _hashFor = internalQuery({
+  args: { vaultRef: v.string() },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, args): Promise<string | null> => {
+    const row = await ctx.db
+      .query("vaultValueHashes")
+      .withIndex("by_vault_ref", (q) => q.eq("vaultRef", args.vaultRef))
+      .first();
+    return row?.hash ?? null;
+  },
+});
 
 export const _upsert = internalMutation({
   args: { organizationId: v.string(), vaultRef: v.string(), hash: v.string() },

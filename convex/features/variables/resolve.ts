@@ -1,38 +1,28 @@
 import { ConvexError } from "convex/values";
 import type { QueryCtx } from "../../_generated/server";
 import type { Doc, Id } from "../../_generated/dataModel";
+import { findSharedHolder, isWorkspace, reaches } from "../../lib/projectKind";
 
 /**
- * The effective variable list for a project: its own rows plus everything it
- * inherits from the workspaces it belongs to.
+ * The effective variable list for a project: its own rows plus every shared
+ * row that reaches it, with the project's own value winning.
  *
- * ACCESS MODEL (the part worth being explicit about): inheritance is granted
- * by PROJECT membership alone. A user who is not a member of the workspace,
- * who has never been named on it and cannot open it, still reads the values
- * it shares, because they can read a project that belongs to it. There is no
- * workspace member list to keep in sync, which is what lets the workspace be
- * one page instead of a second projects section. Environment scope still
- * applies: callers enforce it on the resolved list, exactly as they already
- * do on a project's own rows.
+ * ACCESS MODEL: a shared row is read through the project it reaches, under
+ * that project's normal access and environment scope. Callers enforce scope
+ * on the resolved list exactly as they do on the project's own rows.
  *
  * Called by the project variable queries, api/reads.ts (REST, MCP, GitHub
- * Action, Docker image) and cicd/pull.ts. Resolution is server side, so no
- * client release is needed to pick this up.
+ * Action, Docker image), cicd/pull.ts and ide/queries.ts. Resolution is
+ * server side, so no client release is needed to pick this up.
  */
-
-/**
- * Bounds the fan-out. Every resolve costs one indexed read per workspace, and
- * every variable write costs one conflict lookup per workspace, so this is a
- * correctness ceiling rather than a paywall.
- */
-export const MAX_WORKSPACES_PER_PROJECT = 5;
 
 export type VariableSource =
-  | { kind: "own" }
-  | { kind: "workspace"; workspaceId: Id<"projects">; name: string };
+  { kind: "own" } | { kind: "shared"; holderId: Id<"projects">; name: string };
 
 export type ResolvedVariable = Doc<"environmentVariables"> & {
   source: VariableSource;
+  /** Own row that shadows a shared value for at least one environment. */
+  overridesShared?: boolean;
 };
 
 export async function resolveEffectiveVariables(
@@ -74,49 +64,76 @@ async function resolveWithin(
     args.environment === undefined ||
     row.environments.includes(args.environment);
 
-  const own: ResolvedVariable[] = (await readRows(args.projectId))
-    .filter(inEnvironment)
-    .map((row) => ({ ...row, source: { kind: "own" } }));
+  const own = (await readRows(args.projectId)).filter(inEnvironment);
 
-  const memberships = await ctx.db
-    .query("workspaceProjects")
-    .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-    .take(MAX_WORKSPACES_PER_PROJECT + 1);
+  const project = await ctx.db.get(args.projectId);
+  const holder =
+    project && !isWorkspace(project)
+      ? await findSharedHolder(ctx.db, project.organizationId)
+      : null;
+  const shared = holder
+    ? (await readRows(holder._id)).filter(
+        (row) => reaches(row.appliesTo, args.projectId) && inEnvironment(row)
+      )
+    : [];
 
-  if (memberships.length > MAX_WORKSPACES_PER_PROJECT) {
-    throw new ConvexError(
-      `This project belongs to more than ${MAX_WORKSPACES_PER_PROJECT} workspaces. Remove one to keep pulls predictable.`
-    );
+  const rows = mergeOwnAndShared(
+    own,
+    shared,
+    holder ? { holderId: holder._id, name: holder.name } : null
+  );
+  assertNoDuplicatePairs(rows);
+  return { rows, complete, read };
+}
+
+/**
+ * Project value wins. A shared row keeps only the environments no own row of
+ * the same key covers, and disappears when none are left. Own rows that
+ * shadow a shared environment are flagged `overridesShared`.
+ *
+ * Pure so the rule is testable without a database.
+ */
+export function mergeOwnAndShared(
+  own: readonly Doc<"environmentVariables">[],
+  shared: readonly Doc<"environmentVariables">[],
+  holder: { holderId: Id<"projects">; name: string } | null
+): ResolvedVariable[] {
+  const ownPairs = new Set<string>();
+  for (const row of own) {
+    for (const env of row.environments) ownPairs.add(pairKey(row.key, env));
   }
 
+  const sharedPairs = new Set<string>();
   const inherited: ResolvedVariable[] = [];
-
-  for (const membership of memberships) {
-    const workspace = await ctx.db.get(membership.workspaceId);
-    // A soft-deleted workspace stops sharing immediately. Members lose the
-    // keys on their next pull rather than reading rows queued for purge.
-    if (!workspace || workspace.deletedAt !== undefined) continue;
-
-    for (const row of await readRows(membership.workspaceId)) {
-      // Absent appliesTo = every member project, and it keeps following
-      // membership as projects join. Present = exactly that list.
-      if (row.appliesTo && !row.appliesTo.includes(args.projectId)) continue;
-      if (!inEnvironment(row)) continue;
-
-      inherited.push({
-        ...row,
-        source: {
-          kind: "workspace",
-          workspaceId: workspace._id,
-          name: workspace.name,
-        },
-      });
-    }
+  for (const row of shared) {
+    for (const env of row.environments) sharedPairs.add(pairKey(row.key, env));
+    const environments = row.environments.filter(
+      (env) => !ownPairs.has(pairKey(row.key, env))
+    );
+    if (environments.length === 0 || !holder) continue;
+    inherited.push({
+      ...row,
+      environments,
+      source: { kind: "shared", ...holder },
+    });
   }
 
-  const resolved = [...own, ...inherited];
-  assertNoDuplicatePairs(resolved);
-  return { rows: resolved, complete, read };
+  const ownRows: ResolvedVariable[] = own.map((row) => {
+    const overridesShared = row.environments.some((env) =>
+      sharedPairs.has(pairKey(row.key, env))
+    );
+    return {
+      ...row,
+      source: { kind: "own" },
+      ...(overridesShared ? { overridesShared: true } : {}),
+    };
+  });
+
+  return [...ownRows, ...inherited];
+}
+
+function pairKey(key: string, environment: string): string {
+  return `${key}\u0000${environment}`;
 }
 
 /** Active rows of one project, at most `limit` when given. */
@@ -134,19 +151,21 @@ async function activeRows(
 }
 
 /**
- * Strict inheritance means a duplicate (key, environment) pair cannot be
- * written: findEnvironmentConflicts refuses one at every write path. Reaching
- * this is therefore a bug, not a user situation, so it fails loudly instead
- * of picking a winner and shipping the wrong secret to a deploy.
+ * findEnvironmentConflicts keeps own rows unique among themselves and shared
+ * rows unique among themselves, and the merge above settles own against
+ * shared. Reaching this is therefore a bug, not a user situation, so it
+ * fails loudly instead of shipping a guessed secret to a deploy.
  */
-function assertNoDuplicatePairs(rows: ResolvedVariable[]): void {
+export function assertNoDuplicatePairs(
+  rows: readonly ResolvedVariable[]
+): void {
   const claimed = new Map<string, string>();
 
   for (const row of rows) {
-    const owner = row.source.kind === "own" ? "this project" : row.source.name;
+    const owner = row.source.kind === "own" ? "this project" : "shared";
 
     for (const environment of new Set(row.environments)) {
-      const pair = `${row.key} ${environment}`;
+      const pair = pairKey(row.key, environment);
       const existing = claimed.get(pair);
       if (existing !== undefined) {
         throw new ConvexError(

@@ -2,10 +2,8 @@ import { query } from "../../_generated/server";
 import { v } from "convex/values";
 import { requireAuthedUser } from "../../lib/identity";
 import { resolveProjectAccessContext } from "../variables/helpers";
-import {
-  MAX_WORKSPACES_PER_PROJECT,
-  resolveEffectiveVariables,
-} from "../variables/resolve";
+import { resolveEffectiveVariables } from "../variables/resolve";
+import { findSharedHolder } from "../../lib/projectKind";
 
 export const projectVersion = query({
   args: { projectId: v.id("projects") },
@@ -33,14 +31,14 @@ export const projectVersion = query({
       latest = Math.max(latest, row.updatedAt);
     }
 
-    const workspaces = await ctx.db
-      .query("workspaceProjects")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .take(MAX_WORKSPACES_PER_PROJECT);
-    for (const projectId of [
-      args.projectId,
-      ...workspaces.map((w) => w.workspaceId),
-    ]) {
+    // A trashed shared row changes this project's pull too.
+    const holder = await findSharedHolder(
+      ctx.db,
+      resolved.project.organizationId
+    );
+    for (const projectId of holder
+      ? [args.projectId, holder._id]
+      : [args.projectId]) {
       const lastDeleted = await ctx.db
         .query("environmentVariables")
         .withIndex("by_project_deleted", (q) =>

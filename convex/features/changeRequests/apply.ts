@@ -1,5 +1,6 @@
 import { ConvexError } from "convex/values";
-import { applyAdoptionCore } from "../workspaces/adopt";
+import { adoptIntoHolderCore, trashOwnCopies } from "../shared/core";
+import { appliesToOf, isWorkspace, type Reach } from "../../lib/projectKind";
 import type { MutationCtx } from "../../_generated/server";
 import { internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
@@ -42,8 +43,10 @@ export type VariablePayload = {
   tagIds?: string[];
   targetVersion?: number;
   rotationFrequencyDays?: number;
+  /** Shared rows: own copies a create or share moves to the trash. */
   duplicateIds?: string[];
-  appliesTo?: string[];
+  /** Shared rows: the projects reached. "all" = every project. */
+  reach?: "all" | string[];
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -118,6 +121,21 @@ function asStringArray(value: unknown): string[] | undefined {
   return isStringArray(value) ? value : undefined;
 }
 
+function asReach(value: unknown): "all" | string[] | undefined {
+  return value === "all" ? "all" : asStringArray(value);
+}
+
+/** A payload's reach as ids, dropping any that do not parse. */
+export function payloadReach(
+  ctx: { db: { normalizeId: MutationCtx["db"]["normalizeId"] } },
+  reach: "all" | string[] | undefined
+): Reach | undefined {
+  if (reach === undefined || reach === "all") return reach;
+  return reach
+    .map((id) => ctx.db.normalizeId("projects", id))
+    .filter((id): id is Id<"projects"> => id !== null);
+}
+
 // Convex has no zod: these hand-written guards are the whole validator, and
 // they are also the ALLOWLIST: `create` re-serializes a proposal through
 // them before insert, so an unknown field is dropped rather than stored and
@@ -133,7 +151,7 @@ export function parseVariablePayload(raw: string): VariablePayload {
     targetVersion: asNumber(parsed.targetVersion),
     rotationFrequencyDays: asNumber(parsed.rotationFrequencyDays),
     duplicateIds: asStringArray(parsed.duplicateIds),
-    appliesTo: asStringArray(parsed.appliesTo),
+    reach: asReach(parsed.reach),
   };
 }
 
@@ -227,6 +245,8 @@ async function applyVariableChange(
           "This change request has no key or staged value to apply"
         );
       }
+      const project = await ctx.db.get(request.projectId);
+      const shared = project !== null && isWorkspace(project);
       const variableId = await createCore(ctx, {
         key: payload.key,
         vaultRef: request.vaultRef,
@@ -238,7 +258,19 @@ async function applyVariableChange(
         rotationFrequencyDays: payload.rotationFrequencyDays,
         tagIds,
         viaRequestId: request._id,
+        appliesTo: shared
+          ? appliesToOf(payloadReach(ctx, payload.reach) ?? "all")
+          : undefined,
       });
+      if (shared) {
+        await trashOwnCopies(ctx, {
+          ids:
+            normalizeIds(ctx, "environmentVariables", payload.duplicateIds) ??
+            [],
+          key: payload.key,
+          actorId: author,
+        });
+      }
       return variableId;
     }
     case "update": {
@@ -256,6 +288,7 @@ async function applyVariableChange(
         updatedBy: author,
         changeReason,
         viaRequestId: request._id,
+        reach: payloadReach(ctx, payload.reach),
       });
       return variableId;
     }
@@ -285,13 +318,13 @@ async function applyVariableChange(
       if (!targetId || payload.key === undefined) {
         throw new ConvexError("The target variable no longer exists");
       }
-      await applyAdoptionCore(ctx, {
-        workspaceId: request.projectId,
+      await adoptIntoHolderCore(ctx, {
+        holderId: request.projectId,
         survivorId: targetId,
         duplicateIds:
           normalizeIds(ctx, "environmentVariables", payload.duplicateIds) ?? [],
         key: payload.key,
-        appliesTo: normalizeIds(ctx, "projects", payload.appliesTo),
+        reach: payloadReach(ctx, payload.reach) ?? "all",
         actorId: author,
         viaRequestId: request._id,
       });
@@ -525,7 +558,7 @@ async function applyFileChange(
   }
 }
 
-function normalizeIds<T extends "environmentVariables" | "projects">(
+function normalizeIds<T extends "environmentVariables">(
   ctx: MutationCtx,
   table: T,
   ids: string[] | undefined

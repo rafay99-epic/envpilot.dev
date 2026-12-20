@@ -74,8 +74,8 @@ export default defineSchema({
     settings: v.optional(
       v.object({
         teamLeadsCanCreateProjects: v.optional(v.boolean()),
-        // Owner's switch for sharing variables across projects. The tier
-        // flag is the ceiling; this is the org's choice under it.
+        // DEPRECATED: the old org switch for sharing. Nothing reads it;
+        // `consolidate-shared-variables` unsets it, then a later PR drops it.
         sharedVariables: v.optional(v.boolean()),
       })
     ),
@@ -195,10 +195,11 @@ export default defineSchema({
     description: v.optional(v.string()),
     // Parent organization
     organizationId: v.id("organizations"),
-    // A "workspace" is a project row that owns variables several projects
-    // share. It is never pulled by a client and never listed as a project.
-    // Absent = an ordinary project. See lib/projectKind.ts — the single
-    // definition every listing goes through.
+    // A "workspace" is the project row that holds an organization's shared
+    // variables (one per org, slug SHARED_HOLDER_SLUG). It is never pulled by
+    // a client and never listed as a project. Absent = an ordinary project.
+    // See lib/projectKind.ts — the single definition every listing goes
+    // through.
     kind: v.optional(v.literal("workspace")),
     // Project icon (emoji or URL)
     icon: v.optional(v.string()),
@@ -282,11 +283,12 @@ export default defineSchema({
     .index("by_organization", ["organizationId"]),
 
   // ==========================================
-  // WORKSPACE MEMBERSHIP
+  // WORKSPACE MEMBERSHIP (DEPRECATED)
   // ==========================================
-  // Which projects read a workspace's shared variables. A reference, never a
-  // copy: the variable keeps living on the workspace row with one vault
-  // object, so a rotation is one write and drift is impossible.
+  // Nothing reads or writes this any more: a shared row's reach lives in its
+  // own `appliesTo`. Kept only because a deploy fails when a table that still
+  // holds documents disappears. `consolidate-shared-variables` empties it;
+  // a later PR drops it.
   workspaceProjects: defineTable({
     organizationId: v.id("organizations"),
     // The project row carrying kind: "workspace".
@@ -386,10 +388,10 @@ export default defineSchema({
     lastReminderSentAt: v.optional(v.number()),
     // Variable tags (organization-scoped tag references)
     tagIds: v.optional(v.array(v.id("variableTags"))),
-    // WORKSPACE-OWNED ROWS ONLY. Which member projects this variable reaches.
-    // Absent = every member project, and it keeps following membership as
-    // projects join. Present = exactly this list, so a project joining later
-    // does NOT receive it. Meaningless on an ordinary project's rows.
+    // SHARED HOLDER ROWS ONLY. Which projects this variable reaches. Absent =
+    // every active project in the organization, including ones created
+    // later. Present = exactly this list. Never set on an ordinary project's
+    // rows.
     appliesTo: v.optional(v.array(v.id("projects"))),
   })
     .index("by_project", ["projectId"])

@@ -26,17 +26,11 @@ import { isWorkspace } from "../../lib/projectKind";
  */
 
 /**
- * Where a clashing key already lives.
- *
- * A discriminated union rather than a nullable project id: "self" and
- * "a workspace two hops away" are genuinely different situations for the
- * person reading the error, and the compiler should refuse to let a new
- * source be added without every formatter handling it.
+ * Where a clashing key already lives: the project itself, or another shared
+ * variable. A union so a new source cannot be added without every formatter
+ * handling it.
  */
-export type ConflictSource =
-  | { kind: "self" }
-  | { kind: "workspace"; workspaceId: Id<"projects">; name: string }
-  | { kind: "member"; projectId: Id<"projects">; name: string };
+export type ConflictSource = { kind: "self" } | { kind: "shared" };
 
 export interface EnvironmentConflict {
   source: ConflictSource;
@@ -360,10 +354,14 @@ export function mapVariableRow(
  * (e.g. DATABASE_URL for [development] and DATABASE_URL for [production] are
  * two variables with independent values). This helper returns the list of
  * environments that would clash for a proposed (key, environments) pair —
- * empty result means the create/update is allowed. The invariant this
- * preserves: every (key, environment) pair resolves to AT MOST ONE active
- * variable, which keeps CLI pull/push, extension sync, and the public API
- * deterministic without any client changes.
+ * empty result means the create/update is allowed.
+ *
+ * Own rows are checked against own rows, and shared rows against every other
+ * shared row in the organization regardless of reach (both live on the one
+ * holder, so it is the same query). An own row against a shared row is NOT a
+ * clash: the own row overrides the shared value in its project, and the
+ * resolver drops the shared environments it covers. Either way every
+ * (key, environment) pair still resolves to AT MOST ONE row per project.
  */
 export async function findEnvironmentConflicts(
   ctx: QueryCtx,
@@ -372,11 +370,6 @@ export async function findEnvironmentConflicts(
     key: string;
     environments: string[];
     excludeVariableId?: Id<"environmentVariables">;
-    /**
-     * Workspace writes only: the member projects the row would reach, as the
-     * caller intends to set `appliesTo`. Omit for "every member project".
-     */
-    appliesTo?: Id<"projects">[];
   }
 ): Promise<EnvironmentConflict[]> {
   // Defense-in-depth at the shared write-path choke point: an empty
@@ -388,86 +381,14 @@ export async function findEnvironmentConflicts(
     throw new ConvexError("At least one environment is required");
   }
 
-  const conflicts: EnvironmentConflict[] = [];
-  const wanted = args.environments;
-
-  // 1. The owning row itself — the original per-project rule, unchanged.
-  const own = await activeRowsWithKey(ctx, args.projectId, args.key, args);
-  const ownClash = overlappingEnvironments(own, wanted);
-  if (ownClash.length > 0) {
-    conflicts.push({ source: { kind: "self" }, environments: ownClash });
-  }
+  const rows = await activeRowsWithKey(ctx, args.projectId, args.key, args);
+  const clash = overlappingEnvironments(rows, args.environments);
+  if (clash.length === 0) return [];
 
   const target = await ctx.db.get(args.projectId);
-  if (!target) return conflicts;
-
-  // 2. The other side of the membership edge. Both directions matter: a key
-  // written in a workspace can collide with one a member project already
-  // owns, and vice versa. Checking only one direction leaves the collision
-  // reachable from the other.
-  if (isWorkspace(target)) {
-    const members = await ctx.db
-      .query("workspaceProjects")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", args.projectId))
-      .collect();
-
-    for (const member of members) {
-      // A row scoped away from this project never reaches it, so it cannot
-      // clash with anything the project owns.
-      if (args.appliesTo && !args.appliesTo.includes(member.projectId)) {
-        continue;
-      }
-      const rows = await activeRowsWithKey(
-        ctx,
-        member.projectId,
-        args.key,
-        args
-      );
-      const clash = overlappingEnvironments(rows, wanted);
-      if (clash.length === 0) continue;
-
-      const project = await ctx.db.get(member.projectId);
-      conflicts.push({
-        source: {
-          kind: "member",
-          projectId: member.projectId,
-          name: project?.name ?? "a member project",
-        },
-        environments: clash,
-      });
-    }
-    return conflicts;
-  }
-
-  const memberships = await ctx.db
-    .query("workspaceProjects")
-    .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-    .collect();
-
-  for (const membership of memberships) {
-    const workspace = await ctx.db.get(membership.workspaceId);
-    if (!workspace || workspace.deletedAt) continue;
-    const rows = (
-      await activeRowsWithKey(ctx, membership.workspaceId, args.key, args)
-    ).filter(
-      // Absent appliesTo = every member. Present = only the listed projects,
-      // so a row scoped elsewhere is not in this project's namespace.
-      (row) => !row.appliesTo || row.appliesTo.includes(args.projectId)
-    );
-    const clash = overlappingEnvironments(rows, wanted);
-    if (clash.length === 0) continue;
-
-    conflicts.push({
-      source: {
-        kind: "workspace",
-        workspaceId: membership.workspaceId,
-        name: workspace.name,
-      },
-      environments: clash,
-    });
-  }
-
-  return conflicts;
+  const source: ConflictSource =
+    target && isWorkspace(target) ? { kind: "shared" } : { kind: "self" };
+  return [{ source, environments: clash }];
 }
 
 /** Active rows carrying `key` in one project, minus the row being edited. */
@@ -517,19 +438,13 @@ export function environmentConflictMessage(
   return `Variable "${key}" already exists in ${where}. The same key is allowed only across non-overlapping environments.`;
 }
 
-/**
- * Naming the side is the whole point of the richer shape: "already exists in
- * production" is unactionable when the row lives in a workspace the user is
- * not currently looking at.
- */
+/** Names the side so the message is actionable. */
 export function describeConflictSource(source: ConflictSource): string {
   switch (source.kind) {
     case "self":
       return "this project";
-    case "workspace":
-      return `workspace "${source.name}"`;
-    case "member":
-      return `project "${source.name}"`;
+    case "shared":
+      return "another shared variable";
     default: {
       const exhaustive: never = source;
       return exhaustive;

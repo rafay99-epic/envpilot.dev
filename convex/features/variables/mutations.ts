@@ -13,6 +13,7 @@ import {
   checkBooleanFeature,
   countActiveVariables,
   countRotationEnabledVariables,
+  countSharedVariables,
 } from "../featureRegistry/gates";
 import { resolveOrgGateContext } from "../featureRegistry/resolver";
 import {
@@ -20,7 +21,12 @@ import {
   auditSharedWrite,
   logVariableAccess,
 } from "../../lib/audit";
-import { isWorkspace } from "../../lib/projectKind";
+import {
+  appliesToOf,
+  isWorkspace,
+  reachOf,
+  type Reach,
+} from "../../lib/projectKind";
 import { rateLimiter } from "../../lib/rateLimits";
 import {
   authorizeVariableAccess,
@@ -29,6 +35,7 @@ import {
 import { PURGE_RETENTION_DAYS } from "../vault/gc";
 import {
   assertOrgAction,
+  assertRowCapability,
   effectiveEnvironments,
   normalizeOrgRole,
   getRoleProfile,
@@ -46,7 +53,6 @@ import {
 } from "./helpers";
 import {
   assertProtectedWrite,
-  isProtectedWrite,
   touchedEnvironments,
 } from "../../lib/protection";
 import { cancelPendingForTarget } from "../changeRequests/mutations";
@@ -74,6 +80,30 @@ type BatchCreateContext = {
   gate: Awaited<ReturnType<typeof resolveOrgGateContext>>;
 };
 
+/**
+ * The organization-wide cap on live shared variables. Counted on the holder
+ * through the deleted index, and only when the tier sets a finite limit.
+ */
+export async function checkSharedLimit(
+  ctx: MutationCtx,
+  holder: Doc<"projects">,
+  gate?: Awaited<ReturnType<typeof resolveOrgGateContext>>
+) {
+  const check = await checkCountedLimit(
+    ctx.db,
+    holder.organizationId,
+    "shared_variables_limit",
+    (limit) => countSharedVariables(ctx.db, holder._id, limit),
+    gate
+  );
+  return check.allowed
+    ? check
+    : {
+        ...check,
+        reason: `Shared variable limit reached (${check.current}/${check.limit}). Upgrade your plan to share more.`,
+      };
+}
+
 export async function createCore(
   ctx: MutationCtx,
   args: {
@@ -90,6 +120,8 @@ export async function createCore(
     // it is what lets a write into a protected environment through.
     viaRequestId?: Id<"changeRequests">;
     override?: boolean;
+    /** Shared holder only: the projects the row reaches. Absent = all. */
+    appliesTo?: Id<"projects">[];
   },
   batch?: BatchCreateContext
 ) {
@@ -104,15 +136,32 @@ export async function createCore(
     throw new Error("Project not found");
   }
 
-  // Authorization: owner, or assigned PM / team lead / developer
+  // A shared row reaches projects through `appliesTo`; anything else must
+  // not carry one.
+  const shared = isWorkspace(project);
+  const appliesTo = shared ? args.appliesTo : undefined;
+  if (appliesTo !== undefined && appliesTo.length === 0) {
+    throw new ConvexError("Pick at least one project to share with.");
+  }
+
+  // Authorization: owner, or assigned PM / team lead / developer. A shared
+  // row needs the create right in every project it reaches.
   const { environmentScope, profile: creatorProfile } =
     batch?.auth ??
-    (await authorizeVariableAccess(ctx, {
-      userId: args.createdBy,
-      projectId: args.projectId,
-      action: "project:create_variable",
-      preloadedProject: project,
-    }));
+    (shared
+      ? await assertRowCapability(
+          ctx,
+          args.createdBy,
+          project,
+          appliesTo,
+          "project.variables.create"
+        )
+      : await authorizeVariableAccess(ctx, {
+          userId: args.createdBy,
+          projectId: args.projectId,
+          action: "project:create_variable",
+          preloadedProject: project,
+        }));
 
   // Environment scope: scoped developers may only create variables whose
   // environments all fall inside their assignment scope. Stays per-row: the
@@ -121,13 +170,14 @@ export async function createCore(
 
   // Protected environments: refuse a direct write, unless this is the apply
   // path or an audited break-glass override.
-  await assertProtectedWrite(ctx, {
+  const protectedEnvs = await assertProtectedWrite(ctx, {
     project,
     envs: args.environments,
     actorId: args.createdBy,
     resourceType: "variable",
     viaRequestId: args.viaRequestId,
     override: args.override,
+    reach: [reachOf(appliesTo)],
   });
 
   // Rate limit: prevent excessive variable creation. Batches are charged once
@@ -152,17 +202,17 @@ export async function createCore(
   // count at the limit instead of scanning every variable in the project.
   // A batch checks the whole batch size once, before the loop.
   if (!batch) {
-    const varCheck = await checkCountedLimit(
-      ctx.db,
-      project.organizationId,
-      isWorkspace(project)
-        ? "max_variables_per_workspace"
-        : "max_variables_per_project",
-      (limit) => countActiveVariables(ctx.db, args.projectId, limit),
-      gate
-    );
+    const varCheck = shared
+      ? await checkSharedLimit(ctx, project, gate)
+      : await checkCountedLimit(
+          ctx.db,
+          project.organizationId,
+          "max_variables_per_project",
+          (limit) => countActiveVariables(ctx.db, args.projectId, limit),
+          gate
+        );
     if (!varCheck.allowed) {
-      throw new Error(varCheck.reason!);
+      throw new ConvexError(varCheck.reason!);
     }
   }
 
@@ -225,6 +275,7 @@ export async function createCore(
     ...(validatedTagIds && validatedTagIds.length > 0
       ? { tagIds: validatedTagIds }
       : {}),
+    ...(appliesTo ? { appliesTo } : {}),
   });
 
   await ctx.db.insert("variableVersions", {
@@ -274,13 +325,13 @@ export async function createCore(
       key: args.key,
       environments: args.environments,
       isSensitive: args.isSensitive ?? false,
-      appliesTo: undefined,
+      appliesTo,
     },
     userId: args.createdBy,
     action: "variable.created",
   });
 
-  if (args.override && isProtectedWrite(project, args.environments)) {
+  if (args.override && protectedEnvs.length > 0) {
     await createAuditLog(ctx, {
       organizationId: project.organizationId,
       projectId: args.projectId,
@@ -401,7 +452,9 @@ export const createMany = internalMutation({
     }
 
     const project = await ctx.db.get(args.projectId);
-    if (!project || project.deletedAt) {
+    // Shared variables are created one at a time through features/shared,
+    // which checks every project they reach.
+    if (!project || project.deletedAt || isWorkspace(project)) {
       throw new ConvexError("Project not found");
     }
 
@@ -421,9 +474,7 @@ export const createMany = internalMutation({
     const varCheck = await checkCountedLimit(
       ctx.db,
       project.organizationId,
-      isWorkspace(project)
-        ? "max_variables_per_workspace"
-        : "max_variables_per_project",
+      "max_variables_per_project",
       (limit) => countActiveVariables(ctx.db, args.projectId, limit),
       gate,
       args.variables.length
@@ -477,6 +528,8 @@ export async function updateCore(
     tagIds?: Id<"variableTags">[];
     viaRequestId?: Id<"changeRequests">;
     override?: boolean;
+    /** Shared rows only: the new reach. Absent = unchanged. */
+    reach?: Reach;
   }
 ) {
   const now = Date.now();
@@ -488,6 +541,7 @@ export async function updateCore(
     tagIds: rawTagIds,
     viaRequestId,
     override,
+    reach,
     ...updates
   } = args;
 
@@ -502,8 +556,29 @@ export async function updateCore(
   }
 
   // Authorization: effective write access — owner, assigned PM/team lead,
-  // or a developer holding a write grant on this variable
+  // or a developer holding a write grant on this variable. For a shared row
+  // that means every project it reaches now, and a reach change also needs
+  // the update right in every project it will reach.
   await requireVariableAccess(ctx, updatedBy, variable, "write", project);
+  const newAppliesTo =
+    reach === undefined ? variable.appliesTo : appliesToOf(reach);
+  if (reach !== undefined) {
+    if (!isWorkspace(project)) {
+      throw new ConvexError("Only a shared variable has a project list.");
+    }
+    if (newAppliesTo !== undefined && newAppliesTo.length === 0) {
+      throw new ConvexError(
+        "A shared variable needs at least one project. Delete it instead."
+      );
+    }
+    await assertRowCapability(
+      ctx,
+      updatedBy,
+      project,
+      newAppliesTo,
+      "project.variables.update"
+    );
+  }
 
   // Environment scope: getVariableAccess already blocks scoped developers
   // from touching out-of-scope variables, but the NEW environments must
@@ -544,7 +619,6 @@ export async function updateCore(
       key: variable.key,
       environments: updates.environments,
       excludeVariableId: variable._id,
-      appliesTo: variable.appliesTo,
     });
     if (envClashes.length > 0) {
       throw new ConvexError(
@@ -557,7 +631,7 @@ export async function updateCore(
     variable.environments,
     updates.environments
   );
-  await assertProtectedWrite(ctx, {
+  const protectedEnvs = await assertProtectedWrite(ctx, {
     project,
     envs: touched,
     actorId: updatedBy,
@@ -565,6 +639,7 @@ export async function updateCore(
     targetId: variableId,
     viaRequestId,
     override,
+    reach: [reachOf(variable.appliesTo), reachOf(newAppliesTo)],
   });
 
   // Validate rotation frequency bounds
@@ -658,6 +733,7 @@ export async function updateCore(
     updateData.isSensitive = updates.isSensitive;
   if (tagIds !== undefined)
     updateData.tagIds = tagIds.length > 0 ? tagIds : undefined;
+  if (reach !== undefined) updateData.appliesTo = newAppliesTo;
 
   // Handle rotation frequency changes
   if (rotationFrequencyDays !== undefined) {
@@ -745,6 +821,7 @@ export async function updateCore(
       ),
       rotationFrequencyDays:
         rotationFrequencyDays ?? variable.rotationFrequencyDays,
+      ...(reach !== undefined ? { reach } : {}),
     },
     involvesSensitiveData: variable.isSensitive,
     resourceType: "variable",
@@ -753,14 +830,16 @@ export async function updateCore(
     project,
     variable: {
       ...variable,
+      appliesTo: newAppliesTo,
       environments: updates.environments ?? variable.environments,
       isSensitive: updates.isSensitive ?? variable.isSensitive,
     },
     userId: updatedBy,
     action: auditAction,
+    alsoReached: reach !== undefined ? reachOf(variable.appliesTo) : undefined,
   });
 
-  if (override && isProtectedWrite(project, touched)) {
+  if (override && protectedEnvs.length > 0) {
     await createAuditLog(ctx, {
       organizationId: project.organizationId,
       projectId: variable.projectId,
@@ -823,15 +902,17 @@ export async function removeCore(
     throw new Error("Project not found");
   }
 
-  // Authorization: owner, or assigned PM / team lead
-  await authorizeVariableAccess(ctx, {
-    userId: args.deletedBy,
-    projectId: variable.projectId,
-    action: "project:delete_variable",
-    preloadedProject: project,
-  });
+  // Authorization: owner, or assigned PM / team lead. A shared row needs
+  // the delete right in every project it reaches.
+  await assertRowCapability(
+    ctx,
+    args.deletedBy,
+    project,
+    variable.appliesTo,
+    "project.variables.delete"
+  );
 
-  await assertProtectedWrite(ctx, {
+  const protectedEnvs = await assertProtectedWrite(ctx, {
     project,
     envs: variable.environments,
     actorId: args.deletedBy,
@@ -839,6 +920,7 @@ export async function removeCore(
     targetId: args.variableId,
     viaRequestId: args.viaRequestId,
     override: args.override,
+    reach: [reachOf(variable.appliesTo)],
   });
 
   // Idempotent no-op: a variable that's already soft-deleted must not be
@@ -898,7 +980,7 @@ export async function removeCore(
     action: "variable.deleted",
   });
 
-  if (args.override && isProtectedWrite(project, variable.environments)) {
+  if (args.override && protectedEnvs.length > 0) {
     await createAuditLog(ctx, {
       organizationId: project.organizationId,
       projectId: variable.projectId,
@@ -951,20 +1033,22 @@ export const removeFromEnvironment = mutation({
       throw new ConvexError("Project not found");
     }
 
-    await authorizeVariableAccess(ctx, {
-      userId: actor._id,
-      projectId: variable.projectId,
-      action: "project:delete_variable",
-      preloadedProject: project,
-    });
+    await assertRowCapability(
+      ctx,
+      actor._id,
+      project,
+      variable.appliesTo,
+      "project.variables.delete"
+    );
 
-    await assertProtectedWrite(ctx, {
+    const protectedEnvs = await assertProtectedWrite(ctx, {
       project,
       envs: variable.environments,
       actorId: actor._id,
       resourceType: "variable",
       targetId: args.variableId,
       override: args.override,
+      reach: [reachOf(variable.appliesTo)],
     });
 
     if (!variable.environments.includes(args.environment)) {
@@ -999,7 +1083,7 @@ export const removeFromEnvironment = mutation({
       resourceType: "variable",
     });
 
-    if (args.override && isProtectedWrite(project, variable.environments)) {
+    if (args.override && protectedEnvs.length > 0) {
       await createAuditLog(ctx, {
         organizationId: project.organizationId,
         projectId: variable.projectId,
@@ -1069,6 +1153,13 @@ export const bulkDelete = mutation({
     if (!project) {
       throw new Error("Project not found");
     }
+    // Shared rows each carry their own reach, so they are removed one at a
+    // time through features/shared, never in a project batch.
+    if (isWorkspace(project)) {
+      throw new ConvexError(
+        "Shared variables cannot be bulk deleted. Remove them one at a time."
+      );
+    }
 
     // Authorization: owner, or assigned PM / team lead
     await authorizeVariableAccess(ctx, {
@@ -1099,7 +1190,7 @@ export const bulkDelete = mutation({
         throw new Error("All variables must belong to the same project");
       }
 
-      await assertProtectedWrite(ctx, {
+      const protectedEnvs = await assertProtectedWrite(ctx, {
         project,
         envs: variable.environments,
         actorId: actor._id,
@@ -1108,7 +1199,7 @@ export const bulkDelete = mutation({
         override: args.override,
       });
 
-      if (args.override && isProtectedWrite(project, variable.environments)) {
+      if (args.override && protectedEnvs.length > 0) {
         await createAuditLog(ctx, {
           organizationId: project.organizationId,
           projectId: variable.projectId,
@@ -1217,14 +1308,17 @@ export async function restoreCore(
     throw new Error("Project not found");
   }
 
-  // Authorization: owner, or assigned PM / team lead
-  await authorizeVariableAccess(ctx, {
-    userId: args.restoredBy,
-    projectId: variable.projectId,
-    action: "project:delete_variable",
-  });
+  // Authorization: owner, or assigned PM / team lead. A shared row needs
+  // it in every project it will reach again.
+  await assertRowCapability(
+    ctx,
+    args.restoredBy,
+    project,
+    variable.appliesTo,
+    "project.variables.delete"
+  );
 
-  await assertProtectedWrite(ctx, {
+  const protectedEnvs = await assertProtectedWrite(ctx, {
     project,
     envs: variable.environments,
     actorId: args.restoredBy,
@@ -1232,7 +1326,14 @@ export async function restoreCore(
     targetId: args.variableId,
     viaRequestId: args.viaRequestId,
     override: args.override,
+    reach: [reachOf(variable.appliesTo)],
   });
+
+  // A restored shared variable occupies a slot again.
+  if (isWorkspace(project)) {
+    const sharedCheck = await checkSharedLimit(ctx, project);
+    if (!sharedCheck.allowed) throw new ConvexError(sharedCheck.reason!);
+  }
 
   // Restoring must not break per-environment key uniqueness: a variable
   // with the same key may have been (re)created for these environments
@@ -1242,7 +1343,6 @@ export async function restoreCore(
     projectId: variable.projectId,
     key: variable.key,
     environments: variable.environments,
-    appliesTo: variable.appliesTo,
   });
   if (envClashes.length > 0) {
     const where = envClashes
@@ -1276,8 +1376,14 @@ export async function restoreCore(
     involvesSensitiveData: variable.isSensitive,
     resourceType: "variable",
   });
+  await auditSharedWrite(ctx, {
+    project,
+    variable,
+    userId: args.restoredBy,
+    action: "variable.restored",
+  });
 
-  if (args.override && isProtectedWrite(project, variable.environments)) {
+  if (args.override && protectedEnvs.length > 0) {
     await createAuditLog(ctx, {
       organizationId: project.organizationId,
       projectId: variable.projectId,
@@ -1379,13 +1485,12 @@ export async function rollbackCore(
     // which protected environments does this write touch.
     environments: targetVersionRecord.environments,
     excludeVariableId: variable._id,
-    appliesTo: variable.appliesTo,
   });
   if (envClashes.length > 0) {
     throw new ConvexError(environmentConflictMessage(variable.key, envClashes));
   }
 
-  await assertProtectedWrite(ctx, {
+  const protectedEnvs = await assertProtectedWrite(ctx, {
     project,
     // A rollback writes the target version's environment set too, so a
     // variable that is unprotected TODAY can still restore into production.
@@ -1398,6 +1503,7 @@ export async function rollbackCore(
     targetId: args.variableId,
     viaRequestId: args.viaRequestId,
     override: args.override,
+    reach: [reachOf(variable.appliesTo)],
   });
 
   const newVersion = variable.version + 1;
@@ -1447,7 +1553,7 @@ export async function rollbackCore(
     resourceType: "variable",
   });
 
-  if (args.override && isProtectedWrite(project, variable.environments)) {
+  if (args.override && protectedEnvs.length > 0) {
     await createAuditLog(ctx, {
       organizationId: project.organizationId,
       projectId: variable.projectId,

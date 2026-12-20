@@ -8,7 +8,6 @@ import {
 } from "../../_generated/server";
 import { del as deleteBlob } from "../files/blobStore";
 import { deleteVaultObject } from "../vault/gc";
-import { syncWorkspaceProtection } from "../../lib/protection";
 
 const EXTERNAL_BATCH_SIZE = 8;
 const DATABASE_BATCH_SIZE = 64;
@@ -251,24 +250,10 @@ async function deleteProjectRows(
   }
 
   if (stage === "workspace_links") {
-    // Both directions in one stage: a deleted member project loses its
-    // memberships, and a deleted workspace loses every project that read it.
-    const asMember = await ctx.db
-      .query("workspaceProjects")
-      .withIndex("by_project", (q) => q.eq("projectId", projectId))
-      .take(DATABASE_BATCH_SIZE);
-    for (const row of asMember) {
-      await ctx.db.delete(row._id);
-      await syncWorkspaceProtection(ctx, row.workspaceId, row.createdBy);
-    }
-    if (asMember.length > 0) return true;
-
-    const asWorkspace = await ctx.db
-      .query("workspaceProjects")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", projectId))
-      .take(DATABASE_BATCH_SIZE);
-    for (const row of asWorkspace) await ctx.db.delete(row._id);
-    return asWorkspace.length > 0;
+    // Retired with the workspaceProjects table: reach now lives on each
+    // shared row, and reachedProjects drops deleted ids. Kept as a no-op so
+    // a deletion already parked on this stage moves on.
+    return false;
   }
 
   if (stage === "members") {

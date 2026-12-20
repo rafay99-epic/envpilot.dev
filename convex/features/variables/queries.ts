@@ -10,7 +10,9 @@ import {
   resolveEffectiveVariables,
   resolveEffectiveVariablesWithin,
 } from "./resolve";
+import { findSharedHolder, reaches } from "../../lib/projectKind";
 import {
+  assertRowCapability,
   getVariableAccess,
   isEnvironmentScopeAllowed,
   normalizeOrgRole,
@@ -437,7 +439,7 @@ export async function listWithAccessCore(
     projectId: Id<"projects">;
     userId: Id<"users">;
     limit?: number;
-    // Caps raw rows read across the project and its workspaces. Only search
+    // Caps raw rows read across the project and the shared holder. Only search
     // passes it; everyone else reads the full list so truncation reflects
     // the project's own effective rows.
     readBudget?: number;
@@ -464,11 +466,16 @@ export async function listWithAccessCore(
     { projectId: args.projectId },
     args.readBudget
   );
+  // A shared row is presented as this project's, read-only here: editing it
+  // goes through features/shared, which checks every project it reaches.
   const resolvedRows = effective.rows.map((row) =>
     row.source.kind === "own" ? row : { ...row, projectId: args.projectId }
   );
   const inherited = new Set(
     resolvedRows.filter((row) => row.source.kind !== "own").map((r) => r._id)
+  );
+  const overriding = new Set(
+    resolvedRows.filter((row) => row.overridesShared).map((r) => r._id)
   );
 
   const truncatedAt =
@@ -480,8 +487,12 @@ export async function listWithAccessCore(
   );
 
   const variablesWithAccess = variables.map((variable) => {
-    const mapped = mapVariableRow(variable, access);
-    return inherited.has(variable._id)
+    const mapped = {
+      ...mapVariableRow(variable, access),
+      isShared: inherited.has(variable._id),
+      overridesShared: overriding.has(variable._id),
+    };
+    return mapped.isShared
       ? {
           ...mapped,
           permission: mapped.hasAccess ? ("read" as const) : null,
@@ -1075,48 +1086,59 @@ export const getDeleted = query({
       sharedFrom: undefined as string | undefined,
     }));
 
-    const memberships = await ctx.db
-      .query("workspaceProjects")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
-    for (const membership of memberships) {
-      const workspace = await ctx.db.get(membership.workspaceId);
-      if (!workspace || workspace.deletedAt) continue;
-      try {
-        await authorizeVariableAccess(ctx, {
-          userId: actor._id,
-          projectId: workspace._id,
-          action: "project:delete_variable",
-          preloadedProject: workspace,
-        });
-      } catch {
-        continue;
-      }
+    // Trashed shared rows that reached this project, for anyone who could
+    // restore them (the delete right in every project they reach).
+    const holder = await findSharedHolder(ctx.db, project.organizationId);
+    if (holder) {
       const shared = await ctx.db
         .query("environmentVariables")
         .withIndex("by_project_deleted", (q) =>
-          q.eq("projectId", workspace._id).gte("deletedAt", cutoff)
+          q.eq("projectId", holder._id).gte("deletedAt", cutoff)
         )
         .order("desc")
         .take(100);
       for (const variable of shared) {
-        if (
-          variable.appliesTo &&
-          !variable.appliesTo.includes(args.projectId)
-        ) {
-          continue;
-        }
+        if (!reaches(variable.appliesTo, args.projectId)) continue;
+        const canRestore = await assertRowCapability(
+          ctx,
+          actor._id,
+          holder,
+          variable.appliesTo,
+          "project.variables.delete"
+        )
+          .then(() => true)
+          .catch(() => false);
+        if (!canRestore) continue;
         rows.push({
           _id: variable._id,
           key: variable.key,
           deletedAt: variable.deletedAt as number,
           environments: variable.environments,
-          sharedFrom: workspace.name,
+          sharedFrom: holder.name,
         });
       }
     }
     return rows.sort((a, b) => b.deletedAt - a.deletedAt);
   },
+});
+
+/**
+ * Shared values a push or import into one environment would otherwise
+ * duplicate: the shared rows reaching the project there that no own row
+ * overrides. Callers authorize the project first.
+ */
+export const _sharedForPush = internalQuery({
+  args: { projectId: v.id("projects"), environment: v.string() },
+  returns: v.array(v.object({ key: v.string(), vaultRef: v.string() })),
+  handler: async (ctx, args) =>
+    (
+      await resolveEffectiveVariables(ctx, {
+        projectId: args.projectId,
+        environment: args.environment,
+      })
+    )
+      .filter((row) => row.source.kind === "shared")
+      .map((row) => ({ key: row.key, vaultRef: row.vaultRef })),
 });
 
 export const validateCreateFieldsInternal = internalQuery({
@@ -1150,16 +1172,7 @@ export const getEnvironmentConflictsInternal = internalQuery({
     v.object({
       source: v.union(
         v.object({ kind: v.literal("self") }),
-        v.object({
-          kind: v.literal("workspace"),
-          workspaceId: v.id("projects"),
-          name: v.string(),
-        }),
-        v.object({
-          kind: v.literal("member"),
-          projectId: v.id("projects"),
-          name: v.string(),
-        })
+        v.object({ kind: v.literal("shared") })
       ),
       environments: v.array(v.string()),
     })

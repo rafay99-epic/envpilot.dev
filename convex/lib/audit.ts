@@ -567,9 +567,10 @@ export function generateSessionId(): string {
 }
 
 /**
- * A write to a shared row is a write to every project that reads it. Each
- * one gets its own audit row, which is also what fans the webhook
- * notifications out per project.
+ * A write to a shared row is a write to every project it reaches. Each one
+ * gets its own audit row, which is also what fans the webhook notifications
+ * out per project. Pass `alsoReached` when the write changed the reach, so
+ * the projects it stopped reaching hear about it too.
  */
 export async function auditSharedWrite(
   ctx: MutationCtx,
@@ -584,15 +585,27 @@ export async function auditSharedWrite(
       | "variable.created"
       | "variable.updated"
       | "variable.rotated"
-      | "variable.deleted";
+      | "variable.deleted"
+      | "variable.restored";
+    alsoReached?: readonly Id<"projects">[] | "all";
   }
 ): Promise<void> {
   if (!isWorkspace(input.project)) return;
   const members = await reachedProjects(
     ctx.db,
-    input.project._id,
-    input.variable.appliesTo
+    input.project.organizationId,
+    input.alsoReached === "all" ? undefined : input.variable.appliesTo
   );
+  const seen = new Set(members.map((member) => member._id));
+  if (Array.isArray(input.alsoReached)) {
+    for (const extra of await reachedProjects(
+      ctx.db,
+      input.project.organizationId,
+      input.alsoReached
+    )) {
+      if (!seen.has(extra._id)) members.push(extra);
+    }
+  }
   for (const member of members) {
     await createAuditLog(ctx, {
       organizationId: member.organizationId,
@@ -603,7 +616,7 @@ export async function auditSharedWrite(
       details: {
         key: input.variable.key,
         environments: input.variable.environments,
-        sharedFrom: input.project.name,
+        shared: true,
       },
       involvesSensitiveData: input.variable.isSensitive,
       resourceType: "variable",

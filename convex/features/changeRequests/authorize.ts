@@ -6,9 +6,19 @@ import {
   requireFileAccess,
   requireVariableAccess,
 } from "../../lib/authHelpers";
-import { assertOrgAction, assertProjectAction } from "../../lib/authz";
+import {
+  assertOrgAction,
+  assertProjectAction,
+  assertRowCapability,
+} from "../../lib/authz";
 import { touchedEnvironments } from "../../lib/protection";
-import { isWorkspace } from "../../lib/projectKind";
+import {
+  appliesToOf,
+  isSharedHolder,
+  isWorkspace,
+  reachOf,
+  type Reach,
+} from "../../lib/projectKind";
 
 /**
  * The authorization a change request has to pass, shared by the mutation
@@ -94,9 +104,15 @@ export async function assertCouldWriteDirectly(
     targetId?: string;
     /** The version a rollback restores; required for that kind. */
     targetVersion?: number;
+    /** Shared rows: the reach the payload proposes. */
+    reach?: Reach;
   }
 ): Promise<AuthorizedChange> {
   const { resourceType, kind, targetId } = args;
+  const shared = isWorkspace(project);
+  if (shared && resourceType !== "variable") {
+    throw new ConvexError("Only variables can be shared");
+  }
 
   // Only variables keep a version history to roll back to.
   if (kind === "rollback" && resourceType !== "variable") {
@@ -115,33 +131,52 @@ export async function assertCouldWriteDirectly(
   }
 
   if (kind === "create") {
-    await assertProjectAction(
-      ctx,
-      actorId,
-      project._id,
-      CREATE_ACTIONS[resourceType],
-      project
-    );
+    if (shared) {
+      await assertRowCapability(
+        ctx,
+        actorId,
+        project,
+        appliesToOf(args.reach ?? "all"),
+        "project.variables.create"
+      );
+    } else {
+      await assertProjectAction(
+        ctx,
+        actorId,
+        project._id,
+        CREATE_ACTIONS[resourceType],
+        project
+      );
+    }
     return { target: null, currentEnvironments: [] };
   }
-  // A share targets a row that still lives in a member project; the group
-  // is the request's project because its protection is the members' union.
+  // A share targets a row that still lives in its own project and moves it
+  // onto the holder, which is the request's project. Writing it needs the
+  // update right in every project the payload reaches.
   if (kind === "share") {
-    if (resourceType !== "variable" || !isWorkspace(project)) {
-      throw new ConvexError("Only variables can be shared into a group");
+    if (!isSharedHolder(project)) {
+      throw new ConvexError("Only variables can be shared");
     }
     const id = targetId
       ? ctx.db.normalizeId("environmentVariables", targetId)
       : null;
     const variable = id ? await ctx.db.get(id) : null;
-    if (!variable || variable.deletedAt) {
+    const source = variable ? await ctx.db.get(variable.projectId) : null;
+    if (
+      !variable ||
+      variable.deletedAt ||
+      !source ||
+      isWorkspace(source) ||
+      source.organizationId !== project.organizationId
+    ) {
       throw new ConvexError("Target variable not found");
     }
-    await assertProjectAction(
+    await assertRowCapability(
       ctx,
       actorId,
-      variable.projectId,
-      "project:manage_workspaces"
+      project,
+      appliesToOf(args.reach ?? "all"),
+      "project.variables.update"
     );
     return { target: variable, currentEnvironments: variable.environments };
   }
@@ -184,6 +219,15 @@ export async function assertCouldWriteDirectly(
     }
     if (isWrite) {
       await requireVariableAccess(ctx, actorId, variable, "write", project);
+      if (shared && args.reach !== undefined) {
+        await assertRowCapability(
+          ctx,
+          actorId,
+          project,
+          appliesToOf(args.reach),
+          "project.variables.update"
+        );
+      }
       return {
         target: variable,
         currentEnvironments:
@@ -200,6 +244,16 @@ export async function assertCouldWriteDirectly(
       };
     }
     target = variable;
+    if (shared) {
+      await assertRowCapability(
+        ctx,
+        actorId,
+        project,
+        variable.appliesTo,
+        "project.variables.delete"
+      );
+      return { target, currentEnvironments: target.environments };
+    }
   }
 
   await assertProjectAction(
@@ -210,4 +264,28 @@ export async function assertCouldWriteDirectly(
     project
   );
   return { target, currentEnvironments: target.environments };
+}
+
+/**
+ * Every reach a request on the shared holder touches: the current reach of
+ * the target row (pass it only when that row lives on the holder) and the
+ * one the payload proposes. Protection and approval on a shared row are
+ * decided across all of them.
+ */
+export function requestReaches(
+  holderRow: { appliesTo?: Id<"projects">[] } | null,
+  proposed: Reach | undefined
+): Reach[] {
+  const reaches: Reach[] = [];
+  if (holderRow) reaches.push(reachOf(holderRow.appliesTo));
+  if (proposed !== undefined) reaches.push(proposed);
+  return reaches.length > 0 ? reaches : ["all"];
+}
+
+/** One reach covering all of them, for a single capability check. */
+export function unionReach(reaches: readonly Reach[]): Reach {
+  if (reaches.some((reach) => reach === "all")) return "all";
+  return [
+    ...new Set(reaches.flatMap((reach) => (reach === "all" ? [] : reach))),
+  ];
 }

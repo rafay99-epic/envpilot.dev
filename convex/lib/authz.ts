@@ -490,13 +490,19 @@ export async function assertProjectCapability(
     throw new Error("Project not found");
   }
 
-  // A shared row is authorized against the projects that read it: reading
-  // needs any one of them, writing needs all of them. A workspace with no
-  // members falls through to the ordinary check on its own row.
+  // The shared holder, asked about as a whole, is authorized against every
+  // project in the organization: reading needs any one of them, writing
+  // needs all of them. Row-level paths narrow this to the row's own reach
+  // through assertRowCapability. An organization with no projects falls
+  // through to the ordinary check on the holder row.
   if (isWorkspace(project)) {
-    const members = await reachedProjects(ctx.db, project._id);
+    const members = await reachedProjects(
+      ctx.db,
+      project.organizationId,
+      undefined
+    );
     if (members.length > 0) {
-      return assertAcrossMembers(ctx, userId, members, capability, action);
+      return assertAcrossProjects(ctx, userId, members, capability, action);
     }
   }
 
@@ -557,12 +563,49 @@ export async function assertProjectCapability(
   };
 }
 
-async function assertAcrossMembers(
+/**
+ * A capability on one row's project. An ordinary row asks its own project; a
+ * shared row asks the projects its `appliesTo` reaches (any one for read,
+ * all of them for everything else).
+ */
+export async function assertRowCapability(
+  ctx: MutationCtx | QueryCtx,
+  userId: Id<"users">,
+  project: Doc<"projects">,
+  appliesTo: readonly Id<"projects">[] | undefined,
+  capability: CapabilityKey
+): Promise<ProjectAuthResult> {
+  if (!isWorkspace(project)) {
+    return assertProjectCapability(
+      ctx,
+      userId,
+      project._id,
+      capability,
+      project
+    );
+  }
+  const members = await reachedProjects(
+    ctx.db,
+    project.organizationId,
+    appliesTo
+  );
+  if (members.length === 0) {
+    throw new ConvexError("This shared variable no longer reaches a project.");
+  }
+  return assertAcrossProjects(ctx, userId, members, capability);
+}
+
+/**
+ * One capability across a set of projects: `project.read` passes through any
+ * of them, everything else needs all of them. A denial names the first
+ * project that lacks it.
+ */
+export async function assertAcrossProjects(
   ctx: MutationCtx | QueryCtx,
   userId: Id<"users">,
   members: Doc<"projects">[],
   capability: CapabilityKey,
-  action: string
+  action: string = capability
 ): Promise<ProjectAuthResult> {
   const check = (member: Doc<"projects">) =>
     assertProjectCapability(
@@ -597,7 +640,15 @@ async function assertAcrossMembers(
   }
 
   const results: ProjectAuthResult[] = [];
-  for (const member of members) results.push(await check(member));
+  for (const member of members) {
+    try {
+      results.push(await check(member));
+    } catch {
+      throw new ConvexError(
+        `A shared variable needs the "${capability}" permission in every project it reaches, and you do not have it in "${member.name}".`
+      );
+    }
+  }
   const restricted = results.flatMap((result) =>
     result.environmentScope ? [result.environmentScope] : []
   );
@@ -899,17 +950,14 @@ export async function getVariableAccess(
 
   if (!isWorkspace(project)) return resolveIn(variable.projectId);
 
-  // Shared row: write needs write in every project that reads it, read
-  // needs read in any of them.
+  // Shared row: write needs write in every project it reaches, read needs
+  // read in any of them.
   const members = await reachedProjects(
     ctx.db,
-    project._id,
+    project.organizationId,
     variable.appliesTo
   );
-  // Scoped to nobody is unreachable; only an unscoped empty group falls back.
-  if (members.length === 0) {
-    return variable.appliesTo ? null : resolveIn(variable.projectId);
-  }
+  if (members.length === 0) return null;
   const levels = await Promise.all(members.map((m) => resolveIn(m._id)));
   if (levels.every((level) => level === "write")) return "write";
   return levels.some((level) => level !== null) ? "read" : null;
