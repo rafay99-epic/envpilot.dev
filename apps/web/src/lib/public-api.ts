@@ -28,9 +28,12 @@ export function parseMetadataOnly(
   const snake = params.get("metadata_only");
   const camel = params.get("metadataOnly");
   if (snake === null && camel === null) return undefined;
-  // An empty `metadata_only=` must not hide `metadataOnly=true`.
-  const raw = snake || camel || "";
-  return ["1", "true", "yes", "on"].includes(raw.trim().toLowerCase());
+  // True when either spelling says so, so neither can hide the other.
+  return [snake, camel].some(
+    (raw) =>
+      raw !== null &&
+      ["1", "true", "yes", "on"].includes(raw.trim().toLowerCase())
+  );
 }
 
 /**

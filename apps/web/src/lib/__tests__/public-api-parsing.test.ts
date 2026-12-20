@@ -49,6 +49,14 @@ describe("parseMetadataOnly", () => {
     expect(parseMetadataOnly(new URLSearchParams())).toBeUndefined();
   });
 
+  it("does not let a false metadata_only hide metadataOnly", () => {
+    expect(
+      parseMetadataOnly(
+        new URLSearchParams("metadata_only=false&metadataOnly=true")
+      )
+    ).toBe(true);
+  });
+
   it("does not let an empty metadata_only hide metadataOnly", () => {
     expect(
       parseMetadataOnly(new URLSearchParams("metadata_only=&metadataOnly=true"))
