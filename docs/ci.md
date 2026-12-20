@@ -74,9 +74,19 @@ trigger; a push that only touches docs inside those app folders is a no-op.
 
 ### Auto-seeding
 
-The convex deploy runs the seed migrations on every deploy, so a release that
-adds a gated feature, a role, or a changelog entry is live the moment it
-deploys — no manual admin-panel step. All handlers are idempotent upserts.
+After a deploy, each seed runs only when its own source data changed in that
+push, so a release that adds a gated feature or a role is live the moment it
+deploys, with no admin-panel step:
+
+| Seed                    | Runs when this changed                                         |
+| ----------------------- | -------------------------------------------------------------- |
+| `seed-feature-registry` | `convex/lib/seedData.ts`                                       |
+| `seed-tier-features`    | `convex/features/admin/migrations.ts`                          |
+| `seed-role-registry`    | `convex/lib/seedData.ts`, `roleProfiles.ts`, `capabilities.ts` |
+
+Dispatching `deploy-convex.yml` from `main` runs all three. All handlers are
+idempotent upserts. Tier definitions (`seed-tier-definitions`) are never seeded
+by CI; see [`SELF_HOSTING.md`](./SELF_HOSTING.md).
 
 ## Required repository secrets
 

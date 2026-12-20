@@ -73,8 +73,9 @@ done
 
 After that, CI reruns the feature-registry, tier-features or role-registry
 seed only when that seed's source data changes in a push. Dispatching
-`deploy-convex.yml` by hand runs all three; dispatching `ci.yml` does not,
-because its deploy jobs need a push to `main` (see [`ci.md`](./ci.md)). It never creates tier
+`deploy-convex.yml` by hand from `main` runs all three; from any other branch
+the job is skipped, and dispatching `ci.yml` does not deploy at all (see
+[`ci.md`](./ci.md)). It never creates tier
 definitions, so run the loop above once on a new deployment.
 
 ### 4. Configure WorkOS
