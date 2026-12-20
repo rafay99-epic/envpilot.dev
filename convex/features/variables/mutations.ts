@@ -1368,9 +1368,7 @@ export async function rollbackCore(
   // viaRequestId. If the conflict were only caught after protection, it
   // would surface at approval time instead, the apply would throw, and the
   // request would sit pending with no way to apply it until the 30-day
-  // expiry. Checking first refuses an impossible rollback up front. This
-  // leaks nothing: assertOrgAction above already limits rollback to an
-  // actor whose role holds the rollback capability.
+  // expiry. Checking first refuses an impossible rollback up front.
   const envClashes = await findEnvironmentConflicts(ctx, {
     projectId: variable.projectId,
     key: variable.key,

@@ -679,6 +679,10 @@ export const uploadFile = action({
         replace: args.replace ?? false,
       }
     );
+    // A replace keeps the existing row's environments. A row written before
+    // this check existed can hold a name like "Production" that protection
+    // matching never recognises, so it is checked as well.
+    assertKnownEnvironments(target.environments);
     const content =
       args.encoding === "base64"
         ? args.content

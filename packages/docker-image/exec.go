@@ -14,9 +14,11 @@ var forwardedSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGH
 
 // Envpilot's own credential is not passed to the child, so an app that dumps
 // its environment (a crash reporter, printenv in an entrypoint) cannot leak a
-// key that reads the whole project. A descendant can still read the parent's
-// /proc/<ppid>/environ; replacing this process via syscall.Exec would close
-// that but drops signal handling as PID 1, so this removes the easy path only.
+// key that reads the whole project. This removes the easy path only: with
+// ENVPILOT_TOKEN_FILE the mounted file is still readable by the child, and a
+// descendant can read the parent's /proc/<ppid>/environ. Replacing this
+// process via syscall.Exec would close the latter but drops signal handling
+// as PID 1.
 var strippedChildEnv = map[string]struct{}{
 	"ENVPILOT_TOKEN":      {},
 	"ENVPILOT_TOKEN_FILE": {},

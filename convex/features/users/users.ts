@@ -43,39 +43,6 @@ export const _getByWorkosId = internalQuery({
   },
 });
 
-export const search = query({
-  args: {
-    searchTerm: v.string(),
-    organizationId: v.id("organizations"),
-    limit: v.optional(v.number()),
-  },
-  handler: async (ctx, args) => {
-    const searchLower = args.searchTerm.toLowerCase();
-    const limit = args.limit ?? 10;
-
-    // Only search users who are members of the specified organization
-    const members = await ctx.db
-      .query("organizationMembers")
-      .withIndex("by_organization", (q) =>
-        q.eq("organizationId", args.organizationId)
-      )
-      .collect();
-
-    const users = await Promise.all(members.map((m) => ctx.db.get(m.userId)));
-
-    const matches = users
-      .filter(
-        (user): user is NonNullable<typeof user> =>
-          user !== null &&
-          (user.email.toLowerCase().includes(searchLower) ||
-            (user.name?.toLowerCase().includes(searchLower) ?? false))
-      )
-      .slice(0, limit);
-
-    return matches;
-  },
-});
-
 export const listAllForLoopsBackfill = internalQuery({
   args: {},
   handler: async (ctx) => {
