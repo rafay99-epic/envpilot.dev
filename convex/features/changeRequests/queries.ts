@@ -15,7 +15,11 @@ import {
   touchedEnvironments,
 } from "../../lib/protection";
 import { reachOf } from "../../lib/projectKind";
-import { assertCouldWriteDirectly, requestEnvironmentScope } from "./authorize";
+import {
+  assertCouldWriteDirectly,
+  requestEnvironmentScope,
+  requestReaches,
+} from "./authorize";
 import { collectVisibleInOrg, orgRequestScopes } from "./visibility";
 
 /** Read window for every list here; the inbox is a queue, not an archive. */
@@ -468,6 +472,8 @@ export const canProposeVariableChange = internalQuery({
     variableId: v.optional(v.id("environmentVariables")),
     environments: v.optional(v.array(v.string())),
     targetVersion: v.optional(v.number()),
+    /** Shared rows: the reach the proposal moves the row to. */
+    reach: v.optional(v.union(v.literal("all"), v.array(v.id("projects")))),
   },
   returns: v.array(v.string()),
   handler: async (ctx, args) => {
@@ -491,18 +497,21 @@ export const canProposeVariableChange = internalQuery({
         kind: args.kind,
         targetId: args.variableId,
         targetVersion: args.targetVersion,
+        reach: args.reach,
       }
     );
     const environments = touchedEnvironments(
       currentEnvironments,
       args.environments
     );
+    // The same reach-aware rules fileChangeRequest applies, so this
+    // pre-check and the filing can never disagree.
     const scope = await requestEnvironmentScope(
       ctx,
       args.userId,
       project,
       target,
-      undefined,
+      args.reach,
       environmentScope
     );
     if (!isEnvironmentScopeAllowed(scope, environments)) {
@@ -510,11 +519,15 @@ export const canProposeVariableChange = internalQuery({
         `Your access is limited to these environments: ${(scope ?? []).join(", ")}`
       );
     }
+    const holderRow =
+      target && "key" in target && target.projectId === project._id
+        ? target
+        : null;
     return protectedEnvironmentsFor(
       ctx,
       project,
       environments,
-      target && "key" in target ? [reachOf(target.appliesTo)] : undefined
+      requestReaches(holderRow, args.reach)
     );
   },
 });
