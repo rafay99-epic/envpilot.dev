@@ -196,8 +196,9 @@ export function listNames(names: readonly string[]): string {
 
 /**
  * Own rows plus the shared rows that reach this project, as one list. A
- * project's own value wins: a shared row keeps only the environments no own
- * row with its key covers, and drops out when none remain. Shared rows come
+ * project's own value wins: a shared row keeps only the environments the
+ * server says no own row takes over (`overriddenEnvironments`), and drops
+ * out when none remain. Shared rows come
  * first, sorted by key; own rows keep the server's order so pagination stays
  * stable. `toRow` builds the list shape for a shared row.
  */
@@ -215,7 +216,8 @@ export function mergeSharedRows<T extends ListableRow>(
     .sort((a, b) => a.key.localeCompare(b.key))
     .flatMap((row): MergedRow<T>[] => {
       const sameKey = ownByKey.get(row.key) ?? [];
-      const taken = new Set(sameKey.flatMap((ownRow) => ownRow.environments));
+      // The server's list is exact; loaded own pages may miss the own row.
+      const taken = new Set(row.overriddenEnvironments);
       const environments = row.environments.filter((env) => !taken.has(env));
       if (environments.length === 0) return [];
       const sharedEnvs = new Set(row.environments);

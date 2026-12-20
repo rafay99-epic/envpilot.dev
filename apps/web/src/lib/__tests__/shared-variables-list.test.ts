@@ -35,7 +35,12 @@ function own(id: string, key: string, environments: string[]): ListableRow {
   };
 }
 
-function shared(id: string, key: string, environments: string[]): SharedRow {
+function shared(
+  id: string,
+  key: string,
+  environments: string[],
+  overriddenEnvironments: string[] = []
+): SharedRow {
   return {
     variableId: id as Id<"environmentVariables">,
     key,
@@ -53,8 +58,8 @@ function shared(id: string, key: string, environments: string[]): SharedRow {
       { _id: A, name: "Portal" },
       { _id: B, name: "Crisp" },
     ],
-    overriddenHere: false,
-    overriddenEnvironments: [],
+    overriddenHere: overriddenEnvironments.length > 0,
+    overriddenEnvironments,
     canRevert: true,
     canEdit: true,
     canDelete: true,
@@ -84,7 +89,7 @@ describe("mergeSharedRows", () => {
   it("lets the project's own value win per environment", () => {
     const rows = mergeSharedRows(
       [own("o1", "TOKEN", ["production"])],
-      [shared("s1", "TOKEN", ["development", "production"])],
+      [shared("s1", "TOKEN", ["development", "production"], ["production"])],
       sharedToListable
     );
     const sharedRow = rows.find((row) => row.shared);
@@ -96,12 +101,21 @@ describe("mergeSharedRows", () => {
   it("drops a shared row every environment of which is overridden", () => {
     const rows = mergeSharedRows(
       [own("o1", "TOKEN", ["development", "production"])],
-      [shared("s1", "TOKEN", ["production"])],
+      [shared("s1", "TOKEN", ["production"], ["production"])],
       sharedToListable
     );
     expect(rows).toHaveLength(1);
     expect(rows[0]._id).toBe("o1");
     expect(rows[0].overrides?.map((r) => r.variableId)).toEqual(["s1"]);
+  });
+
+  it("narrows by the server's list even when the own row is not loaded", () => {
+    const rows = mergeSharedRows(
+      [],
+      [shared("s1", "TOKEN", ["development", "production"], ["production"])],
+      sharedToListable
+    );
+    expect(rows[0].environments).toEqual(["development"]);
   });
 
   it("does not mark an own row whose environments do not meet the shared row", () => {
@@ -199,8 +213,8 @@ describe("mergeSharedRows with several shared rows for one key", () => {
     const rows = mergeSharedRows(
       [own("o1", "TOKEN", ["development", "production"])],
       [
-        shared("s1", "TOKEN", ["development", "staging"]),
-        shared("s2", "TOKEN", ["production"]),
+        shared("s1", "TOKEN", ["development", "staging"], ["development"]),
+        shared("s2", "TOKEN", ["production"], ["production"]),
       ],
       sharedToListable
     );
