@@ -427,9 +427,7 @@ export function SharedVariableDeleteDialog({
 
   const count = row.reachedProjects.length;
   const label = state.everywhere
-    ? count === 1
-      ? "Delete"
-      : `Delete from all ${count} projects`
+    ? deleteAllLabel(row)
     : `Remove from ${projectName}`;
 
   return (
@@ -443,9 +441,11 @@ export function SharedVariableDeleteDialog({
     >
       <div className="space-y-4">
         <p className="text-sm text-ink-muted">
-          {count === 1
-            ? `Only ${projectName} uses this shared value.`
-            : `This value is shared by ${count} projects.`}
+          {row.reach === "all"
+            ? "This value is shared by every project, including ones created later. Deleting it everywhere also stops new projects getting it."
+            : reachesOnlyOne(row)
+              ? `Only ${projectName} uses this shared value.`
+              : `This value is shared by ${count} projects.`}
         </p>
         <DeleteChoices
           row={row}
@@ -519,15 +519,21 @@ function DeleteChoices({
           checked={everywhere}
           onSelect={() => onChange(true)}
           title={
-            row.reachedProjects.length === 1
-              ? `Delete ${row.key}`
-              : `Delete from all ${row.reachedProjects.length} projects`
+            reachesOnlyOne(row) ? `Delete ${row.key}` : deleteAllLabel(row)
           }
           detail="Moves to trash for 7 days. Type the key to confirm."
         />
       )}
     </div>
   );
+}
+
+/** The delete-everywhere wording; an all-projects row also covers new ones. */
+function deleteAllLabel(row: SharedRow): string {
+  if (reachesOnlyOne(row)) return "Delete";
+  return row.reach === "all"
+    ? "Delete from every project"
+    : `Delete from all ${row.reachedProjects.length} projects`;
 }
 
 /** "Type KEY to confirm", as in ConfirmDialog. */

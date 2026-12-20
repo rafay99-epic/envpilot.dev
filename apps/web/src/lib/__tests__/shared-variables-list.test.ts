@@ -393,7 +393,22 @@ describe("reachesOnlyOne", () => {
     const row = shared("s1", "K", ["development"]);
     expect(reachesOnlyOne(row)).toBe(false);
     expect(
-      reachesOnlyOne({ ...row, reachedProjects: [{ _id: A, name: "Portal" }] })
+      reachesOnlyOne({
+        ...row,
+        reach: [A],
+        reachedProjects: [{ _id: A, name: "Portal" }],
+      })
     ).toBe(true);
+  });
+
+  it("is false for an all-projects row in a one-project org", () => {
+    const row = shared("s1", "K", ["development"]);
+    expect(
+      reachesOnlyOne({
+        ...row,
+        reach: "all",
+        reachedProjects: [{ _id: A, name: "Portal" }],
+      })
+    ).toBe(false);
   });
 });

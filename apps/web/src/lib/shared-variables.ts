@@ -33,15 +33,16 @@ export function isSharedReach(reach: Reach): boolean {
 }
 
 /**
- * A shared row that reaches a single project (the others were removed). It
- * is still shared and listed as "1 project", but there is no other project:
- * every edit is for all of it (no "Only this project") and delete has one
- * choice.
+ * A shared row whose explicit project list is a single project (the others
+ * were removed). It is still shared and listed as "1 project", but there is
+ * no other project: every edit is for all of it (no "Only this project") and
+ * delete has one choice. An "all projects" row never counts, even when the
+ * org has one project today: it also reaches every project created later.
  */
 export function reachesOnlyOne(
-  row: Pick<SharedRow, "reachedProjects">
+  row: Pick<SharedRow, "reach" | "reachedProjects">
 ): boolean {
-  return row.reachedProjects.length === 1;
+  return row.reach !== "all" && row.reachedProjects.length === 1;
 }
 
 /** Same items, any order. */
