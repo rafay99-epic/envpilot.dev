@@ -126,7 +126,7 @@ export function VariableEditDialog({
       const result = await makeShared({
         variableId,
         reach: toReachArg(data.reach ?? []),
-        keepTheirs: data.keepTheirs ?? [],
+        replaceTheirs: data.replaceTheirs ?? [],
       });
       toast.success(
         "requested" in result ? "Sharing it was sent for approval." : "Shared."

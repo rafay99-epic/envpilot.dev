@@ -259,22 +259,28 @@ describe("sharing never compares or replaces a value the caller cannot read", ()
     const shared = plan([hidden]);
     const byVariable = await verdicts(noVault, shared, "guess");
     expect(byVariable.get(hidden.variableId)).toBe("different");
-    // Not kept by choice, still never replaced.
-    expect(copiesToTrash(shared, byVariable, [])).toEqual([]);
+    // Even when its project is named for replacement.
+    expect(copiesToTrash(shared, byVariable, [P2])).toEqual([]);
   });
 
-  it("replaces a readable copy unless its project is kept", () => {
+  it("replaces a different value only when its project is named", () => {
     const visible = clash("visible", P2);
     const byVariable = new Map([[visible.variableId, "different" as const]]);
-    expect(copiesToTrash(plan([visible]), byVariable, [])).toEqual([
+    expect(copiesToTrash(plan([visible]), byVariable, [])).toEqual([]);
+    expect(copiesToTrash(plan([visible]), byVariable, [P2])).toEqual([
       visible.variableId,
     ]);
-    expect(copiesToTrash(plan([visible]), byVariable, [P2])).toEqual([]);
   });
 
-  it("keeps a same-value copy the caller cannot delete in a kept project", () => {
-    const locked = clash("locked", P2, { canDelete: false });
-    const byVariable = new Map([[locked.variableId, "same" as const]]);
-    expect(copiesToTrash(plan([locked]), byVariable, [P2])).toEqual([]);
+  it("merges a same-value copy without being asked, unless the caller cannot delete it", () => {
+    const same = clash("same", P2);
+    const locked = clash("locked", P1, { canDelete: false });
+    const byVariable = new Map([
+      [same.variableId, "same" as const],
+      [locked.variableId, "same" as const],
+    ]);
+    expect(copiesToTrash(plan([same, locked]), byVariable, [])).toEqual([
+      same.variableId,
+    ]);
   });
 });

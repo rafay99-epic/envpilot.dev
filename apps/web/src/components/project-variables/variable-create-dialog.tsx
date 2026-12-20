@@ -119,7 +119,7 @@ export function VariableCreateDialog({
         description: data.description || undefined,
         isSensitive: data.isSensitive,
         reach: toReachArg(data.reach ?? [projectId]),
-        keepTheirs: data.keepTheirs ?? [],
+        replaceTheirs: data.replaceTheirs ?? [],
       });
       const requested = "requested" in result;
       toast.success(

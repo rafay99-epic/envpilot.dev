@@ -337,8 +337,8 @@ export const _plan = internalQuery({
     key: v.optional(v.string()),
     environments: v.optional(v.array(v.string())),
     description: v.optional(v.string()),
-    /** Projects whose different value the caller chose to keep. */
-    keepTheirs: v.optional(v.array(v.id("projects"))),
+    /** Projects whose different own value the caller chose to replace. */
+    replaceTheirs: v.optional(v.array(v.id("projects"))),
   },
   handler: async (ctx, args): Promise<SharePlan> => {
     const actor = await requireAuthedUser(ctx);
@@ -492,18 +492,19 @@ export const _plan = internalQuery({
       }
     }
 
-    // Preflight, before any verdict exists: a readable copy the write would
-    // replace (its project is not kept) must be deletable by the caller.
-    // Deciding this from permissions and choices alone keeps the outcome
-    // independent of the values, and a protected request never stages a
-    // replacement its requester could not apply.
+    // Preflight, before any verdict exists: a readable copy in a project the
+    // caller asked to replace must be deletable by them. Deciding this from
+    // permissions and choices alone keeps the outcome independent of the
+    // values, and a protected request never stages a replacement its
+    // requester could not apply. Same-value copies the caller cannot delete
+    // simply stay (copiesToTrash).
     if (args.mode !== "check") {
       const blocked = clashes.find(
         (clash) =>
           clash.value !== null &&
           !clash.canDelete &&
           replaceableEnvironments(clash, environments) &&
-          !(args.keepTheirs ?? []).includes(clash.projectId)
+          (args.replaceTheirs ?? []).includes(clash.projectId)
       );
       if (blocked) {
         throw new ConvexError(

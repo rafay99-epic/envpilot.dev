@@ -94,15 +94,17 @@ export async function verdicts(
 
 /**
  * The own copies a shared write replaces: same-value copies, and different
- * ones unless their project is in `keepTheirs`. Never replaced: a copy that
+ * ones only when the request names their project in `replaceTheirs`. Every
+ * other different value stays that project's own, so a request sent before
+ * the client saw a clash can never overwrite it. Never replaced: a copy that
  * also covers environments outside the shared row, one the caller cannot
- * read, or one the caller cannot delete (only possible for a kept project;
- * `_plan` refuses the rest before any verdict).
+ * read, or one the caller cannot delete (a same-value copy then simply
+ * stays; `_plan` refuses a named one before any verdict).
  */
 export function copiesToTrash(
   plan: Pick<SharePlan, "clashes" | "environments">,
   byVariable: Map<Id<"environmentVariables">, Verdict>,
-  keepTheirs: readonly Id<"projects">[]
+  replaceTheirs: readonly Id<"projects">[]
 ): Id<"environmentVariables">[] {
   return plan.clashes
     .filter(
@@ -114,7 +116,7 @@ export function copiesToTrash(
     .filter(
       (clash) =>
         byVariable.get(clash.variableId) === "same" ||
-        !keepTheirs.includes(clash.projectId)
+        replaceTheirs.includes(clash.projectId)
     )
     .map((clash) => clash.variableId);
 }
@@ -187,7 +189,7 @@ export const create = action({
     description: v.optional(v.string()),
     isSensitive: v.optional(v.boolean()),
     reach: reachValidator,
-    keepTheirs: v.array(v.id("projects")),
+    replaceTheirs: v.array(v.id("projects")),
   },
   returns: writeResult,
   handler: async (ctx, args): Promise<WriteResult> => {
@@ -200,13 +202,13 @@ export const create = action({
         environments: args.environments,
         description: args.description,
         reach: args.reach,
-        keepTheirs: args.keepTheirs,
+        replaceTheirs: args.replaceTheirs,
       }
     );
     const trashIds = copiesToTrash(
       plan,
       await verdicts(ctx, plan, args.value),
-      args.keepTheirs
+      args.replaceTheirs
     );
     const holderId: Id<"projects"> = await ctx.runMutation(
       internal.features.shared.mutations._ensureHolder,
@@ -282,7 +284,7 @@ export const makeShared = action({
   args: {
     variableId: v.id("environmentVariables"),
     reach: reachValidator,
-    keepTheirs: v.array(v.id("projects")),
+    replaceTheirs: v.array(v.id("projects")),
   },
   returns: writeResult,
   handler: async (ctx, args): Promise<WriteResult> => {
@@ -292,13 +294,13 @@ export const makeShared = action({
         mode: "share",
         variableId: args.variableId,
         reach: args.reach,
-        keepTheirs: args.keepTheirs,
+        replaceTheirs: args.replaceTheirs,
       }
     );
     const trashIds = copiesToTrash(
       plan,
       await verdicts(ctx, plan, undefined),
-      args.keepTheirs
+      args.replaceTheirs
     );
     const holderId: Id<"projects"> = await ctx.runMutation(
       internal.features.shared.mutations._ensureHolder,

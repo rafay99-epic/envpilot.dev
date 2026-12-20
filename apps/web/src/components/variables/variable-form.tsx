@@ -27,8 +27,8 @@ export interface VariableFormData {
   tagIds?: string[];
   /** Set when the form shows the Projects row. */
   reach?: Reach;
-  /** Projects with a different own value that keep it. */
-  keepTheirs?: Id<"projects">[];
+  /** Projects whose different own value the shared one replaces. */
+  replaceTheirs?: Id<"projects">[];
 }
 
 interface VariableFormProps {
