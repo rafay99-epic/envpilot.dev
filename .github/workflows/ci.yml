@@ -496,7 +496,11 @@ jobs:
     needs: [changes, checks-passed]
     # main-only (minutes diet): deploys are the only consumer of the artifact;
     # PR compile breakage is already caught by the consolidated checks job.
+    # !failure() is required: checks-passed depends on build-jetbrains and
+    # smoke-docker-image, and without it a skip in either (no JetBrains or
+    # Docker change) cascades here and the release ships with no tarball.
     if: |
+      !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.changes.outputs.run_cli == 'true'
     runs-on: ubuntu-latest
@@ -529,8 +533,9 @@ jobs:
   build-extension:
     name: Build VSIX
     needs: [changes, checks-passed]
-    # main-only (minutes diet): see build-cli.
+    # main-only (minutes diet) and !failure() for skip cascades: see build-cli.
     if: |
+      !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.changes.outputs.run_extension == 'true'
     runs-on: ubuntu-latest
