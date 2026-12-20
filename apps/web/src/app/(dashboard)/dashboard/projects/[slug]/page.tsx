@@ -171,6 +171,7 @@ export default function ProjectDetailPage({ params }: ProjectPageProps) {
         projectName={project.name}
         organizationId={orgId}
         canCreateVariable={canCreateVariable}
+        showRotation={showRotation}
       />
 
       <VariableDeleteDialog

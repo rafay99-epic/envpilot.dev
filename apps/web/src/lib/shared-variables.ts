@@ -145,6 +145,21 @@ export function otherSharingProjects(
   return ids.size;
 }
 
+/**
+ * The rotation argument for a shared edit: absent when the schedule did not
+ * change, null to clear it, else the new number of days. The form reports
+ * "off" as 0 or undefined.
+ */
+export function rotationChange(
+  current: number | null,
+  picked: number | undefined
+): number | null | undefined {
+  const before = current ?? 0;
+  const after = picked ?? 0;
+  if (before === after) return undefined;
+  return after === 0 ? null : after;
+}
+
 /** "A", "A and B", "A, B and C". */
 export function listNames(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";

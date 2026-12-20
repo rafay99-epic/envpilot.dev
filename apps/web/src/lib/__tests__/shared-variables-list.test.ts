@@ -9,6 +9,7 @@ import {
   otherSharingProjects,
   ownValueEnvironments,
   revertProposal,
+  rotationChange,
   sameReach,
   sharedDeleteOptions,
   sharedToListable,
@@ -254,5 +255,19 @@ describe("otherSharingProjects", () => {
     };
     expect(otherSharingProjects([first, second], A)).toBe(2);
     expect(otherSharingProjects([first], A)).toBe(1);
+  });
+});
+
+describe("rotationChange", () => {
+  it("leaves an unchanged schedule out of the edit", () => {
+    expect(rotationChange(null, undefined)).toBeUndefined();
+    expect(rotationChange(null, 0)).toBeUndefined();
+    expect(rotationChange(90, 90)).toBeUndefined();
+  });
+
+  it("sets a new schedule and clears a turned-off one", () => {
+    expect(rotationChange(null, 30)).toBe(30);
+    expect(rotationChange(90, 30)).toBe(30);
+    expect(rotationChange(90, 0)).toBeNull();
   });
 });

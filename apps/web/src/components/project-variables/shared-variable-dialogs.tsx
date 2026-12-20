@@ -25,6 +25,7 @@ import {
   otherSharingProjects,
   ownValueEnvironments,
   reachWithout,
+  rotationChange,
   revertProposal,
   sameMembers,
   sharedDeleteOptions,
@@ -85,6 +86,7 @@ export function SharedVariableEditDialog({
   projectName,
   organizationId,
   canCreateVariable,
+  showRotation,
 }: {
   variable: Variable | null;
   onClose: () => void;
@@ -92,6 +94,8 @@ export function SharedVariableEditDialog({
   projectName: string;
   organizationId: Id<"organizations"> | undefined;
   canCreateVariable: boolean;
+  /** The org's secret_rotation gate, as for every other variable. */
+  showRotation: boolean;
 }) {
   const row = variable?.shared ?? null;
   const { update, setReach } = useSharedActions();
@@ -116,7 +120,11 @@ export function SharedVariableEditDialog({
     data: VariableFormData
   ) => {
     if (!row || !projectId) return;
+    const rotation = showRotation
+      ? rotationChange(row.rotationFrequencyDays, data.rotationFrequencyDays)
+      : undefined;
     const fieldsChanged =
+      rotation !== undefined ||
       data.value !== "" ||
       data.description !== (row.description ?? "") ||
       data.isSensitive !== row.isSensitive ||
@@ -150,6 +158,7 @@ export function SharedVariableEditDialog({
               : data.environments,
           description: data.description,
           isSensitive: data.isSensitive,
+          rotationFrequencyDays: rotation,
           scope,
         });
         requested = "requested" in result;
@@ -194,9 +203,11 @@ export function SharedVariableEditDialog({
               description: row.description,
               environments: row.environments,
               isSensitive: row.isSensitive,
+              rotationFrequencyDays: row.rotationFrequencyDays ?? undefined,
             }
           : null
       }
+      showRotation={showRotation}
       onSave={handleSave}
       protectedEnvironments={protection?.environments}
       allowedEnvironments={protection?.allowedEnvironments}
