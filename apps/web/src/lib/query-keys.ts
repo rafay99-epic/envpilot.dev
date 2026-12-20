@@ -8,6 +8,10 @@
  * and specific sub-keys for individual queries.
  */
 export const queryKeys = {
+  integrations: {
+    providers: () => ["integrations", "providers"] as const,
+  },
+
   auth: {
     all: ["auth"] as const,
     me: () => ["auth", "me"] as const,

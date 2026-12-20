@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useQuery as useCachedQuery } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
@@ -27,6 +28,7 @@ import { useFeatureGate } from "@/hooks/useFeatureGate";
 import { useOrganizationProjects } from "@/hooks/useProjects";
 import { useNow } from "@/hooks";
 import { sanitizeConvexError } from "@/lib/error-messages";
+import { queryKeys } from "@/lib/query-keys";
 
 type Provider = "slack" | "discord";
 type EventGroup = "variables" | "requests" | "members" | "security" | "docs";
@@ -61,13 +63,8 @@ type ProjectOption = {
   name: string;
 };
 
-type ProviderState =
-  | { status: "loading" }
-  | { status: "error" }
-  | { status: "ready"; slack: boolean; discord: boolean };
-
 /** Which chat providers this deployment can connect. Toasts on failure. */
-async function fetchProviderState(): Promise<ProviderState> {
+async function fetchProviders(): Promise<Record<Provider, boolean>> {
   try {
     const response = await fetch("/api/integrations/providers", {
       cache: "no-store",
@@ -77,14 +74,10 @@ async function fetchProviderState(): Promise<ProviderState> {
       slack?: unknown;
       discord?: unknown;
     };
-    return {
-      status: "ready",
-      slack: data.slack === true,
-      discord: data.discord === true,
-    };
-  } catch {
+    return { slack: data.slack === true, discord: data.discord === true };
+  } catch (error) {
     toast.error("Connection options could not be loaded.");
-    return { status: "error" };
+    throw error;
   }
 }
 
@@ -241,22 +234,16 @@ export function IntegrationsSection({
   const featureGate = useFeatureGate(organizationId, "team_notifications");
   const deliveryBlockedByPlan = !featureGate.isLoading && !featureGate.allowed;
 
-  const [providerState, setProviderState] = useState<ProviderState>({
-    status: "loading",
+  // Fetched once per mount, like before; Retry refetches.
+  const providers = useCachedQuery({
+    queryKey: queryKeys.integrations.providers(),
+    queryFn: fetchProviders,
+    retry: false,
+    staleTime: Infinity,
   });
   const [connectingProvider, setConnectingProvider] = useState<Provider | null>(
     null
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    void fetchProviderState().then((next) => {
-      if (!cancelled) setProviderState(next);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const searchParams = useSearchParams();
   const pathname = usePathname();
@@ -476,19 +463,16 @@ export function IntegrationsSection({
           featureName="Slack & Discord Notifications"
           fallbackVariant="line"
         >
-          {providerState.status === "loading" ? (
+          {providers.isFetching || providers.isPending ? (
             <ProviderLoadingRows />
-          ) : providerState.status === "error" ? (
+          ) : providers.isError ? (
             <div className="flex items-center justify-between gap-4 border-t border-line py-4">
               <p className="text-sm text-ink-muted">
                 Connection options are temporarily unavailable.
               </p>
               <TerminalButton
                 variant="secondary"
-                onClick={() => {
-                  setProviderState({ status: "loading" });
-                  void fetchProviderState().then(setProviderState);
-                }}
+                onClick={() => void providers.refetch()}
               >
                 Retry
               </TerminalButton>
@@ -496,7 +480,7 @@ export function IntegrationsSection({
           ) : (
             <div className="divide-y divide-line border-t border-line">
               {(["slack", "discord"] as const).map((provider) => {
-                const available = providerState[provider];
+                const available = providers.data[provider];
                 const connecting = connectingProvider === provider;
                 return (
                   <div
