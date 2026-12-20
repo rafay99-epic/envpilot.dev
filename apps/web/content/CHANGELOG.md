@@ -21,7 +21,7 @@ date: 2026-12-20
 types: [fix]
 ---
 
-- `envpilot pull`, `push` and `init` counted a committed `.env.example`, `.env.sample` or `.env.template` as a leaked secret and refused to run. Templates are meant to be committed and are now ignored, the same way `envpilot doctor` already treated them.
+- `envpilot pull`, `push` and `init` counted a committed `.env.example`, `.env.sample`, `.env.template` or `.env.dist` as a leaked secret and refused to run. Templates are meant to be committed and are now ignored, the same way `envpilot doctor` already treated them.
 - A command that fails because the network is down or WorkOS could not be reached is no longer sent to error reporting. It is still shown to you.
 
 <!-- entry -->

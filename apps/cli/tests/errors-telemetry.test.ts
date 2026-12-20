@@ -72,6 +72,16 @@ describe("CLI error telemetry", () => {
     expect(sentry.captureError).toHaveBeenCalledOnce();
   });
 
+  it("still reports a server-side vault failure about the network", async () => {
+    const error = new Error(
+      "[CONVEX A(features/variables/values:pullValues)] [Request ID: abc] Server Error Uncaught Error: Vault read failed (code=network_error)"
+    );
+
+    await expect(handleError(error)).rejects.toThrow();
+
+    expect(sentry.captureError).toHaveBeenCalledOnce();
+  });
+
   it("does not report expected authentication failures", async () => {
     const error = new CLIError(
       "You are not authenticated.",

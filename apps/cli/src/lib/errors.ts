@@ -279,7 +279,15 @@ export function isConnectivityError(error: unknown): boolean {
     return false;
   }
   const message = error instanceof Error ? error.message : String(error);
-  return /fetch failed|network|socket hang up|getaddrinfo|connect timeout/i.test(
+  // Anything Convex sent back is a server answer, even when it is about the
+  // network (the vault action throws "Vault read failed (code=network_error)").
+  if (
+    (error as { data?: unknown })?.data !== undefined ||
+    /\[CONVEX |\[Request ID:/.test(message)
+  ) {
+    return false;
+  }
+  return /fetch failed|network (error|request failed|timeout)|socket hang up|getaddrinfo|connect timeout/i.test(
     message
   );
 }
