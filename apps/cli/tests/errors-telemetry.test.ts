@@ -61,6 +61,17 @@ describe("CLI error telemetry", () => {
     expect(sentry.captureError).not.toHaveBeenCalled();
   });
 
+  it("still reports a server error whose message mentions the network", async () => {
+    const error = Object.assign(new Error("NETWORK_URL failed validation"), {
+      code: "SERVER_ERROR",
+      statusCode: 500,
+    });
+
+    await expect(handleError(error)).rejects.toThrow();
+
+    expect(sentry.captureError).toHaveBeenCalledOnce();
+  });
+
   it("does not report expected authentication failures", async () => {
     const error = new CLIError(
       "You are not authenticated.",

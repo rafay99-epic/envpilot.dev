@@ -269,8 +269,15 @@ export function isConnectivityError(error: unknown): boolean {
     return true;
   }
   // An error that carries an HTTP status is a server RESPONSE, not a
-  // connectivity failure.
-  if ((error as { status?: number })?.status !== undefined) return false;
+  // connectivity failure. APIError calls it statusCode and uses 0 for "no
+  // response", which is still connectivity.
+  const { status, statusCode } = (error ?? {}) as {
+    status?: number;
+    statusCode?: number;
+  };
+  if (status !== undefined || (statusCode !== undefined && statusCode !== 0)) {
+    return false;
+  }
   const message = error instanceof Error ? error.message : String(error);
   return /fetch failed|network|socket hang up|getaddrinfo|connect timeout/i.test(
     message
