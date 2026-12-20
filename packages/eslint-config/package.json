@@ -13,10 +13,10 @@
     "*.mjs"
   ],
   "dependencies": {
-    "typescript-eslint": "^8"
+    "typescript-eslint": "^8.76.0"
   },
   "peerDependencies": {
-    "eslint": "^9",
-    "typescript": "^5"
+    "eslint": "^9.39.5",
+    "typescript": "^5.9.3"
   }
 }

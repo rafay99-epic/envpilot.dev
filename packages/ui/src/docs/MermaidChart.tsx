@@ -36,12 +36,10 @@ export function MermaidChart({ chart }: { chart: string | undefined }) {
   // strands every diagram the editor's live preview sees mid-keystroke.
   const [svg, setSvg] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const empty = !chart || chart.trim().length === 0;
 
   useEffect(() => {
-    if (!chart || chart.trim().length === 0) {
-      setFailed(true);
-      return;
-    }
+    if (!chart || empty) return;
     let cancelled = false;
 
     if (!initialized) {
@@ -84,9 +82,9 @@ export function MermaidChart({ chart }: { chart: string | undefined }) {
     return () => {
       cancelled = true;
     };
-  }, [chart]);
+  }, [chart, empty]);
 
-  if (failed) {
+  if (empty || failed) {
     return (
       <pre className="my-6 overflow-x-auto rounded-xl border border-line bg-surface/40 p-4 text-xs text-ink-muted">
         {chart ?? "Unknown diagram"}

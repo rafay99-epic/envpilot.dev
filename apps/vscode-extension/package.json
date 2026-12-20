@@ -452,19 +452,19 @@
     "@envpilot/eslint-config": "workspace:*",
     "@envpilot/secret-files": "workspace:*",
     "@envpilot/tsconfig": "workspace:*",
-    "@types/node": "^22",
-    "@types/vscode": "^1.85.0",
-    "@vscode/vsce": "^3.7.1",
-    "esbuild": "^0.19.8",
-    "eslint": "^9",
+    "@types/node": "^22.20.8",
+    "@types/vscode": "^1.150.0",
+    "@vscode/vsce": "^3.9.2",
+    "esbuild": "^0.19.12",
+    "eslint": "^9.39.5",
     "npm-run-all": "^4.1.5",
-    "typescript": "^5.3.2",
-    "typescript-eslint": "^8",
-    "vitest": "^1.0.0"
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^1.6.1"
   },
   "dependencies": {
-    "@sentry/node": "^10.43.0",
-    "axios": "^1.6.2",
-    "convex": "^1.32.0"
+    "@sentry/node": "^10.78.2",
+    "axios": "^1.22.0",
+    "convex": "^1.52.0"
   }
 }
