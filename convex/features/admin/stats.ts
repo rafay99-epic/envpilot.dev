@@ -1,5 +1,6 @@
 import { query } from "../../_generated/server";
 import { requireAdmin } from "./auth";
+import { isWorkspace } from "../../lib/projectKind";
 
 // Admin dashboard reads are reactive (re-run on every write to any of these
 // tables platform-wide). This cap bounds worst-case read cost per render and
@@ -18,9 +19,10 @@ export const getStats = query({
     const organizations = await ctx.db
       .query("organizations")
       .take(ADMIN_DASHBOARD_SCAN_CAP);
-    const projects = await ctx.db
-      .query("projects")
-      .take(ADMIN_DASHBOARD_SCAN_CAP);
+    // Shared-variable holders are project rows, not projects.
+    const projects = (
+      await ctx.db.query("projects").take(ADMIN_DASHBOARD_SCAN_CAP)
+    ).filter((project) => !isWorkspace(project));
 
     const unreadMessages = await ctx.db
       .query("contactMessages")
@@ -118,9 +120,10 @@ export const getAnalytics = query({
     const organizations = await ctx.db
       .query("organizations")
       .take(ADMIN_DASHBOARD_SCAN_CAP);
-    const projects = await ctx.db
-      .query("projects")
-      .take(ADMIN_DASHBOARD_SCAN_CAP);
+    // Shared-variable holders are project rows, not projects.
+    const projects = (
+      await ctx.db.query("projects").take(ADMIN_DASHBOARD_SCAN_CAP)
+    ).filter((project) => !isWorkspace(project));
 
     // Messages and tickets
     const contactMessages = await ctx.db

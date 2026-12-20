@@ -1,5 +1,6 @@
 import { query } from "../../_generated/server";
 import { requireAdmin } from "./auth";
+import { isWorkspace } from "../../lib/projectKind";
 
 export const listOrganizations = query({
   args: {},
@@ -18,10 +19,13 @@ export const listOrganizations = query({
         .withIndex("by_organization", (q) => q.eq("organizationId", org._id))
         .collect();
 
-      const projects = await ctx.db
-        .query("projects")
-        .withIndex("by_organization", (q) => q.eq("organizationId", org._id))
-        .collect();
+      // The shared-variable holder is a project row, not a project.
+      const projects = (
+        await ctx.db
+          .query("projects")
+          .withIndex("by_organization", (q) => q.eq("organizationId", org._id))
+          .collect()
+      ).filter((project) => !isWorkspace(project));
 
       // Resolve tier from org owner's userTiers record
       const ownerTier = await ctx.db

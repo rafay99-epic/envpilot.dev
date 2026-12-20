@@ -2,7 +2,7 @@ import type { DatabaseReader } from "../../_generated/server";
 import { Id } from "../../_generated/dataModel";
 import { resolveFeatureValue, type OrgGateContext } from "./resolver";
 import type { Surface } from "../../lib/surfaces";
-import { activeProjectsQuery } from "../../lib/projectKind";
+import { activeProjectsQuery, findSharedHolder } from "../../lib/projectKind";
 
 // A limit is a number or null (unlimited). The resolver types denials by
 // feature, so a boolean here means a boolean-typed row was read as a limit:
@@ -352,11 +352,13 @@ export async function countRotationEnabledVariables(
   excludeVariableId?: Id<"environmentVariables">,
   limit?: number
 ): Promise<number> {
-  const allProjects = await db
-    .query("projects")
-    .withIndex("by_organization", (q) => q.eq("organizationId", organizationId))
-    .collect();
-  const projects = allProjects.filter((p) => p.deletedAt === undefined);
+  // Real projects plus the shared holder, so a rotating shared variable
+  // holds one slot however many projects it reaches.
+  const holder = await findSharedHolder(db, organizationId);
+  const projects = [
+    ...(await activeProjectsQuery(db, organizationId).collect()),
+    ...(holder ? [holder] : []),
+  ];
 
   let count = 0;
   for (const project of projects) {
@@ -422,11 +424,7 @@ export async function countActiveAccounts(
   organizationId: Id<"organizations">,
   limit?: number
 ): Promise<number> {
-  const allProjects = await db
-    .query("projects")
-    .withIndex("by_organization", (q) => q.eq("organizationId", organizationId))
-    .collect();
-  const projects = allProjects.filter((p) => p.deletedAt === undefined);
+  const projects = await activeProjectsQuery(db, organizationId).collect();
 
   let count = 0;
   for (const project of projects) {
@@ -462,11 +460,7 @@ export async function countActiveFiles(
   organizationId: Id<"organizations">,
   limit?: number
 ): Promise<number> {
-  const allProjects = await db
-    .query("projects")
-    .withIndex("by_organization", (q) => q.eq("organizationId", organizationId))
-    .collect();
-  const projects = allProjects.filter((p) => p.deletedAt === undefined);
+  const projects = await activeProjectsQuery(db, organizationId).collect();
 
   let count = 0;
   for (const project of projects) {
@@ -523,11 +517,7 @@ export async function countOrgDocs(
   organizationId: Id<"organizations">,
   limit?: number
 ): Promise<number> {
-  const allProjects = await db
-    .query("projects")
-    .withIndex("by_organization", (q) => q.eq("organizationId", organizationId))
-    .collect();
-  const projects = allProjects.filter((p) => p.deletedAt === undefined);
+  const projects = await activeProjectsQuery(db, organizationId).collect();
 
   let count = 0;
   for (const project of projects) {

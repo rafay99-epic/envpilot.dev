@@ -367,6 +367,8 @@ export const cascadeTagRemoval = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     if (!args.projectId) {
+      // Every live project row, the shared holder included on purpose:
+      // shared variables carry tags too and must lose a deleted one.
       const projects = await ctx.db
         .query("projects")
         .withIndex("by_organization_and_deleted_at", (q) =>

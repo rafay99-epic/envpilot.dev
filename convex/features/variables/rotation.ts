@@ -6,6 +6,7 @@ import { requireAuthedUser } from "../../lib/identity";
 import { isCronPaused } from "../billing/tierLimits";
 import { checkBooleanFeature } from "../featureRegistry/gates";
 import { createAuditLog } from "../../lib/audit";
+import { activeProjectsQuery } from "../../lib/projectKind";
 import {
   isEnvironmentScopeAllowed,
   normalizeOrgRole,
@@ -67,16 +68,14 @@ export const listExpiringVariables = query({
       }
     }
 
-    const allProjects = await ctx.db
-      .query("projects")
-      .withIndex("by_organization", (q) =>
-        q.eq("organizationId", args.organizationId)
-      )
-      .collect();
+    // Real projects only: the shared holder has no page to link to.
+    const allProjects = await activeProjectsQuery(
+      ctx.db,
+      args.organizationId
+    ).collect();
     // Map accessible (live + owner/assigned) projects for O(1) lookup by id.
     const accessibleProjects = new Map<string, Doc<"projects">>();
     for (const project of allProjects) {
-      if (project.deletedAt !== undefined) continue;
       if (isOwner || assignedProjectIds.has(project._id as string)) {
         accessibleProjects.set(project._id as string, project);
       }

@@ -10,7 +10,11 @@ import {
   resolveEffectiveVariables,
   resolveEffectiveVariablesWithin,
 } from "./resolve";
-import { findSharedHolder, reaches } from "../../lib/projectKind";
+import {
+  activeProjectsQuery,
+  findSharedHolder,
+  reaches,
+} from "../../lib/projectKind";
 import {
   assertRowCapability,
   getVariableAccess,
@@ -88,13 +92,12 @@ export const listOrgVariablesWithAccess = query({
     const profile = await getRoleProfile(ctx, orgRole);
     const isOwner = bypassesAssignment(profile);
 
-    const allProjects = await ctx.db
-      .query("projects")
-      .withIndex("by_organization", (q) =>
-        q.eq("organizationId", args.organizationId)
-      )
-      .collect();
-    const liveProjects = allProjects.filter((p) => p.deletedAt === undefined);
+    // Real projects only. Shared rows surface inside each project they
+    // reach (listWithAccess / shared.forProject), not as a project here.
+    const liveProjects = await activeProjectsQuery(
+      ctx.db,
+      args.organizationId
+    ).collect();
 
     const scopeByProject = new Map<string, string[] | undefined>();
     const assignedProjectIds = new Set<string>();
@@ -214,13 +217,12 @@ export const listOrgVariablesWithAccessPaginated = query({
     const profile = await getRoleProfile(ctx, orgRole);
     const isOwner = bypassesAssignment(profile);
 
-    const allProjects = await ctx.db
-      .query("projects")
-      .withIndex("by_organization", (q) =>
-        q.eq("organizationId", args.organizationId)
-      )
-      .collect();
-    const liveProjects = allProjects.filter((p) => p.deletedAt === undefined);
+    // Real projects only. Shared rows surface inside each project they
+    // reach (listWithAccess / shared.forProject), not as a project here.
+    const liveProjects = await activeProjectsQuery(
+      ctx.db,
+      args.organizationId
+    ).collect();
 
     const scopeByProject = new Map<string, string[] | undefined>();
     const assignedProjectIds = new Set<string>();
@@ -582,6 +584,11 @@ export const _listWithAccessCapped = internalQuery({
   },
 });
 
+/**
+ * OWN rows only, by design: a paginated read over one index cannot merge in
+ * the shared holder. The web adds the shared rows that reach the project from
+ * `shared.queries.forProject` (listWithAccess, by contrast, resolves them).
+ */
 export const listWithAccessPaginated = query({
   args: {
     projectId: v.id("projects"),
@@ -637,6 +644,10 @@ export const listWithAccessPaginated = query({
   },
 });
 
+/**
+ * Searches OWN rows only, like listWithAccessPaginated; the web filters the
+ * shared rows from `shared.queries.forProject` itself.
+ */
 export const searchInProject = query({
   args: {
     projectId: v.id("projects"),
@@ -913,21 +924,18 @@ export const globalSearchWithAccess = query({
       }> = [];
 
       if (isOwner) {
-        const allOrgProjects = await ctx.db
-          .query("projects")
-          .withIndex("by_organization", (q) =>
-            q.eq("organizationId", membership.organizationId)
-          )
-          .collect();
-        accessibleProjects = allOrgProjects
-          .filter((p) => p.deletedAt === undefined)
-          .map((p) => ({
-            _id: p._id,
-            name: p.name,
-            slug: p.slug,
-            icon: p.icon,
-            color: p.color,
-          }));
+        // Real projects only: the shared holder has no page to link to.
+        const allOrgProjects = await activeProjectsQuery(
+          ctx.db,
+          membership.organizationId
+        ).collect();
+        accessibleProjects = allOrgProjects.map((p) => ({
+          _id: p._id,
+          name: p.name,
+          slug: p.slug,
+          icon: p.icon,
+          color: p.color,
+        }));
       } else {
         const assignedIds =
           assignedProjectsByOrg.get(membership.organizationId) ?? [];
