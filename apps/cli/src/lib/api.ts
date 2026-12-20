@@ -91,7 +91,15 @@ async function refreshAccount(account: Account): Promise<string> {
   for (let supersedeAttempt = 0; supersedeAttempt < 2; supersedeAttempt++) {
     const outcome = await refreshAccessToken(attempt.refreshToken);
     if (outcome.kind === "transient") {
-      throw new APIError(outcome.message, 0, "SESSION_REFRESH_RETRY");
+      // Unreachable WorkOS is this machine's network, not a bug, so it gets
+      // its own code and is not reported. Other transient causes are.
+      const offline =
+        outcome.cause === "timeout" || outcome.cause === "network";
+      throw new APIError(
+        outcome.message,
+        0,
+        offline ? "SESSION_REFRESH_OFFLINE" : "SESSION_REFRESH_RETRY"
+      );
     }
 
     if (outcome.kind === "success") {

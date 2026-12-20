@@ -8,8 +8,13 @@ import {
   getBearerToken,
   getConvexUrl,
   mapPublicApiError,
+  parseMetadataOnly,
 } from "@/lib/public-api";
 import { buildDotenvContent } from "@/lib/dotenv-format";
+import {
+  ENVIRONMENT_LIST_TEXT,
+  isValidEnvironment,
+} from "@convex/lib/environments";
 
 type RouteParams = { params: Promise<{ slug: string }> };
 
@@ -58,9 +63,7 @@ export async function GET(request: Request, { params }: RouteParams) {
     environment: searchParams.get("environment") ?? undefined,
     keys: searchParams.get("keys") ?? undefined,
     prefix: searchParams.get("prefix") ?? undefined,
-    metadataOnly: searchParams.has("metadata_only")
-      ? searchParams.get("metadata_only") === "true"
-      : undefined,
+    metadataOnly: parseMetadataOnly(searchParams),
     format: searchParams.get("format") ?? undefined,
   });
   if (!parsed.success) {
@@ -70,6 +73,24 @@ export async function GET(request: Request, { params }: RouteParams) {
     );
   }
   const { environment, keys, prefix, metadataOnly, format } = parsed.data;
+  const splitKeys = keys
+    ?.split(",")
+    .map((key) => key.trim())
+    .filter(Boolean);
+  const requestedKeys = splitKeys?.length ? splitKeys : undefined;
+
+  // An unknown name used to be accepted and resolve to zero rows, so
+  // `?environment=prod` answered 200 with an empty body, the Action logged
+  // "pulled 0 variables" and the deploy carried on.
+  if (environment && !isValidEnvironment(environment)) {
+    return NextResponse.json(
+      {
+        error: `Unknown environment "${environment}". Valid environments: ${ENVIRONMENT_LIST_TEXT}.`,
+        code: "UNKNOWN_ENVIRONMENT",
+      },
+      { status: 400, headers }
+    );
+  }
 
   if (!metadataOnly && !environment) {
     return NextResponse.json(
@@ -111,12 +132,10 @@ export async function GET(request: Request, { params }: RouteParams) {
         token,
         projectSlug: slug,
         environment,
-        keys: keys
-          ? keys
-              .split(",")
-              .map((k) => k.trim())
-              .filter(Boolean)
-          : undefined,
+        // An all-separator value like `?keys=,,,` filters to [], which is
+        // truthy, so the key set matched nothing and the response was 200
+        // with zero variables. Treat an empty result as "no filter".
+        keys: requestedKeys,
         prefix,
         metadataOnly,
         ...(surface ? { surface } : {}),
