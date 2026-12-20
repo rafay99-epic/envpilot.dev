@@ -6,6 +6,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import {
   matchesSharingFilter,
   mergeSharedRows,
+  otherSharingProjects,
   ownValueEnvironments,
   revertProposal,
   sameReach,
@@ -201,7 +202,7 @@ describe("mergeSharedRows with several shared rows for one key", () => {
     expect(ownRow?.overrides?.map((r) => r.variableId)).toEqual(["s1", "s2"]);
     const sharedRow = rows.find((row) => row.shared?.variableId === "s1");
     expect(sharedRow?.environments).toEqual(["staging"]);
-    expect(sharedRow?.ownEnvironments).toEqual(["development", "production"]);
+    expect(sharedRow?.ownOverlaps).toEqual([["development", "production"]]);
   });
 });
 
@@ -237,5 +238,20 @@ describe("revertProposal", () => {
         [{ environments: ["development"] }, { environments: ["production"] }]
       )
     ).toEqual({ kind: "update", environments: ["staging"] });
+  });
+});
+
+describe("otherSharingProjects", () => {
+  it("counts each other project once across every shadowed row", () => {
+    const first = shared("s1", "K", ["development"]);
+    const second = {
+      ...shared("s2", "K", ["production"]),
+      reachedProjects: [
+        { _id: A, name: "Portal" },
+        { _id: C, name: "Virtual" },
+      ],
+    };
+    expect(otherSharingProjects([first, second], A)).toBe(2);
+    expect(otherSharingProjects([first], A)).toBe(1);
   });
 });

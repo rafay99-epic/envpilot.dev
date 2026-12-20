@@ -116,7 +116,7 @@ export function VariablesList({
                     shared ? (
                       <SharedPill row={shared} projectName={projectName} />
                     ) : overrides ? (
-                      <OwnValuePill row={overrides[0]} />
+                      <OwnValuePill rows={overrides} projectId={projectId} />
                     ) : undefined
                   }
                   onUseShared={

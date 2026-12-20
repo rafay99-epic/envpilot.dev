@@ -22,6 +22,7 @@ import {
   sanitizeConvexError,
 } from "@/lib/error-messages";
 import {
+  otherSharingProjects,
   ownValueEnvironments,
   reachWithout,
   revertProposal,
@@ -123,12 +124,13 @@ export function SharedVariableEditDialog({
     const reach = data.reach ?? row.reach;
     const reachChanged = scope === "all" && !sameReach(reach, row.reach);
 
-    // An own value without a new one starts from the shared value, which
-    // only someone who may reveal it here can copy.
-    if (scope === "this" && data.value === "" && !row.canReveal) {
-      const message = `Enter a value to give ${projectName} its own.`;
-      toast.error(message);
-      throw new Error(message);
+    const problem =
+      scope === "this"
+        ? ownValueProblem(row, variable?.ownOverlaps ?? [], data, projectName)
+        : null;
+    if (problem) {
+      toast.error(problem);
+      throw new Error(problem);
     }
 
     try {
@@ -143,7 +145,7 @@ export function SharedVariableEditDialog({
               ? ownValueEnvironments(
                   data.environments,
                   row.environments,
-                  variable?.ownEnvironments ?? []
+                  variable?.ownOverlaps?.[0] ?? []
                 )
               : data.environments,
           description: data.description,
@@ -236,6 +238,28 @@ export function SharedVariableEditDialog({
       }
     />
   );
+}
+
+/**
+ * Why "Only this project" cannot save, or null. The server writes one own
+ * row, so a key this project splits across several own rows for these
+ * environments has to be edited row by row. An own value without a new one
+ * starts from the shared value, which only someone who may reveal it here
+ * can copy.
+ */
+function ownValueProblem(
+  row: SharedRow,
+  ownOverlaps: readonly string[][],
+  data: VariableFormData,
+  projectName: string
+): string | null {
+  if (ownOverlaps.length > 1) {
+    return `${projectName} already has ${ownOverlaps.length} own values for ${row.key} in these environments. Edit those rows directly.`;
+  }
+  if (data.value === "" && !row.canReveal) {
+    return `Enter a value to give ${projectName} its own.`;
+  }
+  return null;
 }
 
 /**
@@ -480,7 +504,7 @@ export function UseSharedValueDialog({
 
   if (!variable || rows.length === 0 || !projectId) return null;
 
-  const others = rows[0].reachedProjects.length - 1;
+  const others = otherSharingProjects(rows, projectId);
   const ownId = variable._id;
   const proposal = revertProposal(variable.environments, rows);
 
@@ -527,7 +551,7 @@ export function UseSharedValueDialog({
         <p className="text-sm text-ink-muted">
           {projectName} has its own {variable.key}.{" "}
           {others > 0
-            ? `The other ${others} ${others === 1 ? "project shares" : "projects share"} one value.`
+            ? `The other ${others} ${others === 1 ? "project shares" : "projects share"} ${rows.length === 1 ? "one value" : "it"}.`
             : ""}
         </p>
         <Choice

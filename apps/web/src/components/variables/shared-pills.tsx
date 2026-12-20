@@ -2,7 +2,12 @@
 
 import { useId } from "react";
 import { Link2 } from "lucide-react";
-import { listNames, type SharedRow } from "@/lib/shared-variables";
+import type { Id } from "@convex/_generated/dataModel";
+import {
+  listNames,
+  otherSharingProjects,
+  type SharedRow,
+} from "@/lib/shared-variables";
 
 /**
  * Grey "N projects" pill on a shared row, styled like the version pill. Hover
@@ -48,8 +53,15 @@ export function SharedPill({
 }
 
 /** Blue pill on a project's own value for a shared key. */
-export function OwnValuePill({ row }: { row: SharedRow }) {
-  const others = row.reachedProjects.length - 1;
+export function OwnValuePill({
+  rows,
+  projectId,
+}: {
+  /** Every shared row the own value shadows. */
+  rows: readonly SharedRow[];
+  projectId: Id<"projects"> | undefined;
+}) {
+  const others = otherSharingProjects(rows, projectId);
   return (
     <>
       <span className="rounded-full px-2 py-0.5 text-xs font-medium bg-info-soft text-info">
@@ -58,7 +70,7 @@ export function OwnValuePill({ row }: { row: SharedRow }) {
       {others > 0 && (
         <span className="text-xs text-ink-subtle">
           {others} other {others === 1 ? "project shares" : "projects share"}{" "}
-          one value
+          {rows.length === 1 ? "one value" : "it"}
         </span>
       )}
     </>

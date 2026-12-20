@@ -102,13 +102,13 @@ export interface ListableRow {
 
 /**
  * A row of the merged list. `shared` is set on rows that live on the shared
- * holder, with `ownEnvironments` holding the environments of this
- * project's own rows that overlap it; `overrides` on own rows that shadow shared values here
+ * holder, with `ownOverlaps` holding the environments of each of this
+ * project's own rows that overlap it (one entry per row); `overrides` on own rows that shadow shared values here
  * (every same-key shared row they overlap, never empty).
  */
 export type MergedRow<T extends ListableRow> = T & {
   shared?: SharedRow;
-  ownEnvironments?: string[];
+  ownOverlaps?: string[][];
   overrides?: SharedRow[];
 };
 
@@ -128,6 +128,21 @@ export function sharedToListable(
     updatedAt: row.updatedAt,
     vaultRef: row.vaultRef,
   };
+}
+
+/**
+ * How many other projects read the shared values an own value shadows,
+ * counted once each across every shadowed row.
+ */
+export function otherSharingProjects(
+  rows: readonly Pick<SharedRow, "reachedProjects">[],
+  projectId: Id<"projects"> | undefined
+): number {
+  const ids = new Set(
+    rows.flatMap((row) => row.reachedProjects.map((project) => project._id))
+  );
+  if (projectId) ids.delete(projectId);
+  return ids.size;
 }
 
 /** "A", "A and B", "A, B and C". */
@@ -161,12 +176,12 @@ export function mergeSharedRows<T extends ListableRow>(
       const environments = row.environments.filter((env) => !taken.has(env));
       if (environments.length === 0) return [];
       const sharedEnvs = new Set(row.environments);
-      const ownEnvironments = sameKey
+      const ownOverlaps = sameKey
         .filter((ownRow) =>
           ownRow.environments.some((env) => sharedEnvs.has(env))
         )
-        .flatMap((ownRow) => ownRow.environments);
-      return [{ ...toRow(row, environments), shared: row, ownEnvironments }];
+        .map((ownRow) => ownRow.environments);
+      return [{ ...toRow(row, environments), shared: row, ownOverlaps }];
     });
 
   const ownRows = own.map((row): MergedRow<T> => {
