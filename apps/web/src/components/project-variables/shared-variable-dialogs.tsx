@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { Id } from "@convex/_generated/dataModel";
 import { Modal } from "@/components/ui";
@@ -101,14 +101,12 @@ export function SharedVariableEditDialog({
   /** The org's secret_rotation gate, as for every other variable. */
   showRotation: boolean;
 }) {
-  // The list hands over the row as it was when clicked; read it live so a
-  // change someone else makes while the drawer is open is seen (the
-  // Projects row refuses to overwrite a reach that moved underneath).
-  const snapshot = variable?.shared ?? null;
-  const live = useSharedForProject(snapshot ? projectId : undefined)?.rows.find(
-    (candidate) => candidate.variableId === snapshot?.variableId
+  const { row, markSaved } = useLiveSharedRow(
+    variable?.shared ?? null,
+    projectId,
+    projectName,
+    onClose
   );
-  const row = snapshot ? (live ?? snapshot) : null;
   const { update } = useSharedActions();
   const protection = useProtection(row ? projectId : undefined);
   const picker = useSharedPicker(row ? organizationId : undefined);
@@ -166,6 +164,7 @@ export function SharedVariableEditDialog({
         reach: reachChanged ? toReachArg(reach) : undefined,
         scope,
       });
+      markSaved();
       toast.success(
         "requested" in result
           ? "Sent for approval."
@@ -232,6 +231,44 @@ export function SharedVariableEditDialog({
       }
     />
   );
+}
+
+/**
+ * The shared row a drawer edits, read live. The list hands over the row as
+ * it was when clicked; reading it from forProject means a change someone
+ * else makes while the drawer is open is seen (the Projects row refuses to
+ * overwrite a reach that moved underneath). When the row leaves this
+ * project's list for a reason other than this drawer's own save (unshared
+ * here, deleted, access changed), the drawer closes with a toast instead of
+ * showing a stale variable.
+ */
+function useLiveSharedRow(
+  snapshot: SharedRow | null,
+  projectId: Id<"projects"> | undefined,
+  projectName: string,
+  onClose: () => void
+): { row: SharedRow | null; markSaved: () => void } {
+  const data = useSharedForProject(snapshot ? projectId : undefined);
+  const live = data?.rows.find(
+    (candidate) => candidate.variableId === snapshot?.variableId
+  );
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const goneKey =
+    snapshot !== null &&
+    data !== undefined &&
+    live === undefined &&
+    savedId !== snapshot.variableId
+      ? snapshot.key
+      : null;
+  useEffect(() => {
+    if (goneKey === null) return;
+    toast(`${goneKey} is no longer shared with ${projectName}.`);
+    onClose();
+  }, [goneKey, projectName, onClose]);
+  return {
+    row: snapshot ? (live ?? snapshot) : null,
+    markSaved: () => setSavedId(snapshot?.variableId ?? null),
+  };
 }
 
 /**
