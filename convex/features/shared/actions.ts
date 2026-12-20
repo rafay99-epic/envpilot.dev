@@ -472,6 +472,14 @@ export const update = action({
     // limit apply exactly as on any variable edit.
     const rotation =
       args.rotationFrequencyDays === null ? 0 : args.rotationFrequencyDays;
+    // Checked here as well as in updateCore: a protected edit is staged as a
+    // proposal first, and a value updateCore would refuse must never reach
+    // the approval inbox.
+    if (rotation !== undefined && (rotation < 0 || rotation > 3650)) {
+      throw new ConvexError(
+        "Rotation frequency must be between 0 and 3650 days"
+      );
+    }
 
     if (args.scope === "all") return updateShared(ctx, row, args, rotation);
     if (args.reach !== undefined) {
