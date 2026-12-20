@@ -192,9 +192,8 @@ export function ownValueEnvironments(
   sharedEnvironments: readonly string[],
   ownEnvironments: readonly string[]
 ): string[] {
-  const kept = ownEnvironments.filter(
-    (env) => !sharedEnvironments.includes(env) && !picked.includes(env)
-  );
+  const taken = new Set([...sharedEnvironments, ...picked]);
+  const kept = ownEnvironments.filter((env) => !taken.has(env));
   return [...picked, ...kept];
 }
 

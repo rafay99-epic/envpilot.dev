@@ -110,7 +110,7 @@ export function VariableForm({
     environments: selected,
   });
   const label =
-    sharing && !isEditing && picker.shared
+    !isEditing && picker.shared
       ? `Create in ${picker.count} projects`
       : submitLabel;
 
@@ -151,25 +151,14 @@ export function VariableForm({
     e.preventDefault();
     setError(null);
 
-    if (!formData.key.trim()) {
-      setError("Key is required");
-      return;
-    }
-
-    if (!formData.value.trim() && !isEditing) {
-      setError("Value is required");
-      return;
-    }
-
-    if (selected.length === 0) {
-      setError("At least one environment is required");
-      return;
-    }
-
-    // A shared save waits for the clash preview: without it, every other
-    // project's different value would be replaced instead of kept.
-    if (sharing && picker.shared && picker.blocked) {
-      setError(picker.blocked);
+    const problem = validationError(
+      formData,
+      selected,
+      isEditing,
+      picker.blocked
+    );
+    if (problem) {
+      setError(problem);
       return;
     }
 
@@ -178,13 +167,7 @@ export function VariableForm({
       await onSubmit({
         ...formData,
         environments: selected,
-        ...(sharing
-          ? { reach: picker.reach, keepTheirs: picker.keepTheirs }
-          : {}),
-        // Dropped with their hidden controls when the value is shared.
-        ...(picker.shared
-          ? { tagIds: undefined, rotationFrequencyDays: undefined }
-          : {}),
+        ...picker.formFields,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "An error occurred");
@@ -317,37 +300,82 @@ export function VariableForm({
         />
       )}
 
-      {/* Actions */}
-      <div
-        className={`flex flex-wrap items-center gap-3 pt-4 ${footerStart ? "justify-between" : "justify-end"}`}
-      >
-        {footerStart}
-        <div className="flex gap-3">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={isSubmitting}
-            className="rounded-lg px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 text-ink-muted hover:bg-surface-hover"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            data-testid="variable-submit"
-            disabled={isSubmitting || (picker.shared && picker.pending)}
-            className="rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 bg-ink text-ink-inverse hover:bg-ink-muted"
-          >
-            {isSubmitting
-              ? "Saving..."
-              : picker.shared && picker.pending
-                ? "Checking projects..."
-                : proposing
-                  ? "Propose change"
-                  : label}
-          </button>
-        </div>
-      </div>
+      <FormActions
+        footerStart={footerStart}
+        onCancel={onCancel}
+        isSubmitting={isSubmitting}
+        checking={picker.pending}
+        proposing={proposing}
+        label={label}
+      />
     </form>
+  );
+}
+
+/**
+ * The first reason the form cannot be submitted, or null. A shared save also
+ * waits for the clash preview: without it, every other project's different
+ * value would be replaced instead of kept.
+ */
+function validationError(
+  data: VariableFormData,
+  selected: readonly string[],
+  isEditing: boolean,
+  sharingBlocked: string | null
+): string | null {
+  if (!data.key.trim()) return "Key is required";
+  if (!data.value.trim() && !isEditing) return "Value is required";
+  if (selected.length === 0) return "At least one environment is required";
+  return sharingBlocked;
+}
+
+/** Cancel and submit, with an optional control at the start of the row. */
+function FormActions({
+  footerStart,
+  onCancel,
+  isSubmitting,
+  checking,
+  proposing,
+  label,
+}: {
+  footerStart?: ReactNode;
+  onCancel: () => void;
+  isSubmitting: boolean;
+  /** The shared clash preview is still running. */
+  checking: boolean;
+  proposing: boolean;
+  label: string;
+}) {
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-3 pt-4 ${footerStart ? "justify-between" : "justify-end"}`}
+    >
+      {footerStart}
+      <div className="flex gap-3">
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={isSubmitting}
+          className="rounded-lg px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 text-ink-muted hover:bg-surface-hover"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          data-testid="variable-submit"
+          disabled={isSubmitting || checking}
+          className="rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 bg-ink text-ink-inverse hover:bg-ink-muted"
+        >
+          {isSubmitting
+            ? "Saving..."
+            : checking
+              ? "Checking projects..."
+              : proposing
+                ? "Propose change"
+                : label}
+        </button>
+      </div>
+    </div>
   );
 }
 

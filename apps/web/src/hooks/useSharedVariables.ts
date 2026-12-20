@@ -190,13 +190,25 @@ export function useReachPicker(
       else next.delete(projectId);
       setChoices({ scope, replaced: next });
     },
-    /** Projects whose different own value stays (the default). */
-    keepTheirs: clashes
-      .filter(
-        (clash) =>
-          clash.verdict === "different" && !replaced.has(clash.projectId)
-      )
-      .map((clash) => clash.projectId),
+    /**
+     * What the form adds to its submission: the reach and the projects whose
+     * different own value stays (the default). A shared value carries no
+     * tags or rotation, so those drop with their hidden controls.
+     */
+    formFields: sharing
+      ? {
+          reach,
+          keepTheirs: clashes
+            .filter(
+              (clash) =>
+                clash.verdict === "different" && !replaced.has(clash.projectId)
+            )
+            .map((clash) => clash.projectId),
+          ...(shared
+            ? { tagIds: undefined, rotationFrequencyDays: undefined }
+            : {}),
+        }
+      : {},
   };
 }
 
