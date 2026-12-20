@@ -26,6 +26,12 @@ describe("getTrackedEnvFiles", () => {
     expect(getTrackedEnvFiles(dir)).toEqual([]);
   });
 
+  it("ignores a template whatever its case", () => {
+    const dir = trackedRepo([".env.Example"]);
+
+    expect(getTrackedEnvFiles(dir)).toEqual([]);
+  });
+
   it("still reports a real env file", () => {
     const dir = trackedRepo([".env", ".env.local", ".env.example"]);
 

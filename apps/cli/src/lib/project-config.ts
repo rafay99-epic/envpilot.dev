@@ -390,9 +390,13 @@ export function ensureEnvInGitignore(directory: string = process.cwd()): void {
 
 const TEMPLATE_SUFFIXES = [".example", ".sample", ".template", ".dist"];
 
-/** Whether a path is a committed template rather than a real env file. */
+/**
+ * Whether a path is a committed template rather than a real env file.
+ * Case-insensitive, so .env.Example counts too.
+ */
 export function isEnvTemplate(path: string): boolean {
-  return TEMPLATE_SUFFIXES.some((suffix) => path.endsWith(suffix));
+  const lower = path.toLowerCase();
+  return TEMPLATE_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 }
 
 /**

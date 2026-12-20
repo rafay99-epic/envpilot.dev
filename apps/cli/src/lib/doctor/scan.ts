@@ -349,13 +349,6 @@ function workspaceDirs(root: string, globs: string[] | undefined): string[] {
 
 // ── Local .env shadowing ────────────────────────────────────────────────────
 
-/** Templates are meant to be committed and never loaded, so they never shadow. */
-/**
- * Suffixes that mark a checked-in TEMPLATE rather than a real env file.
- * These are meant to be committed, so flagging them as leaked secrets is the
- * kind of false positive that teaches people to ignore the tool.
- */
-
 function scanShadows(
   root: string,
   injectedKeys: ReadonlySet<string> | undefined
