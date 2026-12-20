@@ -45,6 +45,7 @@ function shared(id: string, key: string, environments: string[]): SharedRow {
     version: 2,
     updatedAt: 5,
     rotationFrequencyDays: null,
+    tagIds: undefined,
     vaultRef: `ref-${id}`,
     canReveal: true,
     reach: [A, B],
@@ -317,5 +318,15 @@ describe("canEditOnlyHere", () => {
         canUpdate: true,
       })
     ).toBe(false);
+  });
+});
+
+describe("sharedToListable", () => {
+  it("carries the shared row's tags so the tag filter sees them", () => {
+    const row = {
+      ...shared("s1", "K", ["development"]),
+      tagIds: ["tag1" as Id<"variableTags">],
+    };
+    expect(sharedToListable(row, ["development"]).tagIds).toEqual(["tag1"]);
   });
 });

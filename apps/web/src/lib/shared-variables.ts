@@ -98,6 +98,7 @@ export interface ListableRow {
   createdAt: number;
   updatedAt: number;
   vaultRef?: string;
+  tagIds?: string[];
 }
 
 /**
@@ -127,6 +128,8 @@ export function sharedToListable(
     createdAt: row.updatedAt,
     updatedAt: row.updatedAt,
     vaultRef: row.vaultRef,
+    // Same shape as own rows, so tag badges and the tag filter apply.
+    tagIds: row.tagIds,
   };
 }
 
