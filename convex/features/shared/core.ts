@@ -5,10 +5,12 @@ import { assertProjectCapability, assertRowCapability } from "../../lib/authz";
 import { auditSharedWrite, createAuditLog } from "../../lib/audit";
 import {
   appliesToOf,
+  assertLiveReach,
   findSharedHolder,
   isSharedHolder,
   isWorkspace,
   reachedProjects,
+  reaches,
   type Reach,
 } from "../../lib/projectKind";
 import { assertProtectedWrite } from "../../lib/protection";
@@ -27,6 +29,12 @@ import { checkSharedLimit } from "../variables/mutations";
  * write that replaces them was already checked across every project it
  * reaches, these ones included. Each copy still needs the delete right in
  * its own project.
+ *
+ * The ids come from a plan (or a stored proposal), so each is re-validated:
+ * a live project of the same organization that the shared row reaches, the
+ * same key, and nothing outside the shared environments. On the approval
+ * path (`unchangedSince`), a copy edited after the proposal was filed is
+ * kept as that project's own value instead of being thrown away.
  */
 export async function trashOwnCopies(
   ctx: MutationCtx,
@@ -34,14 +42,33 @@ export async function trashOwnCopies(
     ids: readonly Id<"environmentVariables">[];
     key: string;
     actorId: Id<"users">;
+    shared: {
+      organizationId: Id<"organizations">;
+      appliesTo: readonly Id<"projects">[] | undefined;
+      environments: readonly string[];
+    };
+    unchangedSince?: number;
   }
 ): Promise<void> {
-  const now = Date.now();
   for (const id of args.ids) {
     const row = await ctx.db.get(id);
     if (!row || row.deletedAt !== undefined) continue;
+    if (
+      args.unchangedSince !== undefined &&
+      row.updatedAt > args.unchangedSince
+    ) {
+      continue;
+    }
     const project = await ctx.db.get(row.projectId);
-    if (!project || isWorkspace(project) || row.key !== args.key) {
+    if (
+      !project ||
+      project.deletedAt !== undefined ||
+      isWorkspace(project) ||
+      project.organizationId !== args.shared.organizationId ||
+      !reaches(args.shared.appliesTo, project._id) ||
+      row.key !== args.key ||
+      !row.environments.every((env) => args.shared.environments.includes(env))
+    ) {
       throw new ConvexError(`"${args.key}" changed while sharing. Try again.`);
     }
     try {
@@ -186,6 +213,8 @@ export async function adoptIntoHolderCore(
     survivor.deletedAt ||
     survivor.key !== args.key ||
     !source ||
+    // A project being deleted keeps its rows for the deletion worker.
+    source.deletedAt !== undefined ||
     isWorkspace(source) ||
     source.organizationId !== holder.organizationId
   ) {
@@ -193,6 +222,7 @@ export async function adoptIntoHolderCore(
   }
 
   const appliesTo = appliesToOf(args.reach);
+  await assertLiveReach(ctx.db, holder.organizationId, appliesTo);
   if (appliesTo !== undefined && !appliesTo.includes(source._id)) {
     throw new ConvexError(
       `"${source.name}" must stay in the list: the value it has today is the one being shared.`
@@ -229,10 +259,19 @@ export async function adoptIntoHolderCore(
     throw new ConvexError(environmentConflictMessage(survivor.key, clashes));
   }
 
+  const request = args.viaRequestId
+    ? await ctx.db.get(args.viaRequestId)
+    : null;
   await trashOwnCopies(ctx, {
     ids: args.duplicateIds.filter((id) => id !== args.survivorId),
     key: args.key,
     actorId: args.actorId,
+    shared: {
+      organizationId: holder.organizationId,
+      appliesTo,
+      environments: survivor.environments,
+    },
+    unchangedSince: request?.createdAt,
   });
 
   const now = Date.now();

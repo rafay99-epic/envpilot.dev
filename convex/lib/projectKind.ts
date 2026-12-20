@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import type { DatabaseReader, MutationCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 
@@ -173,4 +174,26 @@ export async function projectsInReaches(
     }
   }
   return [...byId.values()];
+}
+
+/**
+ * An explicit reach must name only live real projects of the holder's
+ * organization, and at least one. reachedProjects drops anything else
+ * silently, which is right when reading and wrong when writing: a stale or
+ * foreign id would be stored and come back to life later.
+ */
+export async function assertLiveReach(
+  db: DatabaseReader,
+  organizationId: Id<"organizations">,
+  appliesTo: readonly Id<"projects">[] | undefined
+): Promise<void> {
+  if (appliesTo === undefined) return;
+  const unique = [...new Set(appliesTo)];
+  if (unique.length === 0) {
+    throw new ConvexError("Pick at least one project to share with.");
+  }
+  const live = await reachedProjects(db, organizationId, unique);
+  if (live.length !== unique.length) {
+    throw new ConvexError("One of the picked projects is not available.");
+  }
 }

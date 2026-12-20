@@ -15,6 +15,7 @@ import {
 import { touchedEnvironments } from "../../lib/protection";
 import {
   appliesToOf,
+  assertLiveReach,
   isSharedHolder,
   isWorkspace,
   projectsInReaches,
@@ -111,9 +112,21 @@ export async function assertCouldWriteDirectly(
   }
 ): Promise<AuthorizedChange> {
   const { resourceType, kind, targetId } = args;
-  const shared = isWorkspace(project);
+  const shared = isSharedHolder(project);
   if (shared && resourceType !== "variable") {
     throw new ConvexError("Only variables can be shared");
+  }
+  // A project list belongs to shared rows only; anywhere else the proposal
+  // could be filed but never applied. A list must name live projects.
+  if (args.reach !== undefined) {
+    if (!shared) {
+      throw new ConvexError("Only a shared variable has a project list.");
+    }
+    await assertLiveReach(
+      ctx.db,
+      project.organizationId,
+      appliesToOf(args.reach)
+    );
   }
 
   // Only variables keep a version history to roll back to.
@@ -168,6 +181,7 @@ export async function assertCouldWriteDirectly(
       !variable ||
       variable.deletedAt ||
       !source ||
+      source.deletedAt !== undefined ||
       isWorkspace(source) ||
       source.organizationId !== project.organizationId
     ) {
@@ -307,7 +321,7 @@ export async function requestEnvironmentScope(
   proposedReach: Reach | undefined,
   projectScope: string[] | undefined
 ): Promise<string[] | undefined> {
-  if (!isWorkspace(project)) return projectScope;
+  if (!isSharedHolder(project)) return projectScope;
   const holderRow =
     target && "key" in target && target.projectId === project._id
       ? target

@@ -17,7 +17,7 @@ import {
 } from "./roleProfiles";
 export { effectiveEnvironments } from "./roleProfiles";
 import type { OrgAction, ProjectAction } from "./capabilities";
-import { isWorkspace, reachedProjects } from "./projectKind";
+import { isSharedHolder, reachedProjects } from "./projectKind";
 
 // ─── Unified role model ───────────────────────────────────────────────────────
 //
@@ -494,8 +494,10 @@ export async function assertProjectCapability(
   // project in the organization: reading needs any one of them, writing
   // needs all of them. Row-level paths narrow this to the row's own reach
   // through assertRowCapability. An organization with no projects falls
-  // through to the ordinary check on the holder row.
-  if (isWorkspace(project)) {
+  // through to the ordinary check on the holder row. A legacy group row
+  // (pre-consolidation) is NOT the holder: it gets the ordinary check, which
+  // only the owner class passes, so its values never leak org-wide.
+  if (isSharedHolder(project)) {
     const members = await reachedProjects(
       ctx.db,
       project.organizationId,
@@ -575,7 +577,7 @@ export async function assertRowCapability(
   appliesTo: readonly Id<"projects">[] | undefined,
   capability: CapabilityKey
 ): Promise<ProjectAuthResult> {
-  if (!isWorkspace(project)) {
+  if (!isSharedHolder(project)) {
     return assertProjectCapability(
       ctx,
       userId,
@@ -698,7 +700,16 @@ export async function assertAcrossProjects(
   for (const member of members) {
     try {
       results.push(await check(member));
-    } catch {
+    } catch (error) {
+      // A suspended member must see the revoked-access message, not a
+      // permission one.
+      if (
+        error instanceof ConvexError &&
+        typeof error.data === "string" &&
+        error.data.startsWith(ACCESS_SUSPENDED_TOKEN)
+      ) {
+        throw error;
+      }
       throw new ConvexError(
         `A shared variable needs the "${capability}" permission in every project it reaches, and you do not have it in "${member.name}".`
       );
@@ -999,7 +1010,7 @@ export async function getVariableAccess(
       organizationId: project.organizationId,
     });
 
-  if (!isWorkspace(project)) return resolveIn(variable.projectId);
+  if (!isSharedHolder(project)) return resolveIn(variable.projectId);
 
   // Shared row: write needs write in every project it reaches, read needs
   // read in any of them.

@@ -6,7 +6,7 @@ import {
 } from "../_generated/server";
 import { Id, Doc } from "../_generated/dataModel";
 import { scheduleWebhookNotification } from "../features/integrations/notify";
-import { isWorkspace, reachedProjects } from "./projectKind";
+import { isSharedHolder, reachedProjects } from "./projectKind";
 
 /**
  * Audit Log Helper Functions
@@ -590,7 +590,7 @@ export async function auditSharedWrite(
     alsoReached?: readonly Id<"projects">[] | "all";
   }
 ): Promise<void> {
-  if (!isWorkspace(input.project)) return;
+  if (!isSharedHolder(input.project)) return;
   const members = await reachedProjects(
     ctx.db,
     input.project.organizationId,

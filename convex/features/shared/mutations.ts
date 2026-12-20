@@ -11,6 +11,7 @@ import {
   appliesToOf,
   getOrCreateSharedHolder,
   isSharedHolder,
+  isWorkspace,
   reachedProjects,
   reaches,
 } from "../../lib/projectKind";
@@ -44,6 +45,29 @@ async function loadShared(
     throw new ConvexError("Shared variable not found");
   }
   return { row, holder };
+}
+
+/**
+ * The project a per-project edit names: a live real project of the holder's
+ * organization that the row reaches. Anything else (the holder itself, a
+ * deleted or foreign project) is refused before own rows are looked up.
+ */
+async function assertReachedProject(
+  ctx: MutationCtx,
+  holder: Doc<"projects">,
+  row: Doc<"environmentVariables">,
+  projectId: Id<"projects">
+): Promise<void> {
+  const project = await ctx.db.get(projectId);
+  if (
+    !project ||
+    project.deletedAt !== undefined ||
+    isWorkspace(project) ||
+    project.organizationId !== holder.organizationId ||
+    !reaches(row.appliesTo, projectId)
+  ) {
+    throw new ConvexError("That project does not use this shared variable.");
+  }
 }
 
 /** Add or remove projects, or switch to every project. */
@@ -80,9 +104,7 @@ export const removeFromProject = mutation({
   handler: async (ctx, args): Promise<{ trashed: boolean }> => {
     const actor = await requireAuthedUser(ctx);
     const { row, holder } = await loadShared(ctx, args.variableId);
-    if (!reaches(row.appliesTo, args.projectId)) {
-      throw new ConvexError("That project does not use this shared variable.");
-    }
+    await assertReachedProject(ctx, holder, row, args.projectId);
     // Live projects only: ids of deleted or moved projects drop out here.
     const current = (
       await reachedProjects(ctx.db, holder.organizationId, row.appliesTo)
@@ -136,10 +158,8 @@ export const revertToShared = mutation({
     args
   ): Promise<{ removed: number; narrowed: number }> => {
     const actor = await requireAuthedUser(ctx);
-    const { row } = await loadShared(ctx, args.variableId);
-    if (!reaches(row.appliesTo, args.projectId)) {
-      throw new ConvexError("That project does not use this shared variable.");
-    }
+    const { row, holder } = await loadShared(ctx, args.variableId);
+    await assertReachedProject(ctx, holder, row, args.projectId);
     const own = (
       await ctx.db
         .query("environmentVariables")
@@ -210,6 +230,7 @@ export const _create = internalMutation({
         "Shared variables are not set up for this project."
       );
     }
+    const appliesTo = appliesToOf(toReach(args.reach));
     const variableId = await createCore(ctx, {
       projectId: args.holderId,
       key: args.key,
@@ -218,12 +239,17 @@ export const _create = internalMutation({
       description: args.description,
       isSensitive: args.isSensitive,
       createdBy: actor._id,
-      appliesTo: appliesToOf(toReach(args.reach)),
+      appliesTo,
     });
     await trashOwnCopies(ctx, {
       ids: args.trashIds,
       key: args.key,
       actorId: actor._id,
+      shared: {
+        organizationId: holder.organizationId,
+        appliesTo,
+        environments: args.environments,
+      },
     });
     return variableId;
   },

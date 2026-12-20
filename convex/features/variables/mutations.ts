@@ -23,6 +23,8 @@ import {
 } from "../../lib/audit";
 import {
   appliesToOf,
+  assertLiveReach,
+  isSharedHolder,
   isWorkspace,
   projectsInReaches,
   reachedProjects,
@@ -140,11 +142,15 @@ export async function createCore(
   }
 
   // A shared row reaches projects through `appliesTo`; anything else must
-  // not carry one.
-  const shared = isWorkspace(project);
+  // not carry one. A legacy group row is no place for a new variable: the
+  // resolver never reads it.
+  const shared = isSharedHolder(project);
+  if (!shared && isWorkspace(project)) {
+    throw new ConvexError("Project not found");
+  }
   const appliesTo = shared ? args.appliesTo : undefined;
-  if (appliesTo !== undefined && appliesTo.length === 0) {
-    throw new ConvexError("Pick at least one project to share with.");
+  if (shared) {
+    await assertLiveReach(ctx.db, project.organizationId, appliesTo);
   }
 
   // Authorization: owner, or assigned PM / team lead / developer. A shared
@@ -566,7 +572,7 @@ export async function updateCore(
   const newAppliesTo =
     reach === undefined ? variable.appliesTo : appliesToOf(reach);
   if (reach !== undefined) {
-    if (!isWorkspace(project)) {
+    if (!isSharedHolder(project)) {
       throw new ConvexError("Only a shared variable has a project list.");
     }
     if (newAppliesTo !== undefined && newAppliesTo.length === 0) {
@@ -574,6 +580,7 @@ export async function updateCore(
         "A shared variable needs at least one project. Delete it instead."
       );
     }
+    await assertLiveReach(ctx.db, project.organizationId, newAppliesTo);
     await assertRowCapability(
       ctx,
       updatedBy,
@@ -590,7 +597,7 @@ export async function updateCore(
   // own: the editor's scope is the intersection of their scope in every
   // project it reaches before and after, checked against the environments
   // it will have.
-  if (isWorkspace(project)) {
+  if (isSharedHolder(project)) {
     const reached = await projectsInReaches(ctx.db, project.organizationId, [
       reachOf(variable.appliesTo),
       reachOf(newAppliesTo),
@@ -1353,7 +1360,7 @@ export async function restoreCore(
 
   // A restored shared variable occupies a slot again, and must reach a
   // project to be worth restoring.
-  if (isWorkspace(project)) {
+  if (isSharedHolder(project)) {
     if (
       (
         await reachedProjects(

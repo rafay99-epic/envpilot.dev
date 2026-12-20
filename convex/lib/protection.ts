@@ -20,7 +20,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { getActiveMembership, getRoleProfile, hasCapability } from "./authz";
 import {
   appliesToOf,
-  isWorkspace,
+  isSharedHolder,
   reachedProjects,
   type Reach,
 } from "./projectKind";
@@ -100,7 +100,7 @@ export async function protectedEnvironmentsFor(
   envs: readonly string[],
   reach: Reach[] = ["all"]
 ): Promise<string[]> {
-  if (!isWorkspace(project)) return protectedEnvironmentsIn(project, envs);
+  if (!isSharedHolder(project)) return protectedEnvironmentsIn(project, envs);
   const found = new Set<string>();
   for (const one of reach.length > 0 ? reach : ["all" as const]) {
     for (const reached of await reachedProjects(

@@ -1,6 +1,6 @@
 import { ConvexError } from "convex/values";
 import { adoptIntoHolderCore, trashOwnCopies } from "../shared/core";
-import { appliesToOf, isWorkspace, type Reach } from "../../lib/projectKind";
+import { appliesToOf, isSharedHolder, type Reach } from "../../lib/projectKind";
 import type { MutationCtx } from "../../_generated/server";
 import { internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
@@ -246,21 +246,23 @@ async function applyVariableChange(
         );
       }
       const project = await ctx.db.get(request.projectId);
-      const shared = project !== null && isWorkspace(project);
+      const shared = project !== null && isSharedHolder(project);
+      const environments = payload.environments ?? request.environments;
+      const appliesTo = shared
+        ? appliesToOf(payloadReach(ctx, payload.reach) ?? "all")
+        : undefined;
       const variableId = await createCore(ctx, {
         key: payload.key,
         vaultRef: request.vaultRef,
         description: payload.description,
-        environments: payload.environments ?? request.environments,
+        environments,
         projectId: request.projectId,
         isSensitive: payload.isSensitive,
         createdBy: author,
         rotationFrequencyDays: payload.rotationFrequencyDays,
         tagIds,
         viaRequestId: request._id,
-        appliesTo: shared
-          ? appliesToOf(payloadReach(ctx, payload.reach) ?? "all")
-          : undefined,
+        appliesTo,
       });
       if (shared) {
         await trashOwnCopies(ctx, {
@@ -269,6 +271,13 @@ async function applyVariableChange(
             [],
           key: payload.key,
           actorId: author,
+          shared: {
+            organizationId: project.organizationId,
+            appliesTo,
+            environments,
+          },
+          // A copy edited while the proposal waited is kept, not lost.
+          unchangedSince: request.createdAt,
         });
       }
       return variableId;
