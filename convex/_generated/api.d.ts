@@ -109,6 +109,7 @@ import type * as features_projects_queries from "../features/projects/queries.js
 import type * as features_projects_tags from "../features/projects/tags.js";
 import type * as features_projects_templates from "../features/projects/templates.js";
 import type * as features_shared_actions from "../features/shared/actions.js";
+import type * as features_shared_consolidate from "../features/shared/consolidate.js";
 import type * as features_shared_core from "../features/shared/core.js";
 import type * as features_shared_mutations from "../features/shared/mutations.js";
 import type * as features_shared_queries from "../features/shared/queries.js";
@@ -270,6 +271,7 @@ declare const fullApi: ApiFromModules<{
   "features/projects/tags": typeof features_projects_tags;
   "features/projects/templates": typeof features_projects_templates;
   "features/shared/actions": typeof features_shared_actions;
+  "features/shared/consolidate": typeof features_shared_consolidate;
   "features/shared/core": typeof features_shared_core;
   "features/shared/mutations": typeof features_shared_mutations;
   "features/shared/queries": typeof features_shared_queries;

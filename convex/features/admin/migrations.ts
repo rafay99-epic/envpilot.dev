@@ -87,6 +87,15 @@ export const listMigrations = query({
 
       // ── One-Time Migrations ──
       {
+        name: "consolidate-shared-variables",
+        description:
+          "Folds the old per-group shared variables into one holder per organization. Every workspace row (active and trashed) moves to the holder reaching exactly the projects it reached before; when two rows claim the same key and environment the newest stays shared and the other becomes own values in its projects. Deletes workspace memberships, soft-deletes the emptied groups and unsets the old sharing switch. Runs in the background, 50 organizations per page; counts go to the Convex logs. Idempotent. Run right after the deploy that ships it: until then, pulls stop returning values from the old groups.",
+        category: "Migrations",
+        priority: 11,
+        destructive: false,
+        runOnce: false,
+      },
+      {
         name: "enable-role-environment-defaults",
         description:
           "Two steps in one idempotent migration. First it writes an explicit all-environments scope onto every env-scopeable project member that has none (500 members per run, resumes from a stored cursor; re-run until hadMore is false). Only when that scan has finished does it fill the role environment defaults (developer: development, editor: development + staging) onto role rows that have none. Existing members keep exactly the access they had; new assignments get the role default.",
@@ -262,6 +271,13 @@ const TIER_CONFIGS: Record<string, Record<string, string>> = {
 async function runMigrationByName(ctx: MutationCtx, name: string) {
   // Keeps the original `args.name` references below working untouched.
   const args = { name };
+
+  if (args.name === "consolidate-shared-variables") {
+    await ctx.scheduler.runAfter(0, internal.features.shared.consolidate.run, {
+      cursor: null,
+    });
+    return { success: true, scheduled: true };
+  }
 
   if (args.name === "backfill-value-hashes") {
     await ctx.scheduler.runAfter(0, internal.features.vault.hashes.backfill, {

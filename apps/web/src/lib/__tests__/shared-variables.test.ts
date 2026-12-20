@@ -7,6 +7,7 @@ import {
   mergeOwnAndShared,
 } from "@convex/features/variables/resolve";
 import { findEnvironmentConflicts } from "@convex/features/variables/helpers";
+import { pickSurvivors } from "@convex/features/shared/consolidate";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 
 const HOLDER = "holder" as Id<"projects">;
@@ -204,5 +205,17 @@ describe("findEnvironmentConflicts", () => {
     ).resolves.toEqual([
       { source: { kind: "self" }, environments: ["production"] },
     ]);
+  });
+});
+
+describe("pickSurvivors (consolidation)", () => {
+  it("keeps the most recently updated of two clashing rows", () => {
+    const older = { ...row("a", "API_URL", ["production"]), updatedAt: 1 };
+    const newer = { ...row("b", "API_URL", ["production"]), updatedAt: 2 };
+    const disjoint = { ...row("c", "API_URL", ["development"]), updatedAt: 0 };
+    expect(pickSurvivors([older, newer, disjoint])).toEqual({
+      kept: ["b", "c"],
+      losers: ["a"],
+    });
   });
 });
