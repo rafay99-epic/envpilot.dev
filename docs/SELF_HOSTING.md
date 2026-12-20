@@ -71,9 +71,10 @@ for m in seed-feature-registry seed-tier-definitions seed-tier-features seed-rol
 done
 ```
 
-CI reruns the feature-registry, tier-features and role-registry seeds after
-every deploy (see [`ci.md`](./ci.md)). It does not create tier definitions,
-so run the loop above once on a new deployment.
+After that, CI reruns the feature-registry, tier-features or role-registry
+seed only when that seed's source data changes in a push, and runs all three on
+a manual `workflow_dispatch` (see [`ci.md`](./ci.md)). It never creates tier
+definitions, so run the loop above once on a new deployment.
 
 ### 4. Configure WorkOS
 

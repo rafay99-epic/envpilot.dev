@@ -53,7 +53,7 @@ and Vercel deploys that depend on the backend contract require `deploy-convex`:
 
 ```
 deploy-convex
-  ├─ seeds after every deploy (idempotent upserts):
+  ├─ seeds when their source data changed, or all on workflow_dispatch:
   │    seed-feature-registry, seed-tier-features,
   │    seed-role-registry
   → publish-cli (npm) + publish-extension (Open VSX) + publish-action (public repo)
