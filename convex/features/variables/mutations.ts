@@ -562,7 +562,6 @@ export async function updateCore(
   if (!variable || variable.deletedAt) {
     throw new Error("Variable not found");
   }
-  assertUnchangedSince(variable.key, variable.version, expectedVersion);
 
   const project = await ctx.db.get(variable.projectId);
   if (!project) {
@@ -604,6 +603,10 @@ export async function updateCore(
       "project.variables.update"
     );
   }
+
+  // Only once the caller is known to be allowed: a stale-version refusal
+  // names the key, which nobody without access may learn.
+  assertUnchangedSince(variable.key, variable.version, expectedVersion);
 
   // Environment scope: getVariableAccess already blocks scoped developers
   // from touching out-of-scope variables, but the NEW environments must

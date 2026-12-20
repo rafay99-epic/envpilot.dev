@@ -12,7 +12,6 @@ import { pool, VAULT_POOL_WIDTH } from "../../lib/pool";
 import { vaultCreate, vaultRead } from "../vault/vault";
 import { computeValueHash, recordValueHash } from "../vault/hashes";
 import {
-  assertUnchangedSince,
   assertValidVariableFields,
   isValidVariableKey,
   environmentConflictMessage,
@@ -1101,8 +1100,6 @@ export const updateWithValue = action({
     if (!variable) {
       throw new Error("Variable not found");
     }
-    // Before any vault write; the mutation (or the filing) re-checks it.
-    assertUnchangedSince(variable.key, variable.version, args.expectedVersion);
     const project = await ctx.runQuery(
       internal.features.projects.queries._getById,
       {

@@ -352,6 +352,7 @@ export async function fileChangeRequest(
       reach: proposedReach,
     }
   );
+  // After assertCouldWriteDirectly authorized the requester.
   if (target && "key" in target) {
     assertUnchangedSince(target.key, target.version, args.expectedVersion);
   }

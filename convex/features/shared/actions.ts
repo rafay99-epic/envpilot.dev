@@ -393,7 +393,9 @@ async function updateShared(
   },
   rotation: number | undefined
 ): Promise<WriteResult> {
-  // Before any vault write; the mutation (or the filing) re-checks it.
+  // Before any vault write; the mutation (or the filing) re-checks it after
+  // its own authorization. `row` came from _sharedRowFor, which already
+  // required read access through the project, so the key is no news here.
   assertUnchangedSince(row.key, row.version, args.expectedVersion);
   const reach = args.reach === undefined ? undefined : toReach(args.reach);
   const protectedEnvs: string[] = await ctx.runQuery(
