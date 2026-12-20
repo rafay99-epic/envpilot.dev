@@ -176,7 +176,7 @@ async function readableVariables(
         updatedAt: variable.updatedAt,
         vaultRef: variable.vaultRef,
       });
-    } else {
+    } else if (!variable.hasAccess) {
       inaccessible.push({
         key: variable.key,
         environments: variable.environments,

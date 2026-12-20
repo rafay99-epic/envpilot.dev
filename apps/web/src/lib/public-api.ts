@@ -25,8 +25,11 @@ import { sanitizeConvexError } from "@/lib/error-messages";
 export function parseMetadataOnly(
   params: URLSearchParams
 ): boolean | undefined {
-  const raw = params.get("metadata_only") ?? params.get("metadataOnly");
-  if (raw === null) return undefined;
+  const snake = params.get("metadata_only");
+  const camel = params.get("metadataOnly");
+  if (snake === null && camel === null) return undefined;
+  // An empty `metadata_only=` must not hide `metadataOnly=true`.
+  const raw = snake || camel || "";
   return ["1", "true", "yes", "on"].includes(raw.trim().toLowerCase());
 }
 

@@ -49,6 +49,12 @@ describe("parseMetadataOnly", () => {
     expect(parseMetadataOnly(new URLSearchParams())).toBeUndefined();
   });
 
+  it("does not let an empty metadata_only hide metadataOnly", () => {
+    expect(
+      parseMetadataOnly(new URLSearchParams("metadata_only=&metadataOnly=true"))
+    ).toBe(true);
+  });
+
   it("accepts both spellings", () => {
     // Two routes used metadata_only, a third metadataOnly, so ?metadata_only=1
     // parsed as false and then 400d asking for an environment.
