@@ -172,12 +172,7 @@ export function SharedVariableEditDialog({
       toast.success(
         "requested" in result
           ? "Sent for approval."
-          : saveSummary(
-              scope,
-              reachChanged ? reach : row.reach,
-              projectName,
-              data.keptOwn ?? []
-            )
+          : saveSummary(scope, projectName, data.keptOwn ?? [])
       );
     } catch (error) {
       const message = sanitizeConvexError(error);
@@ -254,26 +249,22 @@ export function SharedVariableEditDialog({
 }
 
 /**
- * The success toast for a shared edit. It counts only the projects that
- * take the shared value: added projects that keep their own are named, not
- * counted.
+ * The success toast for a shared edit. Added projects the clash preview
+ * found keeping their own value are named; nothing is counted.
  */
 function saveSummary(
   scope: "all" | "this",
-  reach: Reach,
   projectName: string,
   keptOwn: readonly { name: string }[]
 ): string {
   if (scope === "this") return `${projectName} now has its own value.`;
+  // No project count: projects whose own value the caller cannot read are
+  // kept too, and the client cannot see them, so any number could be wrong.
   const kept =
     keptOwn.length === 0
       ? ""
       : ` ${listNames(keptOwn.map((project) => project.name))} ${keptOwn.length === 1 ? "keeps its" : "keep their"} own value.`;
-  if (reach === "all") {
-    return `${keptOwn.length === 0 ? "Updated in every project." : "Updated in every other project."}${kept}`;
-  }
-  const taking = reach.length - keptOwn.length;
-  return `Updated in ${Math.max(taking, 0)} ${taking === 1 ? "project" : "projects"}.${kept}`;
+  return `Shared value updated.${kept}`;
 }
 
 /**
