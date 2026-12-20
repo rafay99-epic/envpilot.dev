@@ -18,17 +18,22 @@ jobs.
 
 ## Quality gate first
 
-Every run starts with a consolidated **checks** job: prettier, lint, typecheck,
-build, and test via Turborepo, plus a Convex `tsc` pass and a **gitleaks**
-secret scan (`.gitleaks.toml` allowlists known example strings). A single
-required status check, **All checks passed**, gates everything downstream — red
-means nothing else runs.
+Every run has a consolidated **checks** job: prettier, lint, typecheck, build,
+and test via Turborepo, plus a Convex `tsc` pass and a **gitleaks** secret scan
+(`.gitleaks.toml` allowlists known example strings). Turborepo runs only for the
+packages the change touched and their dependents (PRs diff against their base,
+main pushes against the previous main head, manual runs check everything). A
+change under `convex/` also checks web, admin and cli, which import it.
+
+The JetBrains build and the Docker smoke test run beside **checks**, not after
+it. A single required status check, **All checks passed**, waits for all of
+them and gates everything downstream: red means nothing ships.
 
 ## Change detection
 
 A `changes` job maps changed paths to **surfaces**, so only the relevant build
-jobs do real work (Turborepo's own hashing makes unchanged packages replay from
-cache):
+jobs do real work. Its filters are positive patterns only: paths-filter ORs
+every pattern, so a `!x/**` entry would match every file outside `x`.
 
 | Changed path                                       | Surface(s)                  |
 | -------------------------------------------------- | --------------------------- |
@@ -38,7 +43,8 @@ cache):
 | `apps/jetbrains-plugin`                            | jetbrains                   |
 | `packages/github-action`                           | action                      |
 | `packages/ui`                                      | web + blog + docs (fan-out) |
-| root manifests / shared config                     | all surfaces                |
+| root manifests / shared config                     | all JS surfaces             |
+| `ci.yml`, `.github/actions/`                       | all surfaces                |
 
 ## Deploys (main only)
 

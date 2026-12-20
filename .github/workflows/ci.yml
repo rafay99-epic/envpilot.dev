@@ -257,19 +257,19 @@ jobs:
 
   # ------------------------------------------------------------------
   # Stage 1: quality checks. One job for every JS package; Turborepo
-  # parallelizes inside it and `--affected` scopes it to the packages the
-  # change touched plus their dependents (a docs-only PR builds docs only).
+  # parallelizes inside it and a `...[base...HEAD]` filter scopes it to the
+  # packages the change touched plus their dependents (a docs-only PR builds docs only).
   #
   # Runs on every change, without waiting for `changes`: gitleaks and
   # prettier must see markdown-only and workflow-only PRs too, and the turbo
-  # step costs seconds when nothing is affected.
+  # step costs seconds when no package changed.
   #
   # No Envpilot variables and no GitHub Environment here. Nothing this job
   # builds ships (Vercel and every client deploy rebuild with their own
   # values), so the CI stubs at the top of this file are enough, and PR code
   # never runs with real credentials in its environment.
   #
-  # No cross-run turbo cache: with `--affected`, the tasks that run are the
+  # No cross-run turbo cache: with the change filter, the tasks that run are the
   # ones whose inputs changed, so a restore rarely hits, and the old per-SHA
   # ~1 GB snapshots filled the repo's 10 GB cache and evicted the Bun and
   # Gradle caches that do pay off.
@@ -281,7 +281,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # `--affected` diffs against the PR base or the previous main head.
+          # The change filter diffs against the PR base or the previous main head.
           fetch-depth: 0
       - uses: ./.github/actions/setup
       - name: Secret scan (gitleaks)
@@ -309,22 +309,32 @@ jobs:
       #
       # Scope: PRs diff against their base branch, main pushes against the
       # previous main head, and a manual dispatch (or an unknown base, e.g.
-      # after a force push) checks everything. convex/ is not a workspace
-      # package, so the apps that import it list it in their own turbo.json
-      # inputs; that is what makes a convex-only change affect them.
-      - name: Build, lint, typecheck, test (turbo, affected packages)
+      # after a force push) checks everything. `...[base...HEAD]` selects the
+      # changed packages plus their dependents. A filter, not `--affected`:
+      # turbo 2.8 refuses `--affected` together with `--filter`.
+      #
+      # convex/ is not a workspace package, so turbo never sees a change
+      # there. The apps that import it (web, admin, cli) are added by hand
+      # when it changed; keep this list in sync with their turbo.json inputs.
+      - name: Build, lint, typecheck, test (turbo, changed packages)
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           BEFORE: ${{ github.event.before }}
         run: |
-          scope=()
+          base=""
           if [ "$EVENT" = "pull_request" ]; then
-            export TURBO_SCM_BASE="origin/$BASE_REF"
-            scope=(--affected)
+            base="origin/$BASE_REF"
           elif [ "$EVENT" = "push" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-            export TURBO_SCM_BASE="$BEFORE"
-            scope=(--affected)
+            base="$BEFORE"
+          fi
+
+          scope=()
+          if [ -n "$base" ]; then
+            scope=(--filter="...[$base...HEAD]")
+            if ! git diff --quiet "$base" HEAD -- convex; then
+              scope+=(--filter=@envpilot/web --filter=@envpilot/admin --filter=@envpilot/cli)
+            fi
           fi
           bunx turbo run build lint typecheck test "${scope[@]}" \
             --filter='!@envpilot/docker-image'
