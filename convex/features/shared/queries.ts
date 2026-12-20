@@ -105,6 +105,10 @@ export const forProject = query({
       return { holderId: null, rows: [], limit: { used: 0, max: null } };
     }
     const { project, access } = resolved;
+    // Grant-only members see no shared surface at all, not even its size.
+    if (!access.isOwner && !access.assigned) {
+      return { holderId: null, rows: [], limit: { used: 0, max: null } };
+    }
     const max = await sharedLimit(ctx, project.organizationId);
     const holder = await findSharedHolder(ctx.db, project.organizationId);
     if (!holder) {
@@ -112,9 +116,6 @@ export const forProject = query({
     }
     const all = await holderRows(ctx, holder);
     const limit = { used: all.length, max };
-    if (!access.isOwner && !access.assigned) {
-      return { holderId: holder._id, rows: [], limit };
-    }
 
     // This project's own environments per shared key, read by key through
     // the index so the override flags are exact however many own rows the

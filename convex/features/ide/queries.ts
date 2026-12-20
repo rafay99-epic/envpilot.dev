@@ -5,6 +5,9 @@ import { resolveProjectAccessContext } from "../variables/helpers";
 import { resolveEffectiveVariables } from "../variables/resolve";
 import { findSharedHolder } from "../../lib/projectKind";
 
+/** Shared rows read for the change signal; matches the shared read cap. */
+const SHARED_SIGNAL_CAP = 1000;
+
 export const projectVersion = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
@@ -31,11 +34,23 @@ export const projectVersion = query({
       latest = Math.max(latest, row.updatedAt);
     }
 
-    // A trashed shared row changes this project's pull too.
+    // A trashed shared row changes this project's pull too, and so does a
+    // live one whose reach dropped this project (resolve no longer returns
+    // it), so every live shared row's last write counts.
     const holder = await findSharedHolder(
       ctx.db,
       resolved.project.organizationId
     );
+    if (holder) {
+      for (const row of await ctx.db
+        .query("environmentVariables")
+        .withIndex("by_project_deleted", (q) =>
+          q.eq("projectId", holder._id).eq("deletedAt", undefined)
+        )
+        .take(SHARED_SIGNAL_CAP)) {
+        latest = Math.max(latest, row.updatedAt);
+      }
+    }
     for (const projectId of holder
       ? [args.projectId, holder._id]
       : [args.projectId]) {
