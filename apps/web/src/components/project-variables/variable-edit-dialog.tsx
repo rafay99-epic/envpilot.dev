@@ -74,7 +74,7 @@ export function VariableEditDialog({
     // Turning on more projects alone is a share, not an edit: skip the
     // update so a protected environment files one share request for it.
     if (sharing && !editsFields(variable, data)) {
-      await shareAfterSave(variableId, data);
+      await shareAfterSave(variableId, data, false);
       return;
     }
     try {
@@ -104,11 +104,7 @@ export function VariableEditDialog({
         }
         return;
       }
-      if (sharing) {
-        await shareAfterSave(variableId, data);
-        return;
-      }
-      toast.success("Variable updated successfully.");
+      if (!sharing) toast.success("Variable updated successfully.");
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Failed to update variable";
@@ -125,25 +121,49 @@ export function VariableEditDialog({
       toast.error(message);
       throw err;
     }
+    // After the try/catch: the edit landed, so a refused share is reported
+    // as exactly that, never as a failed save.
+    if (sharing) await shareAfterSave(variableId, data, true);
   };
 
+  /**
+   * Shares the row once any edit has landed. A refusal throws, so the
+   * drawer stays open with the reason inline, naming what did save.
+   */
   const shareAfterSave = async (
     variableId: Id<"environmentVariables">,
-    data: VariableFormData
+    data: VariableFormData,
+    edited: boolean
   ) => {
+    let result;
     try {
-      const result = await makeShared({
+      result = await makeShared({
         variableId,
         reach: toReachArg(data.reach ?? []),
         replaceTheirs: data.replaceTheirs ?? [],
       });
-      toast.success(
-        "requested" in result ? "Sharing it was sent for approval." : "Shared."
-      );
     } catch (err) {
-      // Any edit already landed; only the share was refused.
-      toast.error(`Not shared: ${sanitizeConvexError(err)}`);
+      const reason = sanitizeConvexError(err);
+      const message = edited
+        ? `Saved in ${projectName}. Sharing failed: ${reason}`
+        : `Sharing failed: ${reason}`;
+      log.error(
+        "project_variable_share_failed",
+        { projectId, variableId },
+        err
+      );
+      toast.error(message);
+      throw new Error(message);
     }
+    toast.success(
+      "requested" in result
+        ? edited
+          ? `Saved in ${projectName}. Sharing it was sent for approval.`
+          : "Sharing it was sent for approval."
+        : edited
+          ? `Saved in ${projectName} and shared.`
+          : "Shared."
+    );
   };
 
   return (
