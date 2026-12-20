@@ -176,12 +176,18 @@ export function VariableEditDialog({
   );
 }
 
-/** Whether the drawer changes anything besides the projects it reaches. */
+/**
+ * Whether the drawer changes anything besides the projects it reaches,
+ * rotation and tags included, so a share-only save never drops an edit.
+ */
 function editsFields(variable: Variable, data: VariableFormData): boolean {
   return (
     data.value !== "" ||
     data.description !== (variable.description ?? "") ||
     data.isSensitive !== variable.isSensitive ||
-    !sameMembers(data.environments, variable.environments)
+    !sameMembers(data.environments, variable.environments) ||
+    (data.rotationFrequencyDays ?? 0) !==
+      (variable.rotationFrequencyDays ?? 0) ||
+    !sameMembers(data.tagIds ?? [], variable.tagIds ?? [])
   );
 }

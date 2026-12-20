@@ -109,10 +109,13 @@ export function VariableForm({
     value: formData.value,
     environments: selected,
   });
-  const label =
-    !isEditing && picker.shared
-      ? `Create in ${picker.count} projects`
-      : submitLabel;
+  // A new shared value takes no tags or rotation (the shared create has
+  // neither). Editing keeps both: an own row being shared moves with its
+  // schedule and tags, so they must stay visible and saved.
+  const createsShared = !isEditing && picker.shared;
+  const label = createsShared
+    ? `Create in ${picker.count} projects`
+    : submitLabel;
 
   const handleKeyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value
@@ -168,6 +171,9 @@ export function VariableForm({
         ...formData,
         environments: selected,
         ...picker.formFields,
+        ...(createsShared
+          ? { tagIds: undefined, rotationFrequencyDays: undefined }
+          : {}),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "An error occurred");
@@ -254,9 +260,7 @@ export function VariableForm({
         />
       )}
 
-      {/* Tags and rotation belong to one project's variable; a shared value
-          carries neither, so the controls go away rather than drop picks. */}
-      {!picker.shared &&
+      {!createsShared &&
         availableTags &&
         (availableTags.length > 0 || onCreateTag) && (
           <TagSelector
@@ -289,7 +293,7 @@ export function VariableForm({
       </div>
 
       {/* Rotation schedule (shown when the feature is enabled for this org) */}
-      {showRotation && !picker.shared && (
+      {showRotation && !createsShared && (
         <RotationSchedule
           enabled={rotationEnabled}
           frequencyDays={formData.rotationFrequencyDays}

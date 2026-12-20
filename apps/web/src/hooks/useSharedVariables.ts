@@ -193,8 +193,7 @@ export function useReachPicker(
     /**
      * What the form adds to its submission: the reach and the projects whose
      * different own value the user chose to replace (everything else stays
-     * theirs, on the server too). A shared value carries no tags or
-     * rotation, so those drop with their hidden controls.
+     * theirs, on the server too).
      */
     formFields: sharing
       ? {
@@ -205,9 +204,6 @@ export function useReachPicker(
                 clash.verdict === "different" && replaced.has(clash.projectId)
             )
             .map((clash) => clash.projectId),
-          ...(shared
-            ? { tagIds: undefined, rotationFrequencyDays: undefined }
-            : {}),
         }
       : {},
   };
