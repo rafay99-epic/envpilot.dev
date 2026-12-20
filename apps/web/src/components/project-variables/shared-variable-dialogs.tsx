@@ -545,7 +545,7 @@ export function UseSharedValueDialog({
   projectName: string;
 }) {
   const rows = variable?.overrides ?? [];
-  const { revertToShared } = useSharedActions();
+  const { revertAllToShared } = useSharedActions();
   const proposeChange = useAction(
     api.features.changeRequests.actions.createVariableChange
   );
@@ -560,12 +560,8 @@ export function UseSharedValueDialog({
   const handleConfirm = async () => {
     setIsWorking(true);
     try {
-      // One call per shared row it shadows; Convex serializes them.
-      await Promise.all(
-        rows.map((row) =>
-          revertToShared({ projectId, variableId: row.variableId })
-        )
-      );
+      // One mutation for every shared row it shadows: all or nothing.
+      await revertAllToShared({ projectId, ownVariableId: ownId });
       toast.success(`${projectName} uses the shared ${variable.key} again.`);
       onClose();
     } catch (error) {

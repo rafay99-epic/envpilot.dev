@@ -181,16 +181,29 @@ export function ClashNotes({
             <span>Keep {clash.name}&apos;s own value?</span>
             <Segmented
               label={`${clash.name}'s value`}
-              value={replaced.has(clash.projectId) ? "replace" : "keep"}
+              value={
+                clash.canReplace && replaced.has(clash.projectId)
+                  ? "replace"
+                  : "keep"
+              }
               onChange={(choice) =>
                 onReplace(clash.projectId, choice === "replace")
               }
               options={[
                 { value: "keep", label: "Keep theirs" },
-                { value: "replace", label: "Use this one" },
+                {
+                  value: "replace",
+                  label: "Use this one",
+                  disabled: !clash.canReplace,
+                },
               ]}
             />
           </div>
+          {!clash.canReplace && (
+            <p className="mt-1 text-xs text-ink-subtle">
+              You cannot replace {clash.name}&apos;s value here.
+            </p>
+          )}
         </div>
       ))}
       {same.length > 0 && (

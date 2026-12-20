@@ -40,7 +40,9 @@ export function useSharedActions() {
       api.features.shared.mutations.removeFromProject
     ),
     remove: useMutation(api.features.shared.mutations.remove),
-    revertToShared: useMutation(api.features.shared.mutations.revertToShared),
+    revertAllToShared: useMutation(
+      api.features.shared.mutations.revertAllToShared
+    ),
     proposeChange: useMutation(api.features.changeRequests.mutations.create),
   };
 }
@@ -201,7 +203,9 @@ export function useReachPicker(
           replaceTheirs: clashes
             .filter(
               (clash) =>
-                clash.verdict === "different" && replaced.has(clash.projectId)
+                clash.verdict === "different" &&
+                clash.canReplace &&
+                replaced.has(clash.projectId)
             )
             .map((clash) => clash.projectId),
         }
