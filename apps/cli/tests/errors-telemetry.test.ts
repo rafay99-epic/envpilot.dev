@@ -38,6 +38,29 @@ describe("CLI error telemetry", () => {
     expect(sentry.flushSentry).toHaveBeenCalledOnce();
   });
 
+  it("does not report a refresh that could not reach WorkOS", async () => {
+    const error = Object.assign(new Error("Session refresh timed out."), {
+      code: "SESSION_REFRESH_OFFLINE",
+      statusCode: 0,
+    });
+
+    await expect(handleError(error)).rejects.toThrow("exit:1");
+
+    expect(sentry.captureError).not.toHaveBeenCalled();
+  });
+
+  it("does not report a connect timeout", async () => {
+    const error = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("Connect Timeout Error"), {
+        code: "UND_ERR_CONNECT_TIMEOUT",
+      }),
+    });
+
+    await expect(handleError(error)).rejects.toThrow("exit:1");
+
+    expect(sentry.captureError).not.toHaveBeenCalled();
+  });
+
   it("does not report expected authentication failures", async () => {
     const error = new CLIError(
       "You are not authenticated.",

@@ -388,8 +388,17 @@ export function ensureEnvInGitignore(directory: string = process.cwd()): void {
   atomicWriteFileSync(gitignorePath, newContent);
 }
 
+const TEMPLATE_SUFFIXES = [".example", ".sample", ".template", ".dist"];
+
+/** Whether a path is a committed template rather than a real env file. */
+export function isEnvTemplate(path: string): boolean {
+  return TEMPLATE_SUFFIXES.some((suffix) => path.endsWith(suffix));
+}
+
 /**
- * Check if any .env files are tracked by git.
+ * Real .env files tracked by git. Templates such as .env.example are meant
+ * to be committed, so they are left out; counting them made pull and push
+ * refuse to run in any repo that ships one.
  */
 export function getTrackedEnvFiles(
   directory: string = process.cwd()
@@ -404,7 +413,7 @@ export function getTrackedEnvFiles(
     return result
       .trim()
       .split("\n")
-      .filter((f) => f.length > 0);
+      .filter((f) => f.length > 0 && !isEnvTemplate(f));
   } catch {
     return [];
   }

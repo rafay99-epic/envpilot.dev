@@ -43,7 +43,7 @@ import {
   type Problem,
 } from "../secrets/problems.js";
 import { resolveSecrets } from "../secrets/resolve.js";
-import { scanDelivery, isEnvTemplate, type DeliveryScan } from "./scan.js";
+import { scanDelivery, type DeliveryScan } from "./scan.js";
 
 export type Status = "pass" | "warn" | "fail" | "skip";
 
@@ -932,10 +932,7 @@ function trackedEnvCheck(root: string): CheckResult {
   const id = "hygiene.tracked-env";
   const label = "No .env tracked by git";
   if (!isGitRepo(root)) return skip(id, label, "not a git repository");
-  // .env.example and friends are SUPPOSED to be committed. Reporting them as
-  // leaked secrets, complete with "rotate every value", is a false positive
-  // loud enough to discredit every other line of this report.
-  const tracked = getTrackedEnvFiles(root).filter((f) => !isEnvTemplate(f));
+  const tracked = getTrackedEnvFiles(root);
   if (tracked.length === 0) return { id, label, status: "pass" };
   return {
     id,

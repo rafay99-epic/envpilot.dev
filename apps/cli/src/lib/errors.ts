@@ -48,6 +48,7 @@ const EXPECTED_ERROR_CODES = new Set([
   ErrorCodes.INVALID_INPUT,
   ErrorCodes.NOT_INITIALIZED,
   "SESSION_EXPIRED",
+  "SESSION_REFRESH_OFFLINE",
 ]);
 const SAFE_TELEMETRY_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
@@ -167,10 +168,12 @@ export function formatError(error: unknown): string {
 export async function handleError(error: unknown): Promise<never> {
   console.error(formatError(error));
 
+  // Offline, DNS and connect timeouts are the user's network, not a bug.
   const code = errorCode(error);
-  if (!code || !EXPECTED_ERROR_CODES.has(code)) {
-    captureError(error, telemetryTags(error));
-  }
+  const expected =
+    (code !== undefined && EXPECTED_ERROR_CODES.has(code)) ||
+    isConnectivityError(error);
+  if (!expected) captureError(error, telemetryTags(error));
 
   await flushSentry();
   process.exit(exitCode(error));
