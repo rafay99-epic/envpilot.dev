@@ -151,28 +151,56 @@ type ReachPickerSharing = {
   };
 };
 
-/** Which projects the clash preview asks about, and whether it runs. */
+/**
+ * What the clash preview asks about, and whether it runs. Editing an
+ * existing shared row (keepOnly) asks only about added projects, by key,
+ * since nothing there can be replaced.
+ */
 function clashTarget(
   sharing: ReachPickerSharing | undefined,
-  reach: Reach
-): { enabled: boolean; reach: Reach; keepOnly: boolean } {
+  reach: Reach,
+  value: string
+): {
+  enabled: boolean;
+  reach: Reach;
+  keepOnly: boolean;
+  value?: string;
+  variableId?: Id<"environmentVariables">;
+} {
   const checkClashes = sharing?.checkClashes;
+  const keepOnly = checkClashes?.keepOnly !== undefined;
   if (!sharing || !checkClashes || sharing.disabled) {
-    return { enabled: false, reach, keepOnly: false };
+    return { enabled: false, reach, keepOnly };
   }
   if (!checkClashes.keepOnly) {
-    return { enabled: isSharedReach(reach), reach, keepOnly: false };
+    return {
+      enabled: isSharedReach(reach),
+      reach,
+      keepOnly,
+      value,
+      variableId: checkClashes.variableId,
+    };
   }
   const added = addedProjects(
     checkClashes.keepOnly.since,
     reach,
     (sharing.projects ?? []).map((project) => project._id)
   );
-  return { enabled: added.length > 0, reach: added, keepOnly: true };
+  return { enabled: added.length > 0, reach: added, keepOnly };
 }
 
-/** Why a replacing save must wait: the preview is pending or failed. */
-function blockReason(check: ClashCheck, replacing: boolean): string | null {
+/**
+ * Why a save must wait or stop: the projects moved under the user's pick,
+ * or a replacing save's preview is pending or failed.
+ */
+function blockReason(
+  check: ClashCheck,
+  replacing: boolean,
+  conflictKey: string | null
+): string | null {
+  if (conflictKey !== null) {
+    return `The projects for ${conflictKey} changed while you were editing. Reopen to see the current list.`;
+  }
   if (!replacing) return null;
   if (check.status === "checking") {
     return "Checking the other projects. Try again in a moment.";
@@ -218,14 +246,14 @@ export function useReachPicker(
   }>({ scope, replaced: new Set() });
   const replaced: ReadonlySet<Id<"projects">> =
     choices.scope === scope ? choices.replaced : new Set();
-  const target = clashTarget(sharing, reach);
+  const target = clashTarget(sharing, reach, form.value);
   const check = useClashes({
     projectId: sharing?.currentProjectId,
     key: form.key,
     environments: form.environments,
     reach: target.reach,
-    value: target.keepOnly ? undefined : form.value,
-    variableId: target.keepOnly ? undefined : sharing?.checkClashes?.variableId,
+    value: target.value,
+    variableId: target.variableId,
     enabled: target.enabled,
   });
   const clashes = check.clashes;
@@ -233,12 +261,17 @@ export function useReachPicker(
   return {
     reach,
     setReach,
-    shared: isSharedReach(reach),
+    // An existing shared row (the keepOnly check marks its drawer) stays
+    // shared even when it reaches one project; a new pick is shared only
+    // with more than one.
+    shared: target.keepOnly || isSharedReach(reach),
     count: reach === "all" ? (sharing?.projects?.length ?? 0) : reach.length,
     clashes,
-    blocked: conflict
-      ? `The projects for ${form.key} changed while you were editing. Reopen to see the current list.`
-      : blockReason(check, target.enabled && !target.keepOnly),
+    blocked: blockReason(
+      check,
+      target.enabled && !target.keepOnly,
+      conflict ? form.key : null
+    ),
     /** The user changed Projects and the row's projects moved meanwhile. */
     conflict,
     pending: target.enabled && check.status === "checking",

@@ -24,6 +24,7 @@ import {
   otherSharingProjects,
   canEditOnlyHere,
   hasOwnValue,
+  reachesOnlyOne,
   ownValueEnvironments,
   reachWithout,
   rotationChange,
@@ -104,18 +105,7 @@ export function SharedVariableEditDialog({
   const { update } = useSharedActions();
   const protection = useProtection(row ? projectId : undefined);
   const picker = useSharedPicker(row ? organizationId : undefined);
-  // Remembered per row, so opening another row starts from its default:
-  // every project when the caller may edit them all, else only this one.
-  const [picked, setPicked] = useState<{
-    id: string;
-    scope: "all" | "this";
-  } | null>(null);
-  const scope =
-    picked && picked.id === row?.variableId
-      ? picked.scope
-      : row?.canEdit === false
-        ? "this"
-        : "all";
+  const [scope, setScope] = useEditScope(row);
 
   const handleSave = async (
     _variableId: Id<"environmentVariables">,
@@ -126,11 +116,7 @@ export function SharedVariableEditDialog({
       ? rotationChange(row.rotationFrequencyDays, data.rotationFrequencyDays)
       : undefined;
     const fieldsChanged =
-      rotation !== undefined ||
-      data.value !== "" ||
-      data.description !== (row.description ?? "") ||
-      data.isSensitive !== row.isSensitive ||
-      !sameMembers(data.environments, row.environments);
+      rotation !== undefined || editsSharedFields(row, data);
     const reach = data.reach ?? row.reach;
     // Compared with what the drawer opened with, not the live row: a
     // projects change someone else made meanwhile is never written back.
@@ -223,31 +209,88 @@ export function SharedVariableEditDialog({
           : undefined
       }
       footerStart={
-        row && (
-          <Segmented
-            label="Which projects this edit changes"
-            value={scope}
-            onChange={(value) =>
-              setPicked({ id: row.variableId, scope: value })
-            }
-            options={[
-              {
-                value: "all",
-                label: `All ${row.reachedProjects.length} projects`,
-                disabled: !row.canEdit,
-              },
-              {
-                value: "this",
-                label: `Only ${projectName}`,
-                disabled: !canEditOnlyHere(row, variable?.ownOverlaps, {
-                  canCreate: canCreateVariable,
-                  canUpdate: canUpdateVariable,
-                }),
-              },
-            ]}
+        row &&
+        !reachesOnlyOne(row) && (
+          <ScopeSwitch
+            row={row}
+            projectName={projectName}
+            scope={scope}
+            onChange={setScope}
+            canEditHere={canEditOnlyHere(row, variable?.ownOverlaps, {
+              canCreate: canCreateVariable,
+              canUpdate: canUpdateVariable,
+            })}
           />
         )
       }
+    />
+  );
+}
+
+/**
+ * Which projects an edit of this row changes, remembered per row so opening
+ * another one starts from its default: every project when the caller may
+ * edit them all, else only this one. A row that reaches only this project
+ * has no "other" projects, so every edit is for all of it.
+ */
+function useEditScope(
+  row: SharedRow | null
+): ["all" | "this", (scope: "all" | "this") => void] {
+  const [picked, setPicked] = useState<{
+    id: string;
+    scope: "all" | "this";
+  } | null>(null);
+  const scope =
+    !row || reachesOnlyOne(row)
+      ? "all"
+      : picked?.id === row.variableId
+        ? picked.scope
+        : row.canEdit
+          ? "all"
+          : "this";
+  const choose = (next: "all" | "this") => {
+    if (row) setPicked({ id: row.variableId, scope: next });
+  };
+  return [scope, choose];
+}
+
+/** Whether the drawer changes the value or a field of the shared row. */
+function editsSharedFields(row: SharedRow, data: VariableFormData): boolean {
+  return (
+    data.value !== "" ||
+    data.description !== (row.description ?? "") ||
+    data.isSensitive !== row.isSensitive ||
+    !sameMembers(data.environments, row.environments)
+  );
+}
+
+/** The footer's All N projects / Only <project> switch. */
+function ScopeSwitch({
+  row,
+  projectName,
+  scope,
+  onChange,
+  canEditHere,
+}: {
+  row: SharedRow;
+  projectName: string;
+  scope: "all" | "this";
+  onChange: (scope: "all" | "this") => void;
+  canEditHere: boolean;
+}) {
+  return (
+    <Segmented
+      label="Which projects this edit changes"
+      value={scope}
+      onChange={onChange}
+      options={[
+        {
+          value: "all",
+          label: `All ${row.reachedProjects.length} projects`,
+          disabled: !row.canEdit,
+        },
+        { value: "this", label: `Only ${projectName}`, disabled: !canEditHere },
+      ]}
     />
   );
 }
@@ -330,9 +373,7 @@ function useSharedDelete(
     try {
       if (everywhere) {
         await remove({ variableId: row.variableId });
-        toast.success(
-          `${row.key} deleted from ${row.reachedProjects.length} projects.`
-        );
+        toast.success(`${row.key} deleted.`);
       } else {
         await removeFromProject({ variableId: row.variableId, projectId });
         toast.success(`${row.key} removed from ${projectName}.`);
@@ -386,7 +427,9 @@ export function SharedVariableDeleteDialog({
 
   const count = row.reachedProjects.length;
   const label = state.everywhere
-    ? `Delete from all ${count} projects`
+    ? count === 1
+      ? "Delete"
+      : `Delete from all ${count} projects`
     : `Remove from ${projectName}`;
 
   return (
@@ -400,7 +443,9 @@ export function SharedVariableDeleteDialog({
     >
       <div className="space-y-4">
         <p className="text-sm text-ink-muted">
-          This value is shared by {count} projects.
+          {count === 1
+            ? `Only ${projectName} uses this shared value.`
+            : `This value is shared by ${count} projects.`}
         </p>
         <DeleteChoices
           row={row}
@@ -473,7 +518,11 @@ function DeleteChoices({
           name={name}
           checked={everywhere}
           onSelect={() => onChange(true)}
-          title={`Delete from all ${row.reachedProjects.length} projects`}
+          title={
+            row.reachedProjects.length === 1
+              ? `Delete ${row.key}`
+              : `Delete from all ${row.reachedProjects.length} projects`
+          }
           detail="Moves to trash for 7 days. Type the key to confirm."
         />
       )}

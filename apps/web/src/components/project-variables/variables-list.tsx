@@ -9,6 +9,7 @@ import { OwnValuePill, SharedPill } from "@/components/variables/shared-pills";
 import type { Tag } from "@/hooks";
 import {
   canEditOnlyHere,
+  reachesOnlyOne,
   sharedDeleteOptions,
   type SharedRow,
 } from "@/lib/shared-variables";
@@ -107,10 +108,11 @@ export function VariablesList({
                   canEdit={
                     shared
                       ? shared.canEdit ||
-                        canEditOnlyHere(shared, variable.ownOverlaps, {
-                          canCreate: canCreateVariable,
-                          canUpdate: canUpdateVariable,
-                        })
+                        (!reachesOnlyOne(shared) &&
+                          canEditOnlyHere(shared, variable.ownOverlaps, {
+                            canCreate: canCreateVariable,
+                            canUpdate: canUpdateVariable,
+                          }))
                       : canUpdateVariable || variable.permission === "write"
                   }
                   canDelete={

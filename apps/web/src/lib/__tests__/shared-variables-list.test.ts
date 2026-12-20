@@ -12,6 +12,7 @@ import {
   pickedReach,
   ownValueEnvironments,
   revertOutcome,
+  reachesOnlyOne,
   rotationChange,
   sameReach,
   sharedDeleteOptions,
@@ -200,13 +201,15 @@ describe("sharedDeleteOptions", () => {
     );
   });
 
-  it("needs delete rights when this is the last project it reaches", () => {
+  it("offers only delete when this is the last project it reaches", () => {
     const last = {
       ...row,
-      canDelete: false,
       reachedProjects: [{ _id: A, name: "Portal" }],
     };
-    expect(sharedDeleteOptions(last, A).removeHere).toBe(false);
+    expect(sharedDeleteOptions(last, A)).toEqual({
+      removeHere: false,
+      deleteAll: true,
+    });
   });
 });
 
@@ -382,5 +385,15 @@ describe("pickedReach", () => {
 
   it("is no edit when the pick equals the opening reach", () => {
     expect(pickedReach([A], [A, B], [A]).edited).toBe(false);
+  });
+});
+
+describe("reachesOnlyOne", () => {
+  it("is true for a shared row left with one project", () => {
+    const row = shared("s1", "K", ["development"]);
+    expect(reachesOnlyOne(row)).toBe(false);
+    expect(
+      reachesOnlyOne({ ...row, reachedProjects: [{ _id: A, name: "Portal" }] })
+    ).toBe(true);
   });
 });

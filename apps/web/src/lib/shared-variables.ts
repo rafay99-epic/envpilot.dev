@@ -22,9 +22,26 @@ export function toReachArg(reach: Reach): ReachArg {
   return reach === "all" ? { all: true } : { projectIds: reach };
 }
 
-/** More than one project (or all) means one value shared by several. */
+/**
+ * Whether picking this reach for a NEW write shares the value: more than one
+ * project, or all. One project is a normal variable. An existing shared row
+ * stays shared whatever its reach (it lives on the holder); see
+ * `reachesOnlyOne` for how a one-project shared row behaves.
+ */
 export function isSharedReach(reach: Reach): boolean {
   return reach === "all" || reach.length > 1;
+}
+
+/**
+ * A shared row that reaches a single project (the others were removed). It
+ * is still shared and listed as "1 project", but there is no other project:
+ * every edit is for all of it (no "Only this project") and delete has one
+ * choice.
+ */
+export function reachesOnlyOne(
+  row: Pick<SharedRow, "reachedProjects">
+): boolean {
+  return row.reachedProjects.length === 1;
 }
 
 /** Same items, any order. */
@@ -105,16 +122,18 @@ export function reachWithout(
 /**
  * Which delete choices a shared row offers, mirroring what the mutations
  * enforce. Removing it from one project narrows its reach (update in every
- * project it reaches) and trashes it when that was the last one (delete).
- * Deleting it everywhere needs delete in every project.
+ * project it reaches); for the last project that is a delete, so only the
+ * delete choice is offered. Deleting it everywhere needs delete in every
+ * project.
  */
 export function sharedDeleteOptions(
   row: Pick<SharedRow, "canEdit" | "canDelete" | "reachedProjects">,
   projectId: Id<"projects">
 ): { removeHere: boolean; deleteAll: boolean } {
+  // As the last project, removing it here is the same as deleting it.
   const lastProject = reachWithout(row, projectId).length === 0;
   return {
-    removeHere: row.canEdit && (!lastProject || row.canDelete),
+    removeHere: row.canEdit && !lastProject,
     deleteAll: row.canDelete,
   };
 }
