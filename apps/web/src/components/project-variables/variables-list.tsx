@@ -1,11 +1,13 @@
 "use client";
 
 import type { PaginationStatus } from "convex/react";
+import type { Id } from "@convex/_generated/dataModel";
 import { TerminalLoading } from "@/components/dashboard/terminal-ui";
 import { AnimatedList } from "@/components/dashboard/animated-list";
 import { VariableListItem } from "@/components/variables";
 import { OwnValuePill, SharedPill } from "@/components/variables/shared-pills";
 import type { Tag } from "@/hooks";
+import { sharedDeleteOptions, type SharedRow } from "@/lib/shared-variables";
 import { VariablesEmptyState } from "./variables-empty-state";
 import type { Variable, VariableCapabilities } from "./types";
 
@@ -14,6 +16,7 @@ import type { Variable, VariableCapabilities } from "./types";
 // their per-row rights allow.
 export function VariablesList({
   variables,
+  projectId,
   projectName,
   tagsById,
   selectedIds,
@@ -34,6 +37,7 @@ export function VariablesList({
   onToggleSelect,
 }: {
   variables: Variable[];
+  projectId: Id<"projects"> | undefined;
   projectName: string;
   tagsById: Map<string, Tag>;
   selectedIds: Set<string>;
@@ -96,7 +100,9 @@ export function VariablesList({
                       ? shared.canEdit || canCreateVariable
                       : canUpdateVariable || variable.permission === "write"
                   }
-                  canDelete={shared ? shared.canEdit : canDeleteVariable}
+                  canDelete={
+                    shared ? offersDelete(shared, projectId) : canDeleteVariable
+                  }
                   permissionLevel={
                     shared ? null : (variable.permission ?? null)
                   }
@@ -138,4 +144,14 @@ export function VariablesList({
       )}
     </div>
   );
+}
+
+/** A shared row gets a delete button when the modal has a choice to offer. */
+function offersDelete(
+  row: SharedRow,
+  projectId: Id<"projects"> | undefined
+): boolean {
+  if (!projectId) return false;
+  const { removeHere, deleteAll } = sharedDeleteOptions(row, projectId);
+  return removeHere || deleteAll;
 }

@@ -105,6 +105,7 @@ export function VariablesPanelBody({
   return (
     <VariablesList
       variables={variables}
+      projectId={projectId}
       projectName={projectName}
       tagsById={tagsById}
       selectedIds={selectedIds}

@@ -66,6 +66,23 @@ export function reachWithout(
     .filter((id) => id !== projectId);
 }
 
+/**
+ * Which delete choices a shared row offers, mirroring what the mutations
+ * enforce. Removing it from one project narrows its reach (update in every
+ * project it reaches) and trashes it when that was the last one (delete).
+ * Deleting it everywhere needs delete in every project.
+ */
+export function sharedDeleteOptions(
+  row: Pick<SharedRow, "canEdit" | "canDelete" | "reachedProjects">,
+  projectId: Id<"projects">
+): { removeHere: boolean; deleteAll: boolean } {
+  const lastProject = reachWithout(row, projectId).length === 0;
+  return {
+    removeHere: row.canEdit && (!lastProject || row.canDelete),
+    deleteAll: row.canDelete,
+  };
+}
+
 /** The fields of a list row this module reads or adds. */
 export interface ListableRow {
   _id: Id<"environmentVariables">;

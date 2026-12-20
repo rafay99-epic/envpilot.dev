@@ -7,6 +7,7 @@ import {
   matchesSharingFilter,
   mergeSharedRows,
   sameReach,
+  sharedDeleteOptions,
   sharedToListable,
   toggleReach,
   type ListableRow,
@@ -46,6 +47,7 @@ function shared(id: string, key: string, environments: string[]): SharedRow {
     ],
     overriddenHere: false,
     canEdit: true,
+    canDelete: true,
   };
 }
 
@@ -144,5 +146,35 @@ describe("sameReach", () => {
     expect(sameReach([A], [A, B])).toBe(false);
     expect(sameReach("all", [A, B])).toBe(false);
     expect(sameReach("all", "all")).toBe(true);
+  });
+});
+
+describe("sharedDeleteOptions", () => {
+  const row = shared("s1", "K", ["development"]);
+
+  it("offers delete-everywhere only with delete in every project", () => {
+    expect(sharedDeleteOptions({ ...row, canDelete: false }, A)).toEqual({
+      removeHere: true,
+      deleteAll: false,
+    });
+    expect(sharedDeleteOptions(row, A)).toEqual({
+      removeHere: true,
+      deleteAll: true,
+    });
+  });
+
+  it("needs update rights to remove it from one project", () => {
+    expect(sharedDeleteOptions({ ...row, canEdit: false }, A).removeHere).toBe(
+      false
+    );
+  });
+
+  it("needs delete rights when this is the last project it reaches", () => {
+    const last = {
+      ...row,
+      canDelete: false,
+      reachedProjects: [{ _id: A, name: "Portal" }],
+    };
+    expect(sharedDeleteOptions(last, A).removeHere).toBe(false);
   });
 });

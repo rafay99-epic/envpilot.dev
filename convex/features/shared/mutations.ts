@@ -121,7 +121,7 @@ export const remove = mutation({
  * again. An own row that also covers environments the shared row does not
  * keeps those and only loses the overlap.
  */
-export const useSharedValue = mutation({
+export const revertToShared = mutation({
   args: {
     projectId: v.id("projects"),
     variableId: v.id("environmentVariables"),

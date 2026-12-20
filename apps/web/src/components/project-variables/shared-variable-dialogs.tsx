@@ -24,6 +24,7 @@ import {
 import {
   reachWithout,
   sameMembers,
+  sharedDeleteOptions,
   sameReach,
   toReachArg,
   type Reach,
@@ -234,7 +235,7 @@ export function SharedVariableDeleteDialog({
   const row = variable?.shared ?? null;
   const { remove, removeFromProject } = useSharedActions();
   const proposeOnProtected = useProposeOnProtected(row ? projectId : undefined);
-  const [everywhere, setEverywhere] = useState(false);
+  const [pickedEverywhere, setEverywhere] = useState(false);
   const [typed, setTyped] = useState("");
   const [isWorking, setIsWorking] = useState(false);
   const fieldId = useId();
@@ -251,6 +252,10 @@ export function SharedVariableDeleteDialog({
   const others = row.reachedProjects
     .filter((project) => project._id !== projectId)
     .map((project) => project.name);
+  const options = sharedDeleteOptions(row, projectId);
+  // Only the choices the caller's rights allow are shown.
+  const everywhere =
+    options.deleteAll && (pickedEverywhere || !options.removeHere);
   const confirmLabel = everywhere
     ? `Delete from all ${count} projects`
     : `Remove from ${projectName}`;
@@ -298,24 +303,28 @@ export function SharedVariableDeleteDialog({
           This value is shared by {count} projects.
         </p>
         <div role="radiogroup" aria-label="Delete from" className="space-y-2">
-          <Choice
-            name={fieldId}
-            checked={!everywhere}
-            onSelect={() => setEverywhere(false)}
-            title={`Remove from ${projectName} only`}
-            detail={
-              others.length > 0
-                ? `${others.join(", ")} ${others.length === 1 ? "keeps" : "keep"} it.`
-                : "No other project uses it, so it moves to trash."
-            }
-          />
-          <Choice
-            name={fieldId}
-            checked={everywhere}
-            onSelect={() => setEverywhere(true)}
-            title={`Delete from all ${count} projects`}
-            detail="Moves to trash for 7 days. Type the key to confirm."
-          />
+          {options.removeHere && (
+            <Choice
+              name={fieldId}
+              checked={!everywhere}
+              onSelect={() => setEverywhere(false)}
+              title={`Remove from ${projectName} only`}
+              detail={
+                others.length > 0
+                  ? `${others.join(", ")} ${others.length === 1 ? "keeps" : "keep"} it.`
+                  : "No other project uses it, so it moves to trash."
+              }
+            />
+          )}
+          {options.deleteAll && (
+            <Choice
+              name={fieldId}
+              checked={everywhere}
+              onSelect={() => setEverywhere(true)}
+              title={`Delete from all ${count} projects`}
+              detail="Moves to trash for 7 days. Type the key to confirm."
+            />
+          )}
         </div>
 
         {everywhere && (
@@ -365,7 +374,7 @@ export function UseSharedValueDialog({
   projectName: string;
 }) {
   const row = variable?.overrides ?? null;
-  const { switchToShared } = useSharedActions();
+  const { revertToShared } = useSharedActions();
   const proposeDelete = useAction(
     api.features.changeRequests.actions.createVariableChange
   );
@@ -379,7 +388,7 @@ export function UseSharedValueDialog({
   const handleConfirm = async () => {
     setIsWorking(true);
     try {
-      await switchToShared({ projectId, variableId: row.variableId });
+      await revertToShared({ projectId, variableId: row.variableId });
       toast.success(`${projectName} uses the shared ${row.key} again.`);
       onClose();
     } catch (error) {

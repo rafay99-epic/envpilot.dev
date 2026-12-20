@@ -6,6 +6,7 @@ import {
   assertAcrossProjects,
   assertProjectAction,
   assertProjectCapability,
+  assertRowCapability,
   getVariableAccess,
   isEnvironmentScopeAllowed,
 } from "../../lib/authz";
@@ -154,6 +155,26 @@ export const forProject = query({
       return scope !== null && isEnvironmentScopeAllowed(scope, envs);
     };
 
+    // The exact check `remove` (removeCore) runs, once per distinct reach.
+    const deleteByReach = new Map<string, Promise<boolean>>();
+    const canDeleteRow = (row: Doc<"environmentVariables">) => {
+      const reachKey = JSON.stringify(row.appliesTo ?? "all");
+      let result = deleteByReach.get(reachKey);
+      if (!result) {
+        result = assertRowCapability(
+          ctx,
+          actor._id,
+          holder,
+          row.appliesTo,
+          "project.variables.delete"
+        )
+          .then(() => true)
+          .catch(() => false);
+        deleteByReach.set(reachKey, result);
+      }
+      return result;
+    };
+
     const rows = [];
     for (const row of all) {
       if (!reaches(row.appliesTo, args.projectId)) continue;
@@ -188,6 +209,7 @@ export const forProject = query({
           ownPairs.has(`${row.key} ${env}`)
         ),
         canEdit,
+        canDelete: await canDeleteRow(row),
       });
     }
     rows.sort((a, b) => a.key.localeCompare(b.key));

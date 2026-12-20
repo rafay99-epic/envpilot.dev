@@ -7,11 +7,6 @@ import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { isSharedReach, toReachArg, type Reach } from "@/lib/shared-variables";
 
-// Read at module scope: the backend names this mutation like a hook, and
-// referencing `useSharedValue` inside a hook body makes React Compiler treat
-// it as one and skip memoizing the whole hook.
-const switchToSharedMutation = api.features.shared.mutations.useSharedValue;
-
 /** Shared rows that reach this project, its holder id and the tier cap. */
 export function useSharedForProject(projectId: Id<"projects"> | undefined) {
   return useQuery(
@@ -44,7 +39,7 @@ export function useSharedActions() {
       api.features.shared.mutations.removeFromProject
     ),
     remove: useMutation(api.features.shared.mutations.remove),
-    switchToShared: useMutation(switchToSharedMutation),
+    revertToShared: useMutation(api.features.shared.mutations.revertToShared),
     proposeChange: useMutation(api.features.changeRequests.mutations.create),
   };
 }
