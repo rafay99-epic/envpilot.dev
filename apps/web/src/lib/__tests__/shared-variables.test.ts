@@ -8,6 +8,8 @@ import {
 } from "@convex/features/variables/resolve";
 import { findEnvironmentConflicts } from "@convex/features/variables/helpers";
 import { pickSurvivors } from "@convex/features/shared/consolidate";
+import { copiesToTrash, verdicts } from "@convex/features/shared/actions";
+import type { Clash, SharePlan } from "@convex/features/shared/queries";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 
 const HOLDER = "holder" as Id<"projects">;
@@ -217,5 +219,62 @@ describe("pickSurvivors (consolidation)", () => {
       kept: ["b", "c"],
       losers: ["a"],
     });
+  });
+});
+
+describe("sharing never compares or replaces a value the caller cannot read", () => {
+  const P1 = "p1" as Id<"projects">;
+  const P2 = "p2" as Id<"projects">;
+  const clash = (
+    id: string,
+    projectId: Id<"projects">,
+    extra: Partial<Clash> = {}
+  ): Clash => ({
+    projectId,
+    name: String(projectId),
+    variableId: id as Id<"environmentVariables">,
+    environments: ["production"],
+    value: { vaultRef: `ref-${id}`, hash: `hash-${id}` },
+    canDelete: true,
+    ...extra,
+  });
+  const plan = (clashes: Clash[]): SharePlan => ({
+    organizationId: "org" as Id<"organizations">,
+    projectId: P1,
+    key: "API_URL",
+    environments: ["production"],
+    source: null,
+    clashes,
+    protectedEnvironments: [],
+  });
+  // Any vault read would mean a value was compared.
+  const noVault = {
+    runAction: async () => {
+      throw new Error("vault read");
+    },
+  } as unknown as Parameters<typeof verdicts>[0];
+
+  it("calls an unreadable row different without reading it, and keeps it", async () => {
+    const hidden = clash("hidden", P2, { value: null });
+    const shared = plan([hidden]);
+    const byVariable = await verdicts(noVault, shared, "guess");
+    expect(byVariable.get(hidden.variableId)).toBe("different");
+    // Not kept by choice, still never replaced.
+    expect(copiesToTrash(shared, byVariable, [])).toEqual([]);
+  });
+
+  it("replaces a readable copy unless its project is kept", () => {
+    const visible = clash("visible", P2);
+    const byVariable = new Map([[visible.variableId, "different" as const]]);
+    expect(copiesToTrash(plan([visible]), byVariable, [])).toEqual([
+      visible.variableId,
+    ]);
+    expect(copiesToTrash(plan([visible]), byVariable, [P2])).toEqual([]);
+  });
+
+  it("keeps a same-value copy the caller cannot delete in a kept project", () => {
+    const locked = clash("locked", P2, { canDelete: false });
+    const byVariable = new Map([[locked.variableId, "same" as const]]);
+    expect(copiesToTrash(plan([locked]), byVariable, [P2])).toEqual([]);
   });
 });

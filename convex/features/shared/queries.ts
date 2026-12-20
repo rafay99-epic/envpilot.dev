@@ -276,9 +276,14 @@ export type Clash = {
   projectId: Id<"projects">;
   name: string;
   variableId: Id<"environmentVariables">;
-  vaultRef: string;
   environments: string[];
-  hash: string | null;
+  /**
+   * Where to compare its value, or null when the caller cannot read the row:
+   * such a row is never compared and never replaced, it stays an own value.
+   */
+  value: { vaultRef: string; hash: string | null } | null;
+  /** The caller may move it to the trash (project.variables.delete). */
+  canDelete: boolean;
 };
 
 export type SharePlan = {
@@ -314,6 +319,8 @@ export const _plan = internalQuery({
     key: v.optional(v.string()),
     environments: v.optional(v.array(v.string())),
     description: v.optional(v.string()),
+    /** Projects whose different value the caller chose to keep. */
+    keepTheirs: v.optional(v.array(v.id("projects"))),
   },
   handler: async (ctx, args): Promise<SharePlan> => {
     const actor = await requireAuthedUser(ctx);
@@ -417,6 +424,7 @@ export const _plan = internalQuery({
     }
 
     const clashes: Clash[] = [];
+    const canDeleteIn = new Map<Id<"projects">, boolean>();
     for (const target of reached) {
       const rows = await ctx.db
         .query("environmentVariables")
@@ -429,22 +437,60 @@ export const _plan = internalQuery({
         if (!row.environments.some((env) => environments.includes(env))) {
           continue;
         }
-        // A preview never compares against a value the caller cannot read:
-        // the verdict would be an oracle for someone else's secret.
-        if (
-          args.mode === "check" &&
-          (await getVariableAccess(ctx, actor._id, row, target)) === null
-        ) {
-          continue;
+        // A value the caller cannot read is never compared, in any mode:
+        // the verdict (or whether replacing it fails) would be an equality
+        // oracle for someone else's secret. It stays that project's own
+        // value, and a preview does not mention it.
+        const readable =
+          (await getVariableAccess(ctx, actor._id, row, target)) !== null;
+        if (!readable && args.mode === "check") continue;
+        if (!canDeleteIn.has(target._id)) {
+          canDeleteIn.set(
+            target._id,
+            await assertProjectCapability(
+              ctx,
+              actor._id,
+              target._id,
+              "project.variables.delete",
+              target
+            )
+              .then(() => true)
+              .catch(() => false)
+          );
         }
         clashes.push({
           projectId: target._id,
           name: target.name,
           variableId: row._id,
-          vaultRef: row.vaultRef,
           environments: row.environments,
-          hash: await storedHash(ctx, row.vaultRef),
+          value: readable
+            ? {
+                vaultRef: row.vaultRef,
+                hash: await storedHash(ctx, row.vaultRef),
+              }
+            : null,
+          canDelete: canDeleteIn.get(target._id) ?? false,
         });
+      }
+    }
+
+    // Preflight, before any verdict exists: a readable copy the write would
+    // replace (its project is not kept) must be deletable by the caller.
+    // Deciding this from permissions and choices alone keeps the outcome
+    // independent of the values, and a protected request never stages a
+    // replacement its requester could not apply.
+    if (args.mode !== "check") {
+      const blocked = clashes.find(
+        (clash) =>
+          clash.value !== null &&
+          !clash.canDelete &&
+          replaceableEnvironments(clash, environments) &&
+          !(args.keepTheirs ?? []).includes(clash.projectId)
+      );
+      if (blocked) {
+        throw new ConvexError(
+          `"${blocked.name}" has its own ${key}. Replacing it needs the "project.variables.delete" permission there; keep its value instead.`
+        );
       }
     }
 
@@ -467,6 +513,14 @@ export const _plan = internalQuery({
     };
   },
 });
+
+/** A copy can be replaced only when the shared row covers all it holds. */
+export function replaceableEnvironments(
+  clash: Pick<Clash, "environments">,
+  environments: readonly string[]
+): boolean {
+  return clash.environments.every((env) => environments.includes(env));
+}
 
 async function storedHash(
   ctx: QueryCtx,

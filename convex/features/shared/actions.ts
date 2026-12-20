@@ -5,6 +5,7 @@ import type { Id } from "../../_generated/dataModel";
 import { computeValueHash } from "../vault/hashes";
 import {
   reachValidator,
+  replaceableEnvironments,
   toReach,
   type Clash,
   type SharePlan,
@@ -35,16 +36,16 @@ type WriteResult =
 async function sameValue(
   ctx: Pick<ActionCtx, "runAction">,
   source: { hash: string | null; read: () => Promise<string | null> },
-  clash: Clash
+  stored: { vaultRef: string; hash: string | null }
 ): Promise<boolean> {
-  if (source.hash !== null && clash.hash !== null) {
-    return source.hash === clash.hash;
+  if (source.hash !== null && stored.hash !== null) {
+    return source.hash === stored.hash;
   }
   const [mine, theirs] = await Promise.all([
     source.read(),
     ctx
       .runAction(internal.features.vault.vault.readSecret, {
-        vaultRef: clash.vaultRef,
+        vaultRef: stored.vaultRef,
       })
       .catch(() => null),
   ]);
@@ -54,9 +55,10 @@ async function sameValue(
 /**
  * "same" only when the own row covers nothing the shared row does not and
  * holds the same value. Anything else is "different" and stays an own value
- * unless the caller chose to replace it.
+ * unless the caller chose to replace it. A row the caller cannot read is
+ * "different" without being looked at.
  */
-async function verdicts(
+export async function verdicts(
   ctx: Pick<ActionCtx, "runAction">,
   plan: SharePlan,
   value: string | undefined
@@ -80,32 +82,34 @@ async function verdicts(
 
   const out = new Map<Id<"environmentVariables">, Verdict>();
   for (const clash of plan.clashes) {
-    const covered = clash.environments.every((env) =>
-      plan.environments.includes(env)
-    );
     const same =
-      covered &&
+      clash.value !== null &&
+      replaceableEnvironments(clash, plan.environments) &&
       (value !== undefined || plan.source !== null) &&
-      (await sameValue(ctx, { hash, read }, clash));
+      (await sameValue(ctx, { hash, read }, clash.value));
     out.set(clash.variableId, same ? "same" : "different");
   }
   return out;
 }
 
 /**
- * The own copies a shared write replaces: same-value copies always, and
- * different ones unless their project is in `keepTheirs`. A copy that also
- * covers environments outside the shared row is never trashed; it stays an
- * own value for every environment it has.
+ * The own copies a shared write replaces: same-value copies, and different
+ * ones unless their project is in `keepTheirs`. Never replaced: a copy that
+ * also covers environments outside the shared row, one the caller cannot
+ * read, or one the caller cannot delete (only possible for a kept project;
+ * `_plan` refuses the rest before any verdict).
  */
-function copiesToTrash(
-  plan: SharePlan,
+export function copiesToTrash(
+  plan: Pick<SharePlan, "clashes" | "environments">,
   byVariable: Map<Id<"environmentVariables">, Verdict>,
   keepTheirs: readonly Id<"projects">[]
 ): Id<"environmentVariables">[] {
   return plan.clashes
-    .filter((clash) =>
-      clash.environments.every((env) => plan.environments.includes(env))
+    .filter(
+      (clash) =>
+        clash.value !== null &&
+        clash.canDelete &&
+        replaceableEnvironments(clash, plan.environments)
     )
     .filter(
       (clash) =>
@@ -196,6 +200,7 @@ export const create = action({
         environments: args.environments,
         description: args.description,
         reach: args.reach,
+        keepTheirs: args.keepTheirs,
       }
     );
     const trashIds = copiesToTrash(
@@ -283,7 +288,12 @@ export const makeShared = action({
   handler: async (ctx, args): Promise<WriteResult> => {
     const plan: SharePlan = await ctx.runQuery(
       internal.features.shared.queries._plan,
-      { mode: "share", variableId: args.variableId, reach: args.reach }
+      {
+        mode: "share",
+        variableId: args.variableId,
+        reach: args.reach,
+        keepTheirs: args.keepTheirs,
+      }
     );
     const trashIds = copiesToTrash(
       plan,
