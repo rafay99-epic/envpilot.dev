@@ -2,8 +2,7 @@
 
 import { useId } from "react";
 import { Link2 } from "lucide-react";
-import type { SharedRow } from "@/lib/shared-variables";
-import { listNames } from "./projects-field";
+import { listNames, type SharedRow } from "@/lib/shared-variables";
 
 /**
  * Grey "N projects" pill on a shared row, styled like the version pill. Hover
@@ -20,15 +19,16 @@ export function SharedPill({
   const count = row.reachedProjects.length;
   return (
     <span className="group relative inline-flex">
-      <span
-        tabIndex={0}
+      {/* A button so keyboard users can focus it and read the tooltip. */}
+      <button
+        type="button"
         aria-describedby={tooltipId}
         data-testid="shared-pill"
-        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium bg-surface-raised text-ink-muted focus:outline-none focus-visible:ring-1 focus-visible:ring-line-strong"
+        className="inline-flex cursor-default items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium bg-surface-raised text-ink-muted focus:outline-none focus-visible:ring-1 focus-visible:ring-line-strong"
       >
         <Link2 className="h-3 w-3" aria-hidden="true" />
         {count} {count === 1 ? "project" : "projects"}
-      </span>
+      </button>
       <span
         id={tooltipId}
         role="tooltip"

@@ -299,6 +299,7 @@ export function SharedVariableDeleteDialog({
         </p>
         <div role="radiogroup" aria-label="Delete from" className="space-y-2">
           <Choice
+            name={fieldId}
             checked={!everywhere}
             onSelect={() => setEverywhere(false)}
             title={`Remove from ${projectName} only`}
@@ -309,6 +310,7 @@ export function SharedVariableDeleteDialog({
             }
           />
           <Choice
+            name={fieldId}
             checked={everywhere}
             onSelect={() => setEverywhere(true)}
             title={`Delete from all ${count} projects`}
@@ -416,6 +418,7 @@ export function UseSharedValueDialog({
             : ""}
         </p>
         <Choice
+          name="use-shared-value"
           checked
           onSelect={() => {}}
           title={`Switch ${projectName} to the shared value`}
@@ -436,11 +439,13 @@ export function UseSharedValueDialog({
 
 /** A radio card, as in the delete modal's two choices. */
 function Choice({
+  name,
   checked,
   onSelect,
   title,
   detail,
 }: {
+  name: string;
   checked: boolean;
   onSelect: () => void;
   title: string;
@@ -452,6 +457,7 @@ function Choice({
     >
       <input
         type="radio"
+        name={name}
         checked={checked}
         onChange={onSelect}
         className="mt-0.5 h-4 w-4 accent-accent"

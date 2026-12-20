@@ -10,10 +10,12 @@ import {
   resolveEnvironments,
 } from "@/components/environments/selection";
 import type { Tag } from "@/hooks/useTags";
-import { useClashes, type PickerProject } from "@/hooks/useSharedVariables";
-import { isSharedReach, type Reach } from "@/lib/shared-variables";
+import { useReachPicker } from "@/hooks/useSharedVariables";
+import type { Reach } from "@/lib/shared-variables";
 import { TagSelector } from "./tag-selector";
-import { ClashNotes, ProjectsField } from "./projects-field";
+import { SharingSection, type SharingConfig } from "./projects-field";
+
+export type { SharingConfig };
 
 export interface VariableFormData {
   key: string;
@@ -27,24 +29,6 @@ export interface VariableFormData {
   reach?: Reach;
   /** Projects with a different own value that keep it. */
   keepTheirs?: Id<"projects">[];
-}
-
-/** The Projects row: which projects the variable lives in. */
-export interface SharingConfig {
-  projects: readonly PickerProject[];
-  currentProjectId: Id<"projects">;
-  initialReach: Reach;
-  /** Which right a project toggle needs: create (Add) or update (Edit). */
-  right: "canCreate" | "canWrite";
-  /** The current project cannot be switched off. */
-  lockCurrent: boolean;
-  /** Greys the row out, e.g. while editing only this project's value. */
-  disabled?: boolean;
-  hint: ReactNode;
-  /** Check other projects' own values when the reach grows (create, share). */
-  checkClashes?: { variableId?: Id<"environmentVariables"> };
-  /** Shown under the row while the reach is shared, e.g. the tier cap. */
-  notice?: ReactNode;
 }
 
 interface VariableFormProps {
@@ -120,29 +104,14 @@ export function VariableForm({
     protectedEnvironments
   );
 
-  const [reach, setReach] = useState<Reach>(() => sharing?.initialReach ?? []);
-  // Projects whose different own value the user chose to replace. Keeping
-  // theirs is the default, so a clash that appears later starts safe.
-  const [replaced, setReplaced] = useState<ReadonlySet<Id<"projects">>>(
-    () => new Set()
-  );
-  const clashes = useClashes({
-    projectId: sharing?.currentProjectId,
+  const picker = useReachPicker(sharing, {
     key: formData.key,
-    environments: selected,
-    reach,
     value: formData.value,
-    variableId: sharing?.checkClashes?.variableId,
-    enabled:
-      sharing?.checkClashes !== undefined &&
-      !sharing.disabled &&
-      isSharedReach(reach),
+    environments: selected,
   });
-  const reachCount =
-    reach === "all" ? (sharing?.projects.length ?? 0) : reach.length;
   const label =
-    sharing && !isEditing && isSharedReach(reach)
-      ? `Create in ${reachCount} projects`
+    sharing && !isEditing && picker.shared
+      ? `Create in ${picker.count} projects`
       : submitLabel;
 
   const handleKeyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -203,16 +172,7 @@ export function VariableForm({
         ...formData,
         environments: selected,
         ...(sharing
-          ? {
-              reach,
-              keepTheirs: clashes
-                .filter(
-                  (clash) =>
-                    clash.verdict === "different" &&
-                    !replaced.has(clash.projectId)
-                )
-                .map((clash) => clash.projectId),
-            }
+          ? { reach: picker.reach, keepTheirs: picker.keepTheirs }
           : {}),
       });
     } catch (err) {
@@ -293,34 +253,11 @@ export function VariableForm({
       />
 
       {sharing && (
-        <>
-          <ProjectsField
-            projects={sharing.projects}
-            currentProjectId={sharing.currentProjectId}
-            reach={reach}
-            onChange={setReach}
-            canUse={(project) => project[sharing.right]}
-            lockCurrent={sharing.lockCurrent}
-            disabled={sharing.disabled}
-            hint={sharing.hint}
-          />
-          {isSharedReach(reach) && sharing.notice}
-          {!sharing.disabled && isSharedReach(reach) && (
-            <ClashNotes
-              variableKey={formData.key}
-              clashes={clashes}
-              replaced={replaced}
-              onReplace={(projectId, replace) =>
-                setReplaced((prev) => {
-                  const next = new Set(prev);
-                  if (replace) next.add(projectId);
-                  else next.delete(projectId);
-                  return next;
-                })
-              }
-            />
-          )}
-        </>
+        <SharingSection
+          sharing={sharing}
+          picker={picker}
+          variableKey={formData.key}
+        />
       )}
 
       {/* Tags: rendered when there are tags to pick, or a way to make one */}

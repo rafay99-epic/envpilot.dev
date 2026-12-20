@@ -3,7 +3,8 @@
 import { useId, type ReactNode } from "react";
 import type { Id } from "@convex/_generated/dataModel";
 import type { Clash, PickerProject } from "@/hooks";
-import { toggleReach, type Reach } from "@/lib/shared-variables";
+import type { ReachPicker } from "@/hooks/useSharedVariables";
+import { listNames, toggleReach, type Reach } from "@/lib/shared-variables";
 
 /**
  * The Projects row of the variable drawers. Same toggles as Environments,
@@ -34,6 +35,7 @@ export function ProjectsField({
   const labelId = useId();
   const allIds = projects.map((project) => project._id);
   const isAll = reach === "all";
+  const picked = new Set(isAll ? allIds : reach);
   const canPickAll = projects.every(canUse);
   // Still loading: the reach already holds the current project.
   if (projects.length === 0) return null;
@@ -50,7 +52,7 @@ export function ProjectsField({
       >
         {projects.map((project) => {
           const isCurrent = project._id === currentProjectId;
-          const on = isAll || reach.includes(project._id);
+          const on = picked.has(project._id);
           const locked =
             disabled ||
             !canUse(project) ||
@@ -203,8 +205,55 @@ export function ClashNotes({
   );
 }
 
-/** "A", "A and B", "A, B and C". */
-export function listNames(names: readonly string[]): string {
-  if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+/** What the drawers pass to show the Projects row. */
+export interface SharingConfig {
+  projects: readonly PickerProject[];
+  currentProjectId: Id<"projects">;
+  initialReach: Reach;
+  /** Which right a project toggle needs: create (Add) or update (Edit). */
+  right: "canCreate" | "canWrite";
+  /** The current project cannot be switched off. */
+  lockCurrent: boolean;
+  /** Greys the row out, e.g. while editing only this project's value. */
+  disabled?: boolean;
+  hint: ReactNode;
+  /** Check other projects' own values when the reach grows (create, share). */
+  checkClashes?: { variableId?: Id<"environmentVariables"> };
+  /** Shown under the row while the reach is shared, e.g. the tier cap. */
+  notice?: ReactNode;
+}
+
+/** The Projects row with its notice and clash notes, driven by the form. */
+export function SharingSection({
+  sharing,
+  picker,
+  variableKey,
+}: {
+  sharing: SharingConfig;
+  picker: ReachPicker;
+  variableKey: string;
+}) {
+  return (
+    <>
+      <ProjectsField
+        projects={sharing.projects}
+        currentProjectId={sharing.currentProjectId}
+        reach={picker.reach}
+        onChange={picker.setReach}
+        canUse={(project) => project[sharing.right]}
+        lockCurrent={sharing.lockCurrent}
+        disabled={sharing.disabled}
+        hint={sharing.hint}
+      />
+      {picker.shared && sharing.notice}
+      {picker.shared && !sharing.disabled && (
+        <ClashNotes
+          variableKey={variableKey}
+          clashes={picker.clashes}
+          replaced={picker.replaced}
+          onReplace={picker.setReplace}
+        />
+      )}
+    </>
+  );
 }

@@ -5,7 +5,12 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { toReachArg, type Reach } from "@/lib/shared-variables";
+import { isSharedReach, toReachArg, type Reach } from "@/lib/shared-variables";
+
+// Read at module scope: the backend names this mutation like a hook, and
+// referencing `useSharedValue` inside a hook body makes React Compiler treat
+// it as one and skip memoizing the whole hook.
+const switchToSharedMutation = api.features.shared.mutations.useSharedValue;
 
 /** Shared rows that reach this project, its holder id and the tier cap. */
 export function useSharedForProject(projectId: Id<"projects"> | undefined) {
@@ -39,9 +44,7 @@ export function useSharedActions() {
       api.features.shared.mutations.removeFromProject
     ),
     remove: useMutation(api.features.shared.mutations.remove),
-    // Named for what it does: a hook-like name would trip rules-of-hooks
-    // at every call site.
-    switchToShared: useMutation(api.features.shared.mutations.useSharedValue),
+    switchToShared: useMutation(switchToSharedMutation),
     proposeChange: useMutation(api.features.changeRequests.mutations.create),
   };
 }
@@ -112,3 +115,61 @@ export function useClashes(args: {
 
   return result.input === input ? result.clashes : NO_CLASHES;
 }
+
+/**
+ * State behind a drawer's Projects row: the picked reach, the clash check it
+ * triggers, and which clashing projects the user chose to overwrite.
+ * Keeping theirs is the default, so a clash that appears later starts safe.
+ */
+export function useReachPicker(
+  sharing:
+    | {
+        currentProjectId: Id<"projects">;
+        initialReach: Reach;
+        projects: readonly { _id: Id<"projects"> }[];
+        disabled?: boolean;
+        checkClashes?: { variableId?: Id<"environmentVariables"> };
+      }
+    | undefined,
+  form: { key: string; value: string; environments: readonly string[] }
+) {
+  const [reach, setReach] = useState<Reach>(() => sharing?.initialReach ?? []);
+  const [replaced, setReplaced] = useState<ReadonlySet<Id<"projects">>>(
+    () => new Set()
+  );
+  const shared = isSharedReach(reach);
+  const clashes = useClashes({
+    projectId: sharing?.currentProjectId,
+    key: form.key,
+    environments: form.environments,
+    reach,
+    value: form.value,
+    variableId: sharing?.checkClashes?.variableId,
+    enabled: sharing?.checkClashes !== undefined && !sharing.disabled && shared,
+  });
+
+  return {
+    reach,
+    setReach,
+    shared,
+    count: reach === "all" ? (sharing?.projects.length ?? 0) : reach.length,
+    clashes,
+    replaced,
+    setReplace: (projectId: Id<"projects">, replace: boolean) =>
+      setReplaced((prev) => {
+        const next = new Set(prev);
+        if (replace) next.add(projectId);
+        else next.delete(projectId);
+        return next;
+      }),
+    /** Projects whose different own value stays (the default). */
+    keepTheirs: clashes
+      .filter(
+        (clash) =>
+          clash.verdict === "different" && !replaced.has(clash.projectId)
+      )
+      .map((clash) => clash.projectId),
+  };
+}
+
+export type ReachPicker = ReturnType<typeof useReachPicker>;

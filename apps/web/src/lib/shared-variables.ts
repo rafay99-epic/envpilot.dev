@@ -106,8 +106,10 @@ export function sharedToListable(
   };
 }
 
-function overlaps(a: readonly string[], b: readonly string[]): boolean {
-  return a.some((env) => b.includes(env));
+/** "A", "A and B", "A, B and C". */
+export function listNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
 /**
@@ -140,10 +142,11 @@ export function mergeSharedRows<T extends ListableRow>(
     });
 
   const ownRows = own.map((row): MergedRow<T> => {
+    const envs = new Set(row.environments);
     const overrides = shared.find(
       (candidate) =>
         candidate.key === row.key &&
-        overlaps(candidate.environments, row.environments)
+        candidate.environments.some((env) => envs.has(env))
     );
     return overrides ? { ...row, overrides } : row;
   });
