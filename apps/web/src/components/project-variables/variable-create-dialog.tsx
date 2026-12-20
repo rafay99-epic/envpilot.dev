@@ -158,6 +158,8 @@ export function VariableCreateDialog({
               lockCurrent: true,
               hint: `Leave it on just ${projectName} for a normal variable. Pick more and they share one value: edit once, every project updates.`,
               checkClashes: {},
+              // The cap is unknown until forProject loads: wait, neutrally.
+              sharedPending: sharedLimit === undefined,
               sharedBlocked: atLimit
                 ? "Shared variable limit reached. Upgrade your plan to share more."
                 : undefined,

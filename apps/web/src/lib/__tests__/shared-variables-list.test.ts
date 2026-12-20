@@ -166,8 +166,8 @@ describe("toggleReach", () => {
     expect(toggleReach([A, B], A, [A, B, C])).toEqual([B]);
   });
 
-  it("never empties the reach", () => {
-    expect(toggleReach("all", A, [A])).toBe("all");
+  it("never empties the reach, and turns All off with one project", () => {
+    expect(toggleReach("all", A, [A])).toEqual([A]);
     expect(toggleReach([A], A, [A, B])).toEqual([A]);
   });
 
@@ -457,5 +457,31 @@ describe("the edit drawer's opened versions", () => {
     const reopened = nextOpenedVersions(closed, row(4, null));
     expect(expectedVersionFor(reopened, "all")).toBe(4);
     expect(expectedVersionFor(reopened, "this")).toBeUndefined();
+  });
+});
+
+describe("matchesSharingFilter for every row kind", () => {
+  const everyProject = {
+    shared: { ...shared("s1", "K", ["development"]), reach: "all" as const },
+  };
+  const ownValue = { overrides: [shared("s2", "K", ["production"])] };
+  const plain = {};
+
+  it("Shared lists an all-projects row and nothing else", () => {
+    expect(matchesSharingFilter(everyProject, "shared")).toBe(true);
+    expect(matchesSharingFilter(ownValue, "shared")).toBe(false);
+    expect(matchesSharingFilter(plain, "shared")).toBe(false);
+  });
+
+  it("Own value lists the own-value row and nothing else", () => {
+    expect(matchesSharingFilter(everyProject, "own")).toBe(false);
+    expect(matchesSharingFilter(ownValue, "own")).toBe(true);
+    expect(matchesSharingFilter(plain, "own")).toBe(false);
+  });
+
+  it("no filter lists every kind", () => {
+    for (const row of [everyProject, ownValue, plain]) {
+      expect(matchesSharingFilter(row, null)).toBe(true);
+    }
   });
 });

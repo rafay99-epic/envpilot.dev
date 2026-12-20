@@ -11,6 +11,7 @@ import {
   isSharedReach,
   pickedReach,
   reachConflictNote,
+  sameReach,
   toReachArg,
   type Reach,
 } from "@/lib/shared-variables";
@@ -143,6 +144,8 @@ type ReachPickerSharing = {
   disabled?: boolean;
   /** A shared pick cannot be saved (the tier cap): the reason. */
   sharedBlocked?: string;
+  /** The tier cap is not known yet: a shared pick waits, neutrally. */
+  sharedPending?: boolean;
   checkClashes?: {
     variableId?: Id<"environmentVariables">;
     /**
@@ -167,6 +170,8 @@ function clashTarget(
   enabled: boolean;
   reach: Reach;
   keepOnly: boolean;
+  /** The projects list is still loading, so added projects are unknown. */
+  waiting?: boolean;
   value?: string;
   variableId?: Id<"environmentVariables">;
 } {
@@ -174,6 +179,13 @@ function clashTarget(
   const keepOnly = checkClashes?.keepOnly !== undefined;
   if (!sharing || !checkClashes || sharing.disabled) {
     return { enabled: false, reach, keepOnly };
+  }
+  if (
+    checkClashes.keepOnly &&
+    sharing.projects === undefined &&
+    !sameReach(reach, checkClashes.keepOnly.since)
+  ) {
+    return { enabled: false, reach, keepOnly, waiting: true };
   }
   if (!checkClashes.keepOnly) {
     // A new value can only be compared once it is typed; sharing an
@@ -193,6 +205,48 @@ function clashTarget(
     (sharing.projects ?? []).map((project) => project._id)
   );
   return { enabled: added.length > 0, reach: added, keepOnly };
+}
+
+/**
+ * The reach a drawer shows: the live one until the user touches Projects,
+ * then their pick. It remembers the reach the drawer opened with (the
+ * sharing config can arrive after mount, while its data loads), and a
+ * disabled row (editing only this project) drops an earlier pick so the
+ * screen matches what is saved.
+ */
+function usePickedReach(sharing: ReachPickerSharing | undefined) {
+  const live = sharing?.initialReach ?? [];
+  const [opened, setOpened] = useState<Reach | null>(
+    sharing ? sharing.initialReach : null
+  );
+  if (opened === null && sharing) setOpened(sharing.initialReach);
+  const [picked, setReach] = useState<Reach | null>(null);
+  if (sharing?.disabled && picked !== null) setReach(null);
+  return { ...pickedReach(opened ?? live, live, picked), setReach };
+}
+
+/** How many projects a reach covers; "all" counts the listed ones. */
+function reachCount(
+  reach: Reach,
+  projects: readonly unknown[] | undefined
+): number {
+  return reach === "all" ? (projects?.length ?? 0) : reach.length;
+}
+
+/**
+ * Whether the save waits, neutrally: the clash preview is running, the
+ * projects list it needs is still loading, or a new shared pick waits on
+ * the tier cap being known.
+ */
+function isPending(
+  target: ReturnType<typeof clashTarget>,
+  check: ClashCheck,
+  reach: Reach,
+  sharing: ReachPickerSharing | undefined
+): boolean {
+  if (target.waiting) return true;
+  if (target.enabled && check.status === "checking") return true;
+  return isSharedReach(reach) && !target.keepOnly && !!sharing?.sharedPending;
 }
 
 /** The tier-cap reason, when a NEW pick would share and the cap is hit. */
@@ -235,17 +289,7 @@ export function useReachPicker(
   sharing: ReachPickerSharing | undefined,
   form: { key: string; value: string; environments: readonly string[] }
 ) {
-  // The reach the drawer opened with, and the user's own pick once they
-  // touch Projects. Until then the live row's reach shows through.
-  const live = sharing?.initialReach ?? [];
-  const [opened, setOpened] = useState<Reach | null>(
-    sharing ? sharing.initialReach : null
-  );
-  // The sharing config can arrive after mount (its data still loading);
-  // the snapshot is the first reach the drawer actually showed.
-  if (opened === null && sharing) setOpened(sharing.initialReach);
-  const [picked, setReach] = useState<Reach | null>(null);
-  const { reach, edited, conflict } = pickedReach(opened ?? live, live, picked);
+  const { reach, setReach, edited, conflict } = usePickedReach(sharing);
   // Held in memory only, like the form's own state; never logged or sent.
   const scope = JSON.stringify([
     reach,
@@ -279,7 +323,7 @@ export function useReachPicker(
     // shared even when it reaches one project; a new pick is shared only
     // with more than one.
     shared: target.keepOnly || isSharedReach(reach),
-    count: reach === "all" ? (sharing?.projects?.length ?? 0) : reach.length,
+    count: reachCount(reach, sharing?.projects),
     clashes,
     /** The tier cap, when the pick would share: the submit is disabled. */
     limitBlocked,
@@ -294,7 +338,7 @@ export function useReachPicker(
     conflict,
     /** The user changed Projects from what the drawer opened with. */
     edited,
-    pending: target.enabled && check.status === "checking",
+    pending: isPending(target, check, reach, sharing),
     replaced,
     setReplace: (projectId: Id<"projects">, replace: boolean) => {
       const next = new Set(replaced);

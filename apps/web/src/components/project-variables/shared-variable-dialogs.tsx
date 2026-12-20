@@ -569,6 +569,7 @@ export function SharedVariableDeleteDialog({
           onConfirm={state.confirm}
           disabled={state.isWorking || !state.ready}
           tone="danger"
+          testId="shared-delete-confirm"
         >
           {state.isWorking ? "Working..." : label}
         </DialogActions>
@@ -619,6 +620,7 @@ function DeleteChoices({
           name={name}
           checked={everywhere}
           onSelect={() => onChange(true)}
+          testId="shared-delete-all"
           title={
             reachesOnlyOne(row) ? `Delete ${row.key}` : deleteAllLabel(row)
           }
@@ -753,12 +755,14 @@ function Choice({
   onSelect,
   title,
   detail,
+  testId,
 }: {
   name: string;
   checked: boolean;
   onSelect: () => void;
   title: string;
   detail: string;
+  testId?: string;
 }) {
   return (
     <label
@@ -769,6 +773,7 @@ function Choice({
         name={name}
         checked={checked}
         onChange={onSelect}
+        data-testid={testId}
         className="mt-0.5 h-4 w-4 accent-accent"
       />
       <span>
@@ -792,12 +797,15 @@ function DialogActions({
   onConfirm,
   disabled,
   tone,
+  testId,
   children,
 }: {
   onCancel: () => void;
   onConfirm: () => void;
   disabled: boolean;
   tone: keyof typeof TONE;
+  /** Stable handle for the e2e suite; labels change with the row. */
+  testId?: string;
   children: ReactNode;
 }) {
   return (
@@ -813,6 +821,7 @@ function DialogActions({
         type="button"
         onClick={onConfirm}
         disabled={disabled}
+        data-testid={testId}
         className={`rounded-lg border bg-transparent px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${TONE[tone]}`}
       >
         {children}

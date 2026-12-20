@@ -276,6 +276,8 @@ export interface SharingConfig {
   notice?: ReactNode;
   /** Set when a shared pick cannot be saved (the tier cap): the reason. */
   sharedBlocked?: string;
+  /** The tier cap is not known yet: a shared pick waits, neutrally. */
+  sharedPending?: boolean;
 }
 
 /** The Projects row with its notice and clash notes, driven by the form. */
@@ -306,12 +308,6 @@ export function SharingSection({
           className="rounded-lg px-3 py-2.5 text-[13px] bg-warning-soft text-warning"
         >
           {picker.blocked}
-        </p>
-      )}
-      {sharing.disabled && picker.edited && (
-        <p className="rounded-lg px-3 py-2.5 text-[13px] bg-warning-soft text-warning">
-          Project changes apply to the shared value, so they are not saved while
-          editing only this project.
         </p>
       )}
       {picker.pending && (

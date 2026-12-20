@@ -118,7 +118,7 @@ export function VariableForm({
   // schedule and tags, so they must stay visible and saved.
   const createsShared = !isEditing && picker.shared;
   const label = createsShared
-    ? `Create in ${picker.count} projects`
+    ? sharedCreateLabel(picker.reach, picker.count)
     : submitLabel;
 
   const handleKeyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -267,6 +267,13 @@ export function VariableForm({
         />
       )}
 
+      {createsShared && (
+        <SharedCreateNote
+          offered={showRotation || availableTags !== undefined}
+          data={formData}
+        />
+      )}
+
       {!createsShared &&
         availableTags &&
         (availableTags.length > 0 || onCreateTag) && (
@@ -339,6 +346,43 @@ function validationError(
   if (!data.value.trim() && !isEditing) return "Value is required";
   if (selected.length === 0) return "At least one environment is required";
   return sharingBlocked;
+}
+
+/** The submit label for a new shared variable. */
+function sharedCreateLabel(reach: Reach, count: number): string {
+  if (reach === "all") return "Create in every project";
+  return `Create in ${count} ${count === 1 ? "project" : "projects"}`;
+}
+
+/**
+ * The shared create takes no tags or rotation, so their controls go while
+ * the pick is shared. This says so, prominently when the user had already
+ * picked some, so nothing is dropped unseen.
+ */
+function SharedCreateNote({
+  offered,
+  data,
+}: {
+  /** Whether this form shows tags or rotation at all. */
+  offered: boolean;
+  data: Pick<VariableFormData, "tagIds" | "rotationFrequencyDays">;
+}) {
+  if (!offered) return null;
+  const picked =
+    (data.tagIds?.length ?? 0) > 0 || (data.rotationFrequencyDays ?? 0) > 0;
+  return (
+    <p
+      className={
+        picked
+          ? "rounded-lg px-3 py-2.5 text-[13px] bg-warning-soft text-warning"
+          : "text-xs text-ink-subtle"
+      }
+    >
+      {picked
+        ? "The tags and rotation schedule you picked are not saved with a shared variable. Set a schedule afterwards from its edit drawer."
+        : "A shared variable is created without tags or a rotation schedule. Set a schedule afterwards from its edit drawer."}
+    </p>
+  );
 }
 
 /** Cancel and submit, with an optional control at the start of the row. */

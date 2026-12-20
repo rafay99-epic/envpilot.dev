@@ -61,20 +61,22 @@ export function sameReach(a: Reach, b: Reach): boolean {
 
 /**
  * Flip one project in or out. Leaving "all" turns it into every listed
- * project except the one switched off. A reach never becomes empty: the
- * last project stays on.
+ * project except the one switched off; with only that project listed, it
+ * becomes just that project (All turns off). An explicit reach never
+ * becomes empty: the last project stays on.
  */
 export function toggleReach(
   reach: Reach,
   projectId: Id<"projects">,
   allIds: readonly Id<"projects">[]
 ): Reach {
-  const next =
-    reach === "all"
-      ? allIds.filter((id) => id !== projectId)
-      : reach.includes(projectId)
-        ? reach.filter((id) => id !== projectId)
-        : [...reach, projectId];
+  if (reach === "all") {
+    const others = allIds.filter((id) => id !== projectId);
+    return others.length === 0 ? [projectId] : others;
+  }
+  const next = reach.includes(projectId)
+    ? reach.filter((id) => id !== projectId)
+    : [...reach, projectId];
   return next.length === 0 ? reach : next;
 }
 
