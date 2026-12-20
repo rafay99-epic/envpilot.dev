@@ -71,8 +71,10 @@ type ProjectOption = {
  */
 async function fetchProviders(): Promise<Record<Provider, boolean>> {
   try {
+    // no-store, so Retry sees a provider that was just configured.
     const data = await apiClient.get<{ slack?: unknown; discord?: unknown }>(
-      "/api/integrations/providers"
+      "/api/integrations/providers",
+      { cache: "no-store" }
     );
     return { slack: data.slack === true, discord: data.discord === true };
   } catch (error) {
