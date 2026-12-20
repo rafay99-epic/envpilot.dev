@@ -3,6 +3,8 @@ import {
   internalAction,
   internalMutation,
   internalQuery,
+  type MutationCtx,
+  type QueryCtx,
 } from "../../_generated/server";
 import { internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
@@ -13,6 +15,7 @@ import {
   reachedProjects,
 } from "../../lib/projectKind";
 import { cancelPendingRequest } from "../changeRequests/mutations";
+import { findEnvironmentConflicts } from "../variables/helpers";
 
 /**
  * `consolidate-shared-variables`: folds PR #187's per-group workspaces into
@@ -27,8 +30,14 @@ import { cancelPendingRequest } from "../changeRequests/mutations";
  * deleted, the emptied workspaces are soft-deleted, and the old
  * `settings.sharedVariables` switch is unset.
  *
+ * A converted row never lands on top of an own row the receiving project
+ * already has: it keeps only the environments that project does not cover,
+ * and skips the project when none are left.
+ *
  * Copying a value into a second project needs a fresh vault object, which
- * only an action can mint, so the action finishes those after each org.
+ * only an action can mint. The copies still owed are recorded in
+ * adminSettings (one row per org) before the groups go away, and every run
+ * retries what is left there, so a failed copy is never lost.
  */
 
 const ORG_PAGE = 50;
@@ -84,10 +93,66 @@ export const _orgPage = internalQuery({
   },
 });
 
-type Copy = {
+type PendingCopy = {
   sourceVariableId: Id<"environmentVariables">;
-  projectIds: Id<"projects">[];
+  projectId: Id<"projects">;
+  environments: string[];
 };
+
+function pendingKey(organizationId: Id<"organizations">): string {
+  return `sharedConsolidationCopies:${organizationId}`;
+}
+
+async function readPending(
+  ctx: QueryCtx,
+  organizationId: Id<"organizations">
+): Promise<{ id: Id<"adminSettings"> | null; copies: PendingCopy[] }> {
+  const row = await ctx.db
+    .query("adminSettings")
+    .withIndex("by_key", (q) => q.eq("key", pendingKey(organizationId)))
+    .first();
+  return {
+    id: row?._id ?? null,
+    copies: row ? (JSON.parse(row.value) as PendingCopy[]) : [],
+  };
+}
+
+async function writePending(
+  ctx: MutationCtx,
+  organizationId: Id<"organizations">,
+  copies: PendingCopy[]
+): Promise<void> {
+  const { id } = await readPending(ctx, organizationId);
+  if (copies.length === 0) {
+    if (id) await ctx.db.delete(id);
+    return;
+  }
+  const value = JSON.stringify(copies);
+  if (id) await ctx.db.patch(id, { value, updatedAt: Date.now() });
+  else {
+    await ctx.db.insert("adminSettings", {
+      key: pendingKey(organizationId),
+      value,
+      updatedAt: Date.now(),
+    });
+  }
+}
+
+/** The environments of `environments` the project does not already own. */
+async function freeEnvironments(
+  ctx: QueryCtx,
+  projectId: Id<"projects">,
+  key: string,
+  environments: string[]
+): Promise<string[]> {
+  const conflicts = await findEnvironmentConflicts(ctx, {
+    projectId,
+    key,
+    environments,
+  });
+  const taken = new Set(conflicts.flatMap((conflict) => conflict.environments));
+  return environments.filter((env) => !taken.has(env));
+}
 
 export const _consolidateOrg = internalMutation({
   args: { organizationId: v.id("organizations") },
@@ -99,14 +164,14 @@ export const _consolidateOrg = internalMutation({
     moved: number;
     converted: number;
     trashed: number;
-    copies: Copy[];
+    skipped: string[];
   }> => {
     const result = {
       workspaces: 0,
       moved: 0,
       converted: 0,
       trashed: 0,
-      copies: [] as Copy[],
+      skipped: [] as string[],
     };
     const org = await ctx.db.get(args.organizationId);
     if (!org) return result;
@@ -128,6 +193,46 @@ export const _consolidateOrg = internalMutation({
       workspaces[0].createdBy
     );
     const now = Date.now();
+    const pending = (await readPending(ctx, org._id)).copies;
+
+    // A losing row becomes own values in the projects it reached. The first
+    // project that can take it gets the row itself, the rest are owed
+    // copies. Environments a project already owns stay its own.
+    const convertToOwn = async (
+      row: Doc<"environmentVariables">,
+      reach: Id<"projects">[]
+    ) => {
+      const receivers: { projectId: Id<"projects">; environments: string[] }[] =
+        [];
+      for (const projectId of reach) {
+        const environments = await freeEnvironments(
+          ctx,
+          projectId,
+          row.key,
+          row.environments
+        );
+        if (environments.length > 0)
+          receivers.push({ projectId, environments });
+        if (environments.length < row.environments.length) {
+          result.skipped.push(`${row.key}@${projectId}`);
+        }
+      }
+      if (receivers.length === 0) {
+        await ctx.db.patch(row._id, { deletedAt: row.deletedAt ?? now });
+        result.trashed++;
+        return;
+      }
+      const [first, ...rest] = receivers;
+      await ctx.db.patch(row._id, {
+        projectId: first.projectId,
+        environments: first.environments,
+        appliesTo: undefined,
+      });
+      for (const receiver of rest) {
+        pending.push({ sourceVariableId: row._id, ...receiver });
+      }
+      result.converted++;
+    };
 
     // What each row reached under the old resolver: a member project, and in
     // its own appliesTo list when it had one.
@@ -180,54 +285,34 @@ export const _consolidateOrg = internalMutation({
 
     for (const { row, reach } of moving) {
       if (losing.has(row._id)) {
-        // First reached project takes the row itself; the rest get copies.
-        await ctx.db.patch(row._id, {
-          projectId: reach[0],
-          appliesTo: undefined,
-        });
-        if (reach.length > 1) {
-          result.copies.push({
-            sourceVariableId: row._id,
-            projectIds: reach.slice(1),
-          });
-        }
-        result.converted++;
+        await convertToOwn(row, reach);
         continue;
       }
-      // A live row that reached nobody was invisible before; keep it that way.
-      const unreachable = row.deletedAt === undefined && reach.length === 0;
+      // A row that reached nobody was invisible before; it stays in the
+      // trash (or goes there) so it never comes back reaching no project.
+      const unreachable = reach.length === 0;
       await ctx.db.patch(row._id, {
         projectId: holder._id,
         appliesTo: reach,
-        ...(unreachable ? { deletedAt: now } : {}),
+        deletedAt: unreachable ? (row.deletedAt ?? now) : row.deletedAt,
       });
-      if (unreachable) result.trashed++;
+      if (unreachable && row.deletedAt === undefined) result.trashed++;
       else result.moved++;
     }
 
     // A holder row that was already there and lost keeps its project list.
     for (const row of alreadyShared) {
       if (!losing.has(row._id)) continue;
-      const reach = (await reachedProjects(ctx.db, org._id, row.appliesTo)).map(
-        (p) => p._id
+      await convertToOwn(
+        row,
+        (await reachedProjects(ctx.db, org._id, row.appliesTo)).map(
+          (p) => p._id
+        )
       );
-      if (reach.length === 0) {
-        await ctx.db.patch(row._id, { deletedAt: now });
-        result.trashed++;
-        continue;
-      }
-      await ctx.db.patch(row._id, {
-        projectId: reach[0],
-        appliesTo: undefined,
-      });
-      if (reach.length > 1) {
-        result.copies.push({
-          sourceVariableId: row._id,
-          projectIds: reach.slice(1),
-        });
-      }
-      result.converted++;
     }
+
+    // Recorded before the groups go away, so a failed copy stays retryable.
+    await writePending(ctx, org._id, pending);
 
     for (const workspace of workspaces) {
       for (const membership of await ctx.db
@@ -236,15 +321,26 @@ export const _consolidateOrg = internalMutation({
         .collect()) {
         await ctx.db.delete(membership._id);
       }
-      // Pending proposals follow their rows to the holder. A pending share
-      // describes a group that no longer exists, so it is canceled.
+      // Pending proposals follow their row to wherever it lives now. A share
+      // or create described a group that no longer exists (a create filed
+      // on the holder would reach every project), so those are canceled.
       for (const request of await ctx.db
         .query("changeRequests")
         .withIndex("by_project_status", (q) =>
           q.eq("projectId", workspace._id).eq("status", "pending")
         )
         .collect()) {
-        if (request.kind === "share") {
+        const targetId =
+          request.targetId !== undefined
+            ? ctx.db.normalizeId("environmentVariables", request.targetId)
+            : null;
+        const target = targetId ? await ctx.db.get(targetId) : null;
+        if (
+          request.kind === "share" ||
+          request.kind === "create" ||
+          !target ||
+          target.projectId === workspace._id
+        ) {
           await cancelPendingRequest(
             ctx,
             request,
@@ -252,7 +348,7 @@ export const _consolidateOrg = internalMutation({
             "shared variables were consolidated"
           );
         } else {
-          await ctx.db.patch(request._id, { projectId: holder._id });
+          await ctx.db.patch(request._id, { projectId: target.projectId });
         }
       }
       await ctx.db.patch(workspace._id, {
@@ -275,23 +371,105 @@ export const _consolidateOrg = internalMutation({
   },
 });
 
-/** One own copy of a converted row, with a vault object of its own. */
-export const _insertCopy = internalMutation({
+export const _pendingCopies = internalQuery({
+  args: { organizationId: v.id("organizations") },
+  handler: async (ctx, args) => {
+    const { copies } = await readPending(ctx, args.organizationId);
+    const out = [];
+    for (const copy of copies) {
+      const source = await ctx.db.get(copy.sourceVariableId);
+      out.push({
+        ...copy,
+        source: source ? { key: source.key, vaultRef: source.vaultRef } : null,
+      });
+    }
+    return out;
+  },
+});
+
+async function settlePending(
+  ctx: MutationCtx,
+  organizationId: Id<"organizations">,
+  sourceVariableId: Id<"environmentVariables">,
+  projectId: Id<"projects">
+): Promise<void> {
+  const { copies } = await readPending(ctx, organizationId);
+  await writePending(
+    ctx,
+    organizationId,
+    copies.filter(
+      (copy) =>
+        copy.sourceVariableId !== sourceVariableId ||
+        copy.projectId !== projectId
+    )
+  );
+}
+
+export const _dropPending = internalMutation({
   args: {
+    organizationId: v.id("organizations"),
     sourceVariableId: v.id("environmentVariables"),
     projectId: v.id("projects"),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    await settlePending(
+      ctx,
+      args.organizationId,
+      args.sourceVariableId,
+      args.projectId
+    );
+    return null;
+  },
+});
+
+/**
+ * One owed copy, with a vault object of its own. Settles the pending entry
+ * either way: "inserted", or "skipped" when the source is gone, the project
+ * left, or it now owns every environment itself (the caller then deletes the
+ * minted secret).
+ */
+export const _insertCopy = internalMutation({
+  args: {
+    organizationId: v.id("organizations"),
+    sourceVariableId: v.id("environmentVariables"),
+    projectId: v.id("projects"),
+    environments: v.array(v.string()),
     vaultRef: v.string(),
   },
-  returns: v.boolean(),
-  handler: async (ctx, args): Promise<boolean> => {
+  returns: v.union(v.literal("inserted"), v.literal("skipped")),
+  handler: async (ctx, args): Promise<"inserted" | "skipped"> => {
+    await settlePending(
+      ctx,
+      args.organizationId,
+      args.sourceVariableId,
+      args.projectId
+    );
+
     const source = await ctx.db.get(args.sourceVariableId);
-    if (!source) return false;
+    const project = await ctx.db.get(args.projectId);
+    if (
+      !source ||
+      !project ||
+      project.deletedAt !== undefined ||
+      project.organizationId !== args.organizationId
+    ) {
+      return "skipped";
+    }
+    const environments = await freeEnvironments(
+      ctx,
+      args.projectId,
+      source.key,
+      args.environments
+    );
+    if (environments.length === 0) return "skipped";
+
     const now = Date.now();
     const variableId = await ctx.db.insert("environmentVariables", {
       key: source.key,
       vaultRef: args.vaultRef,
       description: source.description,
-      environments: source.environments,
+      environments,
       projectId: args.projectId,
       isSensitive: source.isSensitive,
       createdBy: source.createdBy,
@@ -309,12 +487,12 @@ export const _insertCopy = internalMutation({
       version: 1,
       vaultRef: args.vaultRef,
       description: source.description,
-      environments: source.environments,
+      environments,
       changedBy: source.lastModifiedBy,
       changeReason: "Copied when shared variables were consolidated",
       createdAt: now,
     });
-    return true;
+    return "inserted";
   },
 });
 
@@ -331,56 +509,93 @@ export const run = internalAction({
         internal.features.shared.consolidate._consolidateOrg,
         { organizationId }
       );
+      const owed = await ctx.runQuery(
+        internal.features.shared.consolidate._pendingCopies,
+        { organizationId }
+      );
       let copied = 0;
       const failed: string[] = [];
-      for (const copy of result.copies) {
-        const source = await ctx.runQuery(
-          internal.features.shared.consolidate._copySource,
-          { variableId: copy.sourceVariableId }
-        );
-        if (!source) continue;
-        const value = await ctx
-          .runAction(internal.features.vault.vault.readSecret, {
-            vaultRef: source.vaultRef,
-          })
-          .catch(() => null);
-        for (const projectId of copy.projectIds) {
-          if (value === null) {
-            failed.push(`${source.key}@${projectId}`);
+      const skipped = [...result.skipped];
+      const values = new Map<string, string | null>();
+      for (const copy of owed) {
+        const label = `${copy.source?.key ?? copy.sourceVariableId}@${copy.projectId}`;
+        if (!copy.source) {
+          // The converted row is gone: nothing left to copy.
+          await ctx.runMutation(
+            internal.features.shared.consolidate._dropPending,
+            {
+              organizationId,
+              sourceVariableId: copy.sourceVariableId,
+              projectId: copy.projectId,
+            }
+          );
+          skipped.push(label);
+          continue;
+        }
+        const vaultRef = copy.source.vaultRef;
+        if (!values.has(vaultRef)) {
+          values.set(
+            vaultRef,
+            await ctx
+              .runAction(internal.features.vault.vault.readSecret, { vaultRef })
+              .catch(() => null)
+          );
+        }
+        const value = values.get(vaultRef);
+        if (value === null || value === undefined) {
+          failed.push(label);
+          continue;
+        }
+        let minted: string | null = null;
+        try {
+          minted = (
+            await ctx.runAction(internal.features.vault.vault.createSecret, {
+              name: copy.source.key,
+              value,
+              organizationId,
+              projectId: copy.projectId,
+            })
+          ).id;
+          const outcome = await ctx.runMutation(
+            internal.features.shared.consolidate._insertCopy,
+            {
+              organizationId,
+              sourceVariableId: copy.sourceVariableId,
+              projectId: copy.projectId,
+              environments: copy.environments,
+              vaultRef: minted,
+            }
+          );
+          if (outcome === "inserted") {
+            copied++;
             continue;
           }
-          try {
-            const vault = await ctx.runAction(
-              internal.features.vault.vault.createSecret,
-              {
-                name: source.key,
-                value,
-                organizationId,
-                projectId,
-              }
-            );
-            await ctx.runMutation(
-              internal.features.shared.consolidate._insertCopy,
-              {
-                sourceVariableId: copy.sourceVariableId,
-                projectId,
-                vaultRef: vault.id,
-              }
-            );
-            copied++;
-          } catch {
-            failed.push(`${source.key}@${projectId}`);
-          }
+          skipped.push(label);
+        } catch {
+          // Still pending: the next run of the migration retries it.
+          failed.push(label);
+        }
+        if (minted !== null) {
+          await ctx
+            .runAction(internal.features.vault.vault.deleteSecret, {
+              vaultRef: minted,
+            })
+            .catch(() => {});
         }
       }
-      if (result.workspaces > 0) {
+      if (result.workspaces > 0 || owed.length > 0) {
         console.log(
           `[consolidate-shared-variables] org ${organizationId}: ${result.workspaces} workspace(s), ${result.moved} moved, ${result.converted} converted to own values, ${copied} copied, ${result.trashed} trashed`
         );
       }
+      if (skipped.length > 0) {
+        console.log(
+          `[consolidate-shared-variables] org ${organizationId}: kept the project's own value for ${skipped.join(", ")}`
+        );
+      }
       if (failed.length > 0) {
         console.error(
-          `[consolidate-shared-variables] org ${organizationId}: could not copy ${failed.join(", ")}. Re-create these own values by hand.`
+          `[consolidate-shared-variables] org ${organizationId}: could not copy ${failed.join(", ")}. Run the migration again to retry.`
         );
       }
     }
@@ -392,13 +607,5 @@ export const run = internalAction({
       );
     }
     return null;
-  },
-});
-
-export const _copySource = internalQuery({
-  args: { variableId: v.id("environmentVariables") },
-  handler: async (ctx, args) => {
-    const row = await ctx.db.get(args.variableId);
-    return row ? { key: row.key, vaultRef: row.vaultRef } : null;
   },
 });
