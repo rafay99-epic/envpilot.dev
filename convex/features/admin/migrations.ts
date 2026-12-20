@@ -276,7 +276,9 @@ async function runMigrationByName(ctx: MutationCtx, name: string) {
   if (args.name === "consolidate-shared-variables") {
     // Copies a previous run could not make are recorded per organization;
     // this run retries them, and the owner is told to come back if any are
-    // still outstanding.
+    // still outstanding. The read is capped: the owner needs "some or none",
+    // not an exact count, and each row carries a JSON payload.
+    const PENDING_COUNT_CAP = 100;
     const pending = await ctx.db
       .query("adminSettings")
       .withIndex("by_key", (q) =>
@@ -284,17 +286,21 @@ async function runMigrationByName(ctx: MutationCtx, name: string) {
           .gte("key", SHARED_COPIES_KEY_PREFIX)
           .lt("key", `${SHARED_COPIES_KEY_PREFIX}\uffff`)
       )
-      .collect();
+      .take(PENDING_COUNT_CAP + 1);
     await ctx.scheduler.runAfter(0, internal.features.shared.consolidate.run, {
       cursor: null,
     });
+    const count =
+      pending.length > PENDING_COUNT_CAP
+        ? `${PENDING_COUNT_CAP}+`
+        : `${pending.length}`;
     return {
       success: true,
       scheduled: true,
-      pendingCopyOrganizations: pending.length,
+      pendingCopyOrganizations: Math.min(pending.length, PENDING_COUNT_CAP),
       details:
         pending.length > 0
-          ? `${pending.length} organization(s) had own-value copies left over from an earlier run; this run retries them. Run the migration again until none remain, and check the Convex logs for any that keep failing.`
+          ? `${count} organization(s) had own-value copies left over from an earlier run; this run retries them. Run the migration again until none remain, and check the Convex logs for any that keep failing.`
           : "Scheduled. If the Convex logs report copies that could not be made, run it again: they are kept and retried.",
     };
   }
