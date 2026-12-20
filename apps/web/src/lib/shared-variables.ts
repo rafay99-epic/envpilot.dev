@@ -60,6 +60,27 @@ export function toggleReach(
   return next.length === 0 ? reach : next;
 }
 
+/**
+ * The reach a drawer works with. Until the user touches Projects it follows
+ * the live row; once they do, it is their pick. `edited` says the pick
+ * differs from what the drawer opened with, and `conflict` that the live
+ * row also moved since then, so saving the pick would overwrite a change
+ * the user never saw.
+ */
+export function pickedReach(
+  opened: Reach,
+  live: Reach,
+  picked: Reach | null
+): { reach: Reach; edited: boolean; conflict: boolean } {
+  if (picked === null) return { reach: live, edited: false, conflict: false };
+  const edited = !sameReach(picked, opened);
+  return {
+    reach: picked,
+    edited,
+    conflict: edited && !sameReach(live, opened),
+  };
+}
+
 /** Projects `next` reaches that `before` did not, out of the listed ones. */
 export function addedProjects(
   before: Reach,

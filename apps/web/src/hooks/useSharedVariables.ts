@@ -9,6 +9,7 @@ import { sanitizeConvexError } from "@/lib/error-messages";
 import {
   addedProjects,
   isSharedReach,
+  pickedReach,
   toReachArg,
   type Reach,
 } from "@/lib/shared-variables";
@@ -193,7 +194,17 @@ export function useReachPicker(
   sharing: ReachPickerSharing | undefined,
   form: { key: string; value: string; environments: readonly string[] }
 ) {
-  const [reach, setReach] = useState<Reach>(() => sharing?.initialReach ?? []);
+  // The reach the drawer opened with, and the user's own pick once they
+  // touch Projects. Until then the live row's reach shows through.
+  const live = sharing?.initialReach ?? [];
+  const [opened, setOpened] = useState<Reach | null>(
+    sharing ? sharing.initialReach : null
+  );
+  // The sharing config can arrive after mount (its data still loading);
+  // the snapshot is the first reach the drawer actually showed.
+  if (opened === null && sharing) setOpened(sharing.initialReach);
+  const [picked, setReach] = useState<Reach | null>(null);
+  const { reach, edited, conflict } = pickedReach(opened ?? live, live, picked);
   // Held in memory only, like the form's own state; never logged or sent.
   const scope = JSON.stringify([
     reach,
@@ -225,7 +236,11 @@ export function useReachPicker(
     shared: isSharedReach(reach),
     count: reach === "all" ? (sharing?.projects?.length ?? 0) : reach.length,
     clashes,
-    blocked: blockReason(check, target.enabled && !target.keepOnly),
+    blocked: conflict
+      ? `The projects for ${form.key} changed while you were editing. Reopen to see the current list.`
+      : blockReason(check, target.enabled && !target.keepOnly),
+    /** The user changed Projects and the row's projects moved meanwhile. */
+    conflict,
     pending: target.enabled && check.status === "checking",
     replaced,
     setReplace: (projectId: Id<"projects">, replace: boolean) => {
@@ -234,13 +249,10 @@ export function useReachPicker(
       else next.delete(projectId);
       setChoices({ scope, replaced: next });
     },
-    formFields: submissionFields(
-      sharing,
-      target.keepOnly,
-      reach,
-      clashes,
-      replaced
-    ),
+    formFields: {
+      ...submissionFields(sharing, target.keepOnly, reach, clashes, replaced),
+      ...(sharing ? { reachEdited: edited } : {}),
+    },
   };
 }
 

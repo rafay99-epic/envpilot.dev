@@ -9,6 +9,7 @@ import {
   matchesSharingFilter,
   mergeSharedRows,
   otherSharingProjects,
+  pickedReach,
   ownValueEnvironments,
   revertOutcome,
   rotationChange,
@@ -355,5 +356,31 @@ describe("addedProjects", () => {
 
   it("adds nothing when the row already reached every project", () => {
     expect(addedProjects("all", [A], [A, B])).toEqual([]);
+  });
+});
+
+describe("pickedReach", () => {
+  it("follows the live row until the user picks", () => {
+    expect(pickedReach([A], [A, B], null)).toEqual({
+      reach: [A, B],
+      edited: false,
+      conflict: false,
+    });
+  });
+
+  it("marks a pick that differs from what the drawer opened with", () => {
+    expect(pickedReach([A], [A], [A, C])).toEqual({
+      reach: [A, C],
+      edited: true,
+      conflict: false,
+    });
+  });
+
+  it("refuses a pick when the live row moved since opening", () => {
+    expect(pickedReach([A], [A, B], [A, C]).conflict).toBe(true);
+  });
+
+  it("is no edit when the pick equals the opening reach", () => {
+    expect(pickedReach([A], [A, B], [A]).edited).toBe(false);
   });
 });

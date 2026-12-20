@@ -112,13 +112,27 @@ function ProjectToggles({
             ? "Every project, including ones created later"
             : "You cannot change variables in every project."
         }
-        onClick={() => onChange(isAll ? [currentProjectId] : "all")}
+        // Off expands to every project listed here that the caller can
+        // pick, so they can then switch some off.
+        onClick={() =>
+          onChange(isAll ? pickable(projects, canUse, currentProjectId) : "all")
+        }
         className={`rounded-lg border border-dashed border-line-strong px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${isAll ? "bg-surface-hover text-ink" : "bg-transparent text-ink-muted hover:bg-surface-hover"}`}
       >
         All projects
       </button>
     </div>
   );
+}
+
+/** Every listed project the caller can pick, always including this one. */
+function pickable(
+  projects: readonly PickerProject[],
+  canUse: (project: PickerProject) => boolean,
+  currentProjectId: Id<"projects">
+): Id<"projects">[] {
+  const ids = projects.filter(canUse).map((project) => project._id);
+  return ids.includes(currentProjectId) ? ids : [currentProjectId, ...ids];
 }
 
 function projectToggleClasses(on: boolean): string {
@@ -284,6 +298,14 @@ export function SharingSection({
         disabled={sharing.disabled}
         hint={sharing.hint}
       />
+      {picker.conflict && (
+        <p
+          role="alert"
+          className="rounded-lg px-3 py-2.5 text-[13px] bg-warning-soft text-warning"
+        >
+          {picker.blocked}
+        </p>
+      )}
       {picker.shared && sharing.notice}
       {picker.shared &&
         !sharing.disabled &&

@@ -30,7 +30,6 @@ import {
   revertOutcome,
   sameMembers,
   sharedDeleteOptions,
-  sameReach,
   toReachArg,
   type Reach,
   type SharedRow,
@@ -133,7 +132,9 @@ export function SharedVariableEditDialog({
       data.isSensitive !== row.isSensitive ||
       !sameMembers(data.environments, row.environments);
     const reach = data.reach ?? row.reach;
-    const reachChanged = scope === "all" && !sameReach(reach, row.reach);
+    // Compared with what the drawer opened with, not the live row: a
+    // projects change someone else made meanwhile is never written back.
+    const reachChanged = scope === "all" && data.reachEdited === true;
 
     const problem =
       scope === "this"
@@ -146,7 +147,10 @@ export function SharedVariableEditDialog({
 
     // Nothing changed: no write. (An unchanged "Only this project" would
     // otherwise copy the shared value into a new own row unasked.)
-    if (!fieldsChanged && !reachChanged) return;
+    if (!fieldsChanged && !reachChanged) {
+      toast("No changes to save.");
+      return;
+    }
 
     // One write for the fields and the projects together, or one change
     // request when any project it reaches protects a touched environment.

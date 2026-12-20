@@ -104,9 +104,6 @@ export function VariablesPanel({
       : "skip"
   );
   const isSearchLoading = isSearching && searchData === undefined;
-  const sharedData = useSharedForProject(
-    projectId && convexUserId ? projectId : undefined
-  );
 
   // Search mode swaps the source to server results (already env-filtered by
   // the `environment` arg); the paginated list keeps client-side env filtering.
@@ -114,34 +111,21 @@ export function VariablesPanel({
   const baseVariables = isSearching
     ? ((searchData?.results ?? []) as Variable[])
     : variables;
-  const sharedRows = (sharedData?.rows ?? []).filter(
-    (row) => !isSearching || matchesSearch(row, trimmedSearch)
-  );
-  const merged = mergeSharedRows<Variable>(
+  const { merged, sharedLoading } = useWithSharedRows(
+    convexUserId ? projectId : undefined,
     baseVariables,
-    sharedRows,
-    sharedToListable
+    isSearching ? trimmedSearch : ""
   );
-  const selectedTagIds = new Set(selectedTags);
-
-  const filteredVariables = merged.filter((v) => {
-    if (!matchesSharingFilter(v, sharingFilter)) return false;
-    // Environment filter
-    if (
-      selectedEnvironment !== "all" &&
-      !v.environments.includes(selectedEnvironment)
-    ) {
-      return false;
-    }
-    // Tag filter (OR logic within selected tags)
-    if (selectedTagIds.size > 0) {
-      if (!v.tagIds || !v.tagIds.some((id) => selectedTagIds.has(id))) {
-        return false;
-      }
-    }
-    return true;
+  const filteredVariables = filterRows(merged, {
+    environment: selectedEnvironment,
+    tagIds: selectedTags,
+    sharing: sharingFilter,
   });
-  const showListLoading = isSearching ? isSearchLoading : isLoadingVariables;
+  // The Shared and Own value filters read forProject; until it lands an
+  // empty result would look like the project has none.
+  const showListLoading =
+    (isSearching ? isSearchLoading : isLoadingVariables) ||
+    (sharingFilter !== null && sharedLoading);
 
   return (
     <>
@@ -202,4 +186,41 @@ export function VariablesPanel({
       />
     </>
   );
+}
+
+/**
+ * The list's client-side filters: sharing (Shared / Own value), environment
+ * tab, and tags (OR within the selection).
+ */
+function filterRows(
+  rows: readonly Variable[],
+  filters: { environment: string; tagIds: string[]; sharing: SharingFilter }
+): Variable[] {
+  const tagIds = new Set(filters.tagIds);
+  return rows.filter(
+    (row) =>
+      matchesSharingFilter(row, filters.sharing) &&
+      (filters.environment === "all" ||
+        row.environments.includes(filters.environment)) &&
+      (tagIds.size === 0 || (row.tagIds ?? []).some((id) => tagIds.has(id)))
+  );
+}
+
+/**
+ * This project's rows plus the shared rows that reach it, as one list. A
+ * search term also filters the shared rows, as the server does for own ones.
+ */
+function useWithSharedRows(
+  projectId: Id<"projects"> | undefined,
+  own: Variable[],
+  searchTerm: string
+): { merged: Variable[]; sharedLoading: boolean } {
+  const data = useSharedForProject(projectId);
+  const shared = (data?.rows ?? []).filter((row) =>
+    matchesSearch(row, searchTerm)
+  );
+  return {
+    merged: mergeSharedRows<Variable>(own, shared, sharedToListable),
+    sharedLoading: data === undefined,
+  };
 }

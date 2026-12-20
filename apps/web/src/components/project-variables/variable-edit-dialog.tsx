@@ -10,6 +10,7 @@ import {
   useCreateTag,
   useProtection,
   useSharedActions,
+  useSharedForProject,
   useSharedPicker,
   type Tag,
 } from "@/hooks";
@@ -51,9 +52,17 @@ export function VariableEditDialog({
   const protection = useProtection(projectId);
   const { makeShared } = useSharedActions();
   // Own values of a shared key stay own: sharing one would clash with the
-  // shared row it overrides.
+  // shared row it overrides. Whether it overrides one is only known once
+  // forProject has loaded, so the row waits for it.
+  // Read live, not from the row the list handed over when it was clicked.
+  const sharedRows = useSharedForProject(
+    variable ? projectId : undefined
+  )?.rows;
   const offerProjects =
-    variable !== null && canUpdateVariable && !variable.overrides;
+    variable !== null &&
+    sharedRows !== undefined &&
+    canUpdateVariable &&
+    !shadowsShared(variable, sharedRows);
   const picker = useSharedPicker(offerProjects ? organizationId : undefined);
 
   const handleUpdateVariable = async (
@@ -189,5 +198,17 @@ function editsFields(variable: Variable, data: VariableFormData): boolean {
     (data.rotationFrequencyDays ?? 0) !==
       (variable.rotationFrequencyDays ?? 0) ||
     !sameMembers(data.tagIds ?? [], variable.tagIds ?? [])
+  );
+}
+
+/** Whether this own variable takes over a shared value for its key here. */
+function shadowsShared(
+  variable: Variable,
+  rows: readonly { key: string; environments: string[] }[]
+): boolean {
+  const envs = new Set(variable.environments);
+  return rows.some(
+    (row) =>
+      row.key === variable.key && row.environments.some((env) => envs.has(env))
   );
 }

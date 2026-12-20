@@ -29,6 +29,8 @@ export interface VariableFormData {
   reach?: Reach;
   /** Projects whose different own value the shared one replaces. */
   replaceTheirs?: Id<"projects">[];
+  /** The user changed Projects from what the drawer opened with. */
+  reachEdited?: boolean;
   /** Editing a shared row: added projects that keep their own value. */
   keptOwn?: { projectId: Id<"projects">; name: string }[];
 }
