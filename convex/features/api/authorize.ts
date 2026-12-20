@@ -3,7 +3,11 @@ import type { Id } from "../../_generated/dataModel";
 import { internalMutation } from "../../_generated/server";
 import { checkBooleanFeature } from "../featureRegistry/gates";
 import { SURFACE_GATE, surfaceValidator } from "../../lib/surfaces";
-import { createAuditLog, resolveAuditProjectId } from "../../lib/audit";
+import {
+  createAuditLog,
+  resolveAuditProjectId,
+  type AuditResourceType,
+} from "../../lib/audit";
 import { isWorkspace } from "../../lib/projectKind";
 
 /**
@@ -22,6 +26,15 @@ import { isWorkspace } from "../../lib/projectKind";
  * (metadata vs value-pull vs accounts-pull) before calling this, exactly
  * like cicd/pull.ts's `cicdPull` limiter sits in the caller, not here.
  */
+/** Scope resources are plural, audit resource types are singular. */
+const AUDIT_RESOURCE_FOR_SCOPE: Record<string, AuditResourceType | undefined> =
+  {
+    variables: "variable",
+    accounts: "account",
+    projects: "project",
+    files: "file",
+  };
+
 export const _authorizeRequest = internalMutation({
   args: {
     tokenHash: v.string(),
@@ -235,16 +248,25 @@ export const _authorizeRequest = internalMutation({
       if (!key.lastUsedAt || now - key.lastUsedAt >= 60_000) {
         await ctx.db.patch(key._id, { lastUsedAt: now });
       }
-      await ctx.db.insert("auditLogs", {
+      // createAuditLog, like the denial path, so the row carries the projectId
+      // column. A raw insert left it unset and the project audit view, which
+      // reads by_project, hid every successful pull.
+      const usedProjectId = await resolveAuditProjectId(
+        ctx.db,
+        key.organizationId,
+        requirement.projectId
+      );
+      await createAuditLog(ctx, {
         organizationId: key.organizationId,
+        projectId: usedProjectId,
         userId: key.createdBy,
         action: args.recordUse.auditAction,
-        details: JSON.stringify({
+        resourceType: AUDIT_RESOURCE_FOR_SCOPE[requirement.resource],
+        details: {
           keyId: key._id,
           projectId: requirement.projectId,
           ...(JSON.parse(args.recordUse.details) as Record<string, unknown>),
-        }),
-        createdAt: now,
+        },
       });
     }
 
