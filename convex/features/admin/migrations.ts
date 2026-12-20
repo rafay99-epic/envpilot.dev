@@ -4,6 +4,7 @@ import { query, mutation, internalMutation } from "../../_generated/server";
 import type { MutationCtx } from "../../_generated/server";
 import { internal } from "../../_generated/api";
 import { SEED_FEATURES, SEED_ROLES } from "../../lib/seedData";
+import { SHARED_COPIES_KEY_PREFIX } from "../shared/consolidate";
 import {
   hasCapability,
   mergeSystemRoleCapabilities,
@@ -89,7 +90,7 @@ export const listMigrations = query({
       {
         name: "consolidate-shared-variables",
         description:
-          "Folds the old per-group shared variables into one holder per organization. Every workspace row (active and trashed) moves to the holder reaching exactly the projects it reached before; when two rows claim the same key and environment the newest stays shared and the other becomes own values in its projects. Deletes workspace memberships, soft-deletes the emptied groups and unsets the old sharing switch. Runs in the background, 50 organizations per page; counts go to the Convex logs. Idempotent. Run right after the deploy that ships it: until then, pulls stop returning values from the old groups.",
+          "Folds the old per-group shared variables into one holder per organization. Every workspace row (active and trashed) moves to the holder reaching exactly the projects it reached before; when two rows claim the same key and environment the newest stays shared and the other becomes own values in its projects. Deletes workspace memberships, soft-deletes the emptied groups and unsets the old sharing switch. Runs in the background, 50 organizations per page; counts go to the Convex logs. Idempotent. Own-value copies that could not be made are kept and retried by the next run: run it again until the result reports none pending. Run right after the deploy that ships it: until then, pulls stop returning values from the old groups.",
         category: "Migrations",
         priority: 11,
         destructive: false,
@@ -273,10 +274,29 @@ async function runMigrationByName(ctx: MutationCtx, name: string) {
   const args = { name };
 
   if (args.name === "consolidate-shared-variables") {
+    // Copies a previous run could not make are recorded per organization;
+    // this run retries them, and the owner is told to come back if any are
+    // still outstanding.
+    const pending = await ctx.db
+      .query("adminSettings")
+      .withIndex("by_key", (q) =>
+        q
+          .gte("key", SHARED_COPIES_KEY_PREFIX)
+          .lt("key", `${SHARED_COPIES_KEY_PREFIX}\uffff`)
+      )
+      .collect();
     await ctx.scheduler.runAfter(0, internal.features.shared.consolidate.run, {
       cursor: null,
     });
-    return { success: true, scheduled: true };
+    return {
+      success: true,
+      scheduled: true,
+      pendingCopyOrganizations: pending.length,
+      details:
+        pending.length > 0
+          ? `${pending.length} organization(s) had own-value copies left over from an earlier run; this run retries them. Run the migration again until none remain, and check the Convex logs for any that keep failing.`
+          : "Scheduled. If the Convex logs report copies that could not be made, run it again: they are kept and retried.",
+    };
   }
 
   if (args.name === "backfill-value-hashes") {

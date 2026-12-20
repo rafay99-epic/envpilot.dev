@@ -99,8 +99,11 @@ type PendingCopy = {
   environments: string[];
 };
 
+/** adminSettings key prefix for the copies an organization is still owed. */
+export const SHARED_COPIES_KEY_PREFIX = "sharedConsolidationCopies:";
+
 function pendingKey(organizationId: Id<"organizations">): string {
-  return `sharedConsolidationCopies:${organizationId}`;
+  return `${SHARED_COPIES_KEY_PREFIX}${organizationId}`;
 }
 
 async function readPending(
