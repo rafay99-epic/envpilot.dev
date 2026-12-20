@@ -385,8 +385,10 @@ went public and Actions became free for it; do not re-add config there.
   all of them; every deploy needs it. Red = nothing ships.
 - **convex/ is not a workspace package**, so turbo never sees a change there.
   An app that imports it must be in the convex list of the checks step in
-  `ci.yml` AND list `$TURBO_ROOT$/convex/**` in its own `turbo.json` task
-  inputs (web, admin and cli do), or a convex-only change skips its checks.
+  `ci.yml` (web, admin, cli), or a convex-only change skips its checks. If its
+  cached tasks (build, lint, typecheck) read convex, also list
+  `$TURBO_ROOT$/convex/**` in its own `turbo.json` inputs (web and admin do;
+  cli only imports it from a test, and tests are never cached).
 - **Secret scan**: `gitleaks dir . --config .gitleaks.toml` runs on every PR.
   Known example/placeholder strings are allowlisted in `.gitleaks.toml` —
   add a path or regex there (with a comment saying why it is not a secret)

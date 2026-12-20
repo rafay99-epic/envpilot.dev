@@ -2,9 +2,14 @@
   "$schema": "https://turbo.build/schema.json",
   "extends": ["//"],
   "tasks": {
-    "build": { "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/convex/**"] },
-    "lint": { "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/convex/**"] },
-    "typecheck": { "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/convex/**"] },
-    "test": { "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/convex/**"] }
+    "build": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/convex/**"]
+    },
+    "lint": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/convex/**"]
+    },
+    "typecheck": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/convex/**"]
+    }
   }
 }

@@ -35,16 +35,16 @@ A `changes` job maps changed paths to **surfaces**, so only the relevant build
 jobs do real work. Its filters are positive patterns only: paths-filter ORs
 every pattern, so a `!x/**` entry would match every file outside `x`.
 
-| Changed path                                       | Surface(s)                  |
-| -------------------------------------------------- | --------------------------- |
-| `convex/`                                          | convex                      |
-| `apps/web`, `apps/blog`, `apps/docs`, `apps/admin` | web / blog / docs / admin   |
-| `apps/cli`, `apps/vscode-extension`                | cli / extension             |
-| `apps/jetbrains-plugin`                            | jetbrains                   |
-| `packages/github-action`                           | action                      |
-| `packages/ui`                                      | web + blog + docs (fan-out) |
-| root manifests / shared config                     | all JS surfaces             |
-| `ci.yml`, `.github/actions/`                       | all surfaces                |
+| Changed path                                       | Surface(s)                                      |
+| -------------------------------------------------- | ----------------------------------------------- |
+| `convex/`                                          | convex                                          |
+| `apps/web`, `apps/blog`, `apps/docs`, `apps/admin` | web / blog / docs / admin                       |
+| `apps/cli`, `apps/vscode-extension`                | cli / extension                                 |
+| `apps/jetbrains-plugin`                            | jetbrains                                       |
+| `packages/github-action`                           | action                                          |
+| `packages/ui`                                      | all JS surfaces; deploys web, admin, blog, docs |
+| root manifests / shared config                     | all JS surfaces                                 |
+| `ci.yml`, `.github/actions/`                       | all surfaces                                    |
 
 ## Deploys (main only)
 
