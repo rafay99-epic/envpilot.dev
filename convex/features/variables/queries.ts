@@ -1156,8 +1156,10 @@ export const globalSearchWithAccess = query({
           if (chunk.length === 0) break;
           scanned += chunk.length;
           after = chunk[chunk.length - 1]._creationTime;
+          // Tags first: matchesSearch reads names from the cache, so a
+          // tag-only search would otherwise miss rows whose tags were new.
+          await preloadTags(chunk);
           const matching = chunk.filter(matchesSearch);
-          await preloadTags(matching);
           for (const { row, via } of sharedRowsVisibleIn(
             caller,
             liveProjectIds,
