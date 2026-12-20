@@ -100,8 +100,10 @@ export function VariablesList({
                   }
                   revealedValue={revealedValues[variable._id] ?? null}
                   isRevealing={revealingIds.has(variable._id)}
-                  // A shared row: edit for every project needs the right in
-                  // all of them; "only this project" needs create here.
+                  // A shared row: editing it for every project follows the
+                  // server's canEdit (project.variables.update in each one; a
+                  // per-variable grant is not enough). "Only this project"
+                  // needs this project's role right, never a grant.
                   canEdit={
                     shared
                       ? shared.canEdit ||

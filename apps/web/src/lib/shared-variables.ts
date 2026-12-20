@@ -261,11 +261,11 @@ export function ownValueEnvironments(
 }
 
 /**
- * What "Use shared value" asks a protected project to approve for one own
- * row: delete it when every environment it has is shared, else keep only
- * the environments no shared row covers.
+ * What "Use shared value" does to one own row, for the dialog's wording:
+ * trash it when every environment it has is shared, else keep only the
+ * environments no shared row covers. The server decides and applies it.
  */
-export function revertProposal(
+export function revertOutcome(
   ownEnvironments: readonly string[],
   shared: readonly Pick<SharedRow, "environments">[]
 ): { kind: "delete" } | { kind: "update"; environments: string[] } {

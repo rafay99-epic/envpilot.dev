@@ -1,9 +1,7 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import { useAction } from "convex/react";
 import { toast } from "sonner";
-import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { Modal } from "@/components/ui";
 import {
@@ -28,7 +26,7 @@ import {
   ownValueEnvironments,
   reachWithout,
   rotationChange,
-  revertProposal,
+  revertOutcome,
   sameMembers,
   sharedDeleteOptions,
   sameReach,
@@ -102,7 +100,7 @@ export function SharedVariableEditDialog({
   showRotation: boolean;
 }) {
   const row = variable?.shared ?? null;
-  const { update, setReach } = useSharedActions();
+  const { update } = useSharedActions();
   const protection = useProtection(row ? projectId : undefined);
   const picker = useSharedPicker(row ? organizationId : undefined);
   const proposeOnProtected = useProposeOnProtected(row ? projectId : undefined);
@@ -145,58 +143,39 @@ export function SharedVariableEditDialog({
       throw new Error(problem);
     }
 
-    // 1. The value and fields. A failure here saved nothing.
-    let fields: FieldsOutcome = "unchanged";
-    if (fieldsChanged || scope === "this") {
-      try {
-        const result = await update({
-          variableId: row.variableId,
-          viaProjectId: projectId,
-          value: data.value || undefined,
-          environments:
-            scope === "this"
-              ? ownValueEnvironments(
-                  data.environments,
-                  row,
-                  variable?.ownOverlaps
-                )
-              : data.environments,
-          description: data.description,
-          isSensitive: data.isSensitive,
-          rotationFrequencyDays: rotation,
-          scope,
-        });
-        fields = "requested" in result ? "requested" : "saved";
-      } catch (error) {
-        if (proposeOnProtected(error, row, { kind: "update" })) return;
-        const message = sanitizeConvexError(error);
-        toast.error(message);
-        throw new Error(message);
-      }
-    }
+    if (scope === "all" && !fieldsChanged && !reachChanged) return;
 
-    // 2. The projects it reaches, reported on its own: a refused reach
-    // change never turns a saved value into a failed save.
-    if (reachChanged) {
-      try {
-        await setReach({
-          variableId: row.variableId,
-          reach: toReachArg(reach),
-        });
-      } catch (error) {
-        if (fields !== "unchanged") toast.success(fieldsSummary(fields));
-        if (proposeOnProtected(error, row, { kind: "update", reach })) return;
-        const message = sanitizeConvexError(error);
-        if (fields === "unchanged") {
-          toast.error(message);
-          throw new Error(message);
-        }
-        toast.error(`The projects were not changed: ${message}`);
-        return;
-      }
+    // One write for the fields and the projects together, or one change
+    // request when any project it reaches protects a touched environment.
+    try {
+      const result = await update({
+        variableId: row.variableId,
+        viaProjectId: projectId,
+        value: data.value || undefined,
+        environments:
+          scope === "this"
+            ? ownValueEnvironments(
+                data.environments,
+                row,
+                variable?.ownOverlaps
+              )
+            : data.environments,
+        description: data.description,
+        isSensitive: data.isSensitive,
+        rotationFrequencyDays: rotation,
+        reach: reachChanged ? toReachArg(reach) : undefined,
+        scope,
+      });
+      toast.success(
+        "requested" in result
+          ? "Sent for approval."
+          : saveSummary(scope, reach, projectName)
+      );
+    } catch (error) {
+      const message = sanitizeConvexError(error);
+      toast.error(message);
+      throw new Error(message);
     }
-
-    toast.success(saveSummary(fields, reachChanged, scope, reach, projectName));
   };
 
   return (
@@ -263,27 +242,12 @@ export function SharedVariableEditDialog({
   );
 }
 
-type FieldsOutcome = "saved" | "requested" | "unchanged";
-
-function fieldsSummary(fields: Exclude<FieldsOutcome, "unchanged">): string {
-  return fields === "saved"
-    ? "Value saved."
-    : "The value change was sent for approval.";
-}
-
 /** The success toast for a shared edit, naming what changed. */
 function saveSummary(
-  fields: FieldsOutcome,
-  reachChanged: boolean,
   scope: "all" | "this",
   reach: Reach,
   projectName: string
 ): string {
-  if (fields === "requested") {
-    return reachChanged
-      ? "Projects updated. The value change was sent for approval."
-      : "Sent for approval.";
-  }
   if (scope === "this") return `${projectName} now has its own value.`;
   return reach === "all"
     ? "Updated in every project."
@@ -547,46 +511,31 @@ export function UseSharedValueDialog({
 }) {
   const rows = variable?.overrides ?? [];
   const { revertAllToShared } = useSharedActions();
-  const proposeChange = useAction(
-    api.features.changeRequests.actions.createVariableChange
-  );
   const [isWorking, setIsWorking] = useState(false);
 
   if (!variable || rows.length === 0 || !projectId) return null;
 
   const others = otherSharingProjects(rows, projectId);
   const ownId = variable._id;
-  const proposal = revertProposal(variable.environments, rows);
+  const outcome = revertOutcome(variable.environments, rows);
 
   const handleConfirm = async () => {
     setIsWorking(true);
     try {
-      // One mutation for every shared row it shadows: all or nothing.
-      await revertAllToShared({ projectId, ownVariableId: ownId });
-      toast.success(`${projectName} uses the shared ${variable.key} again.`);
+      // One mutation for every shared row it shadows: all or nothing. A
+      // protected environment makes the server file the request itself.
+      const result = await revertAllToShared({
+        projectId,
+        ownVariableId: ownId,
+      });
+      toast.success(
+        "requested" in result
+          ? "Sent for approval."
+          : `${projectName} uses the shared ${variable.key} again.`
+      );
       onClose();
     } catch (error) {
-      const blocked = getProtectedEnvironmentError(error);
-      if (blocked) {
-        onClose();
-        toast.error(blocked.message, {
-          action: {
-            label: "Propose change",
-            onClick: () => {
-              void proposeChange({
-                projectId,
-                variableId: ownId,
-                source: "web",
-                ...proposal,
-              })
-                .then(() => toast.success("Sent for approval."))
-                .catch((err: unknown) => toast.error(sanitizeConvexError(err)));
-            },
-          },
-        });
-      } else {
-        toast.error(sanitizeConvexError(error));
-      }
+      toast.error(sanitizeConvexError(error));
     }
     setIsWorking(false);
   };
@@ -606,9 +555,9 @@ export function UseSharedValueDialog({
           onSelect={() => {}}
           title={`Switch ${projectName} to the shared value`}
           detail={
-            proposal.kind === "delete"
+            outcome.kind === "delete"
               ? `${projectName}'s own value goes to trash for 7 days.`
-              : `${projectName} keeps its own value only in ${proposal.environments.join(", ")}.`
+              : `${projectName} keeps its own value only in ${outcome.environments.join(", ")}.`
           }
         />
         <DialogActions

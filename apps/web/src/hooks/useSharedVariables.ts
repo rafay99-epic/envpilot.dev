@@ -35,7 +35,6 @@ export function useSharedActions() {
     create: useAction(api.features.shared.actions.create),
     update: useAction(api.features.shared.actions.update),
     makeShared: useAction(api.features.shared.actions.makeShared),
-    setReach: useMutation(api.features.shared.mutations.setReach),
     removeFromProject: useMutation(
       api.features.shared.mutations.removeFromProject
     ),

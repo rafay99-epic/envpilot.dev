@@ -9,7 +9,7 @@ import {
   mergeSharedRows,
   otherSharingProjects,
   ownValueEnvironments,
-  revertProposal,
+  revertOutcome,
   rotationChange,
   sameReach,
   sharedDeleteOptions,
@@ -244,16 +244,16 @@ describe("ownValueEnvironments", () => {
   });
 });
 
-describe("revertProposal", () => {
+describe("revertOutcome", () => {
   it("deletes an own row every environment of which is shared", () => {
     expect(
-      revertProposal(["production"], [{ environments: ["production"] }])
+      revertOutcome(["production"], [{ environments: ["production"] }])
     ).toEqual({ kind: "delete" });
   });
 
   it("narrows an own row that also covers unshared environments", () => {
     expect(
-      revertProposal(
+      revertOutcome(
         ["development", "staging", "production"],
         [{ environments: ["development"] }, { environments: ["production"] }]
       )
