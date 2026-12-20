@@ -156,13 +156,14 @@ async function freeEnvironments(
 
 /**
  * Pending proposals against a row that left the holder or a group: they
- * follow it to its own project, or are canceled when it went to the trash.
- * Covers rows that were already on the holder, which no group sweep sees.
+ * follow it to its one own project, or are canceled when it went to the
+ * trash or was split across several projects (a proposal cannot describe
+ * every copy).
  */
 async function followRequests(
   ctx: MutationCtx,
   variableId: Id<"environmentVariables">,
-  projectId: Id<"projects"> | null
+  projectId: Id<"projects"> | "cancel"
 ): Promise<void> {
   const requests = await ctx.db
     .query("changeRequests")
@@ -172,7 +173,7 @@ async function followRequests(
     .collect();
   for (const request of requests) {
     if (request.resourceType !== "variable") continue;
-    if (projectId === null || request.kind === "share") {
+    if (projectId === "cancel" || request.kind === "share") {
       await cancelPendingRequest(
         ctx,
         request,
@@ -185,6 +186,12 @@ async function followRequests(
   }
 }
 
+/**
+ * Folds ONE legacy group per call, so a large organization never needs one
+ * oversized transaction; the action calls again while `more` is true. Each
+ * call weighs the group's rows against what the holder already carries
+ * (rows folded by earlier calls included), so the newest row still wins.
+ */
 export const _consolidateOrg = internalMutation({
   args: { organizationId: v.id("organizations") },
   handler: async (
@@ -196,6 +203,7 @@ export const _consolidateOrg = internalMutation({
     converted: number;
     trashed: number;
     skipped: string[];
+    more: boolean;
   }> => {
     const result = {
       workspaces: 0,
@@ -203,6 +211,7 @@ export const _consolidateOrg = internalMutation({
       converted: 0,
       trashed: 0,
       skipped: [] as string[],
+      more: false,
     };
     const org = await ctx.db.get(args.organizationId);
     if (!org) return result;
@@ -212,16 +221,18 @@ export const _consolidateOrg = internalMutation({
       });
     }
 
-    const workspaces = (
+    const legacy = (
       await activeWorkspacesQuery(ctx.db, org._id).collect()
     ).filter((workspace) => !isSharedHolder(workspace));
-    if (workspaces.length === 0) return result;
-    result.workspaces = workspaces.length;
+    const workspace = legacy[0];
+    if (!workspace) return result;
+    result.workspaces = 1;
+    result.more = legacy.length > 1;
 
     const holder = await getOrCreateSharedHolder(
       ctx,
       org._id,
-      workspaces[0].createdBy
+      workspace.createdBy
     );
     const now = Date.now();
     const pending = (await readPending(ctx, org._id)).copies;
@@ -249,8 +260,11 @@ export const _consolidateOrg = internalMutation({
         }
       }
       if (receivers.length === 0) {
-        await ctx.db.patch(row._id, { deletedAt: row.deletedAt ?? now });
-        await followRequests(ctx, row._id, null);
+        await ctx.db.patch(row._id, {
+          deletedAt: row.deletedAt ?? now,
+          updatedAt: now,
+        });
+        await followRequests(ctx, row._id, "cancel");
         result.trashed++;
         return;
       }
@@ -259,8 +273,13 @@ export const _consolidateOrg = internalMutation({
         projectId: first.projectId,
         environments: first.environments,
         appliesTo: undefined,
+        updatedAt: now,
       });
-      await followRequests(ctx, row._id, first.projectId);
+      await followRequests(
+        ctx,
+        row._id,
+        rest.length > 0 ? "cancel" : first.projectId
+      );
       for (const receiver of rest) {
         pending.push({ sourceVariableId: row._id, ...receiver });
       }
@@ -269,37 +288,28 @@ export const _consolidateOrg = internalMutation({
 
     // What each row reached under the old resolver: a member project, and in
     // its own appliesTo list when it had one.
-    const moving: {
-      row: Doc<"environmentVariables">;
-      reach: Id<"projects">[];
-    }[] = [];
-    for (const workspace of workspaces) {
-      const memberships = await ctx.db
-        .query("workspaceProjects")
-        .withIndex("by_workspace", (q) => q.eq("workspaceId", workspace._id))
-        .collect();
-      const members = new Set(
-        (
-          await reachedProjects(
-            ctx.db,
-            org._id,
-            memberships.map((m) => m.projectId)
-          )
-        ).map((p) => p._id)
-      );
-      const rows = await ctx.db
+    const memberships = await ctx.db
+      .query("workspaceProjects")
+      .withIndex("by_workspace", (q) => q.eq("workspaceId", workspace._id))
+      .collect();
+    const members = new Set(
+      (
+        await reachedProjects(
+          ctx.db,
+          org._id,
+          memberships.map((m) => m.projectId)
+        )
+      ).map((p) => p._id)
+    );
+    const moving = (
+      await ctx.db
         .query("environmentVariables")
         .withIndex("by_project", (q) => q.eq("projectId", workspace._id))
-        .collect();
-      for (const row of rows) {
-        moving.push({
-          row,
-          reach: (row.appliesTo ?? [...members]).filter((id) =>
-            members.has(id)
-          ),
-        });
-      }
-    }
+        .collect()
+    ).map((row) => ({
+      row,
+      reach: (row.appliesTo ?? [...members]).filter((id) => members.has(id)),
+    }));
 
     const live = moving.filter(
       ({ row, reach }) => row.deletedAt === undefined && reach.length > 0
@@ -323,11 +333,13 @@ export const _consolidateOrg = internalMutation({
       }
       // A row that reached nobody was invisible before; it stays in the
       // trash (or goes there) so it never comes back reaching no project.
+      // updatedAt moves so clients notice the change and pull again.
       const unreachable = reach.length === 0;
       await ctx.db.patch(row._id, {
         projectId: holder._id,
         appliesTo: reach,
         deletedAt: unreachable ? (row.deletedAt ?? now) : row.deletedAt,
+        updatedAt: now,
       });
       if (unreachable && row.deletedAt === undefined) result.trashed++;
       else result.moved++;
@@ -344,63 +356,86 @@ export const _consolidateOrg = internalMutation({
       );
     }
 
-    // Recorded before the groups go away, so a failed copy stays retryable.
+    // Recorded before the group goes away, so a failed copy stays retryable.
     await writePending(ctx, org._id, pending);
 
-    for (const workspace of workspaces) {
-      for (const membership of await ctx.db
-        .query("workspaceProjects")
-        .withIndex("by_workspace", (q) => q.eq("workspaceId", workspace._id))
-        .collect()) {
-        await ctx.db.delete(membership._id);
+    for (const membership of memberships) {
+      await ctx.db.delete(membership._id);
+    }
+    // Pending proposals follow their row to wherever it lives now. A share
+    // or create described a group that no longer exists (a create filed on
+    // the holder would reach every project), so those are canceled.
+    for (const request of await ctx.db
+      .query("changeRequests")
+      .withIndex("by_project_status", (q) =>
+        q.eq("projectId", workspace._id).eq("status", "pending")
+      )
+      .collect()) {
+      const targetId =
+        request.targetId !== undefined
+          ? ctx.db.normalizeId("environmentVariables", request.targetId)
+          : null;
+      const target = targetId ? await ctx.db.get(targetId) : null;
+      if (
+        request.kind === "share" ||
+        request.kind === "create" ||
+        !target ||
+        target.projectId === workspace._id
+      ) {
+        await cancelPendingRequest(
+          ctx,
+          request,
+          undefined,
+          "shared variables were consolidated"
+        );
+      } else {
+        await ctx.db.patch(request._id, { projectId: target.projectId });
       }
-      // Pending proposals follow their row to wherever it lives now. A share
-      // or create described a group that no longer exists (a create filed
-      // on the holder would reach every project), so those are canceled.
-      for (const request of await ctx.db
-        .query("changeRequests")
-        .withIndex("by_project_status", (q) =>
-          q.eq("projectId", workspace._id).eq("status", "pending")
-        )
-        .collect()) {
-        const targetId =
-          request.targetId !== undefined
-            ? ctx.db.normalizeId("environmentVariables", request.targetId)
-            : null;
-        const target = targetId ? await ctx.db.get(targetId) : null;
-        if (
-          request.kind === "share" ||
-          request.kind === "create" ||
-          !target ||
-          target.projectId === workspace._id
-        ) {
-          await cancelPendingRequest(
-            ctx,
-            request,
-            undefined,
-            "shared variables were consolidated"
-          );
-        } else {
-          await ctx.db.patch(request._id, { projectId: target.projectId });
-        }
-      }
-      await ctx.db.patch(workspace._id, {
-        deletedAt: now,
-        updatedAt: now,
-        protection: undefined,
-        deletionStage: "variables",
-        deletionCursor: undefined,
-        deletionLeaseUntil: undefined,
-        deletionAttempts: 0,
-        deletionStartedBy: workspace.createdBy,
-      });
+    }
+    await ctx.db.patch(workspace._id, {
+      deletedAt: now,
+      updatedAt: now,
+      protection: undefined,
+      deletionStage: "variables",
+      deletionCursor: undefined,
+      deletionLeaseUntil: undefined,
+      deletionAttempts: 0,
+      deletionStartedBy: workspace.createdBy,
+    });
+    await ctx.scheduler.runAfter(
+      0,
+      internal.features.projects.deletion.processDeletion,
+      { projectId: workspace._id }
+    );
+    return result;
+  },
+});
+
+/** Membership edges deleted per sweep run. */
+const EDGE_SWEEP_BATCH = 200;
+
+/**
+ * Last step: delete every membership edge still left. After every org's
+ * groups were folded, what remains belongs to groups already in the trash
+ * (or gone) before the migration, whose values their deletion worker owns.
+ * Nothing writes this table any more, so it ends empty and droppable.
+ */
+export const _sweepLegacyEdges = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx): Promise<null> => {
+    const edges = await ctx.db
+      .query("workspaceProjects")
+      .take(EDGE_SWEEP_BATCH);
+    for (const edge of edges) await ctx.db.delete(edge._id);
+    if (edges.length === EDGE_SWEEP_BATCH) {
       await ctx.scheduler.runAfter(
         0,
-        internal.features.projects.deletion.processDeletion,
-        { projectId: workspace._id }
+        internal.features.shared.consolidate._sweepLegacyEdges,
+        {}
       );
     }
-    return result;
+    return null;
   },
 });
 
@@ -514,6 +549,12 @@ export const _insertCopy = internalMutation({
         ? { deletedAt: source.deletedAt }
         : {}),
       ...(source.tagIds ? { tagIds: source.tagIds } : {}),
+      // Rotation follows the value, so each copy keeps expiring on schedule.
+      rotationFrequencyDays: source.rotationFrequencyDays,
+      expiresAt: source.expiresAt,
+      lastRotatedAt: source.lastRotatedAt,
+      rotationStatus: source.rotationStatus,
+      lastReminderSentAt: source.lastReminderSentAt,
     });
     await ctx.db.insert("variableVersions", {
       variableId,
@@ -538,10 +579,26 @@ export const run = internalAction({
       { cursor: args.cursor }
     );
     for (const organizationId of page.ids) {
-      const result = await ctx.runMutation(
-        internal.features.shared.consolidate._consolidateOrg,
-        { organizationId }
-      );
+      // One group per mutation; the org is done when none is left.
+      const result = {
+        workspaces: 0,
+        moved: 0,
+        converted: 0,
+        trashed: 0,
+        skipped: [] as string[],
+      };
+      for (let more = true; more;) {
+        const step = await ctx.runMutation(
+          internal.features.shared.consolidate._consolidateOrg,
+          { organizationId }
+        );
+        result.workspaces += step.workspaces;
+        result.moved += step.moved;
+        result.converted += step.converted;
+        result.trashed += step.trashed;
+        result.skipped.push(...step.skipped);
+        more = step.more;
+      }
       const owed = await ctx.runQuery(
         internal.features.shared.consolidate._pendingCopies,
         { organizationId }
@@ -637,6 +694,11 @@ export const run = internalAction({
         0,
         internal.features.shared.consolidate.run,
         { cursor: page.cursor }
+      );
+    } else {
+      await ctx.runMutation(
+        internal.features.shared.consolidate._sweepLegacyEdges,
+        {}
       );
     }
     return null;
