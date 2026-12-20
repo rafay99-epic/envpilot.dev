@@ -62,11 +62,11 @@ bunx convex env set ADMIN_SECRET "$(openssl rand -hex 32)"
 ### 3. Seed the platform data
 
 After the first deploy, run the idempotent seed migrations so feature gates,
-tiers and the role registry exist. In CI this runs
+the free and pro tiers, their features and the role registry exist. In CI this runs
 automatically after every deploy (see [`ci.md`](./ci.md)); to do it by hand:
 
 ```bash
-for m in seed-feature-registry seed-tier-features seed-role-registry; do
+for m in seed-feature-registry seed-tier-definitions seed-tier-features seed-role-registry; do
   bunx convex run features/admin/migrations:runMigration \
     "$(jq -cn --arg secret "$ADMIN_SECRET" --arg name "$m" '{secret:$secret,name:$name}')"
 done
