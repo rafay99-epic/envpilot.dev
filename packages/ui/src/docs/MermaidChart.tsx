@@ -36,12 +36,22 @@ export function MermaidChart({ chart }: { chart: string | undefined }) {
   // strands every diagram the editor's live preview sees mid-keystroke.
   const [svg, setSvg] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const empty = !chart || chart.trim().length === 0;
+
+  // Clearing the chart drops the old diagram, so the next one shows its
+  // source until it renders instead of the previous SVG. Adjusted during
+  // render (React's pattern for resetting state on a prop change).
+  const [wasEmpty, setWasEmpty] = useState(empty);
+  if (empty !== wasEmpty) {
+    setWasEmpty(empty);
+    if (empty) {
+      setSvg(null);
+      setFailed(true);
+    }
+  }
 
   useEffect(() => {
-    if (!chart || chart.trim().length === 0) {
-      setFailed(true);
-      return;
-    }
+    if (!chart || empty) return;
     let cancelled = false;
 
     if (!initialized) {
@@ -84,9 +94,9 @@ export function MermaidChart({ chart }: { chart: string | undefined }) {
     return () => {
       cancelled = true;
     };
-  }, [chart]);
+  }, [chart, empty]);
 
-  if (failed) {
+  if (empty || failed) {
     return (
       <pre className="my-6 overflow-x-auto rounded-xl border border-line bg-surface/40 p-4 text-xs text-ink-muted">
         {chart ?? "Unknown diagram"}

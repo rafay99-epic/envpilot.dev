@@ -82,8 +82,7 @@ interface UploadResult {
 
 /** Either the file was written, or a proposal was filed for it. */
 export type UploadOutcome =
-  | UploadResult
-  | { requested: true; requestId: Id<"changeRequests"> };
+  UploadResult | { requested: true; requestId: Id<"changeRequests"> };
 
 interface FileContentRefs {
   vaultRef: string;

@@ -65,12 +65,7 @@ function errMsg(err: unknown, fallback: string): string {
 type RequestItem = Record<string, any>;
 
 type BadgeVariant =
-  | "default"
-  | "success"
-  | "warning"
-  | "danger"
-  | "info"
-  | "purple";
+  "default" | "success" | "warning" | "danger" | "info" | "purple";
 
 const STATUS_BADGE_VARIANT: Record<FeatureRequestStatus, BadgeVariant> = {
   submitted: "default",

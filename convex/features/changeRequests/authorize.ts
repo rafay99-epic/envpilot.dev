@@ -18,18 +18,11 @@ import { isWorkspace } from "../../lib/projectKind";
 
 export type ResourceType = "variable" | "account" | "file";
 export type ChangeKind =
-  | "create"
-  | "update"
-  | "delete"
-  | "restore"
-  | "rollback"
-  | "share";
+  "create" | "update" | "delete" | "restore" | "rollback" | "share";
 
 /** The row a proposal targets. Null for a create, which has none yet. */
 export type ChangeTarget =
-  | Doc<"environmentVariables">
-  | Doc<"projectAccounts">
-  | Doc<"projectFiles">;
+  Doc<"environmentVariables"> | Doc<"projectAccounts"> | Doc<"projectFiles">;
 
 const CREATE_ACTIONS = {
   variable: "project:create_variable",

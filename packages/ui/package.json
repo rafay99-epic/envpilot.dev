@@ -21,10 +21,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "date-fns": "^4.1.0",
-    "framer-motion": "^12.35.2",
+    "date-fns": "^4.4.0",
+    "framer-motion": "^12.43.0",
     "lucide-react": "^0.577.0",
-    "mermaid": "^11"
+    "mermaid": "^11.17.2"
   },
   "peerDependencies": {
     "next": "^16",
@@ -34,11 +34,11 @@
   "devDependencies": {
     "@envpilot/eslint-config": "workspace:*",
     "@envpilot/tsconfig": "workspace:*",
-    "@types/node": "^22",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.3.1",
-    "typescript": "^5"
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.3",
+    "typescript": "^5.9.3"
   }
 }

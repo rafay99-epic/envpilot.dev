@@ -132,8 +132,7 @@ function AnalyticsPageContent() {
   const { organization } = useAuthContext();
   const [daysBack, setDaysBack] = useState<TimeRange>(30);
   const activeOrganizationId = organization?.id as
-    | Id<"organizations">
-    | undefined;
+    Id<"organizations"> | undefined;
 
   // Single unified query — no duplicate audit log fetches
   const { analytics, isLoading } = useAnalytics(activeOrganizationId, daysBack);

@@ -113,6 +113,9 @@ function ShareViewer({ params }: { params: Promise<{ token: string }> }) {
   useEffect(() => {
     const hash = window.location.hash.slice(1); // Remove #
     if (!hash) {
+      // The fragment only exists in the browser, so it cannot be read during
+      // render. Moving this to useSyncExternalStore is a separate change.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setStep("error");
       setErrorMessage(
         "Decryption key missing from URL. The link may have been truncated or modified."

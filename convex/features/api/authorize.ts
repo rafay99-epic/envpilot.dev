@@ -190,8 +190,7 @@ export const _authorizeRequest = internalMutation({
     }
 
     let project:
-      | { _id: Id<"projects">; name: string; slug: string }
-      | undefined;
+      { _id: Id<"projects">; name: string; slug: string } | undefined;
     if (args.projectSlug !== undefined) {
       const slug = args.projectSlug;
       const found = await ctx.db

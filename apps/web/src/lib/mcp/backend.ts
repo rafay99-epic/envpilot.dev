@@ -27,11 +27,7 @@ type NewDoc = Org & {
 
 type OrgProject = Org & { projectSlug: string };
 type RequestStatus =
-  | "pending"
-  | "applied"
-  | "rejected"
-  | "canceled"
-  | "expired";
+  "pending" | "applied" | "rejected" | "canceled" | "expired";
 type NewVariable = {
   key: string;
   value: string;

@@ -72,7 +72,7 @@ export function useAutoPageSize<TFooter extends HTMLElement = HTMLDivElement>({
       // Bottom padding of every wrapper between the grid and the scroll
       // viewport, so the last row doesn't sit flush against the edge.
       let gutter = 0;
-      for (let el = grid.parentElement; el && el !== scroller; ) {
+      for (let el = grid.parentElement; el && el !== scroller;) {
         gutter += Number.parseFloat(getComputedStyle(el).paddingBottom) || 0;
         el = el.parentElement;
       }

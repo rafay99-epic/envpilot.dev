@@ -15,6 +15,16 @@
 
 <!-- entry -->
 ---
+title: Updated dependencies across the platform
+version: v1.72.3
+date: 2026-12-20
+types: [improvement]
+---
+
+The web app now runs on Next.js 16.5, React 19.3 and Convex 1.52. The CLI (`1.23.3`) and VS Code extension (`1.17.3`) ship with Convex 1.52. Every other dependency is on its latest compatible release. Two small fixes ride along: the Slack and Discord options on the Integrations tab load and retry more reliably, and clearing a Mermaid diagram in a doc no longer flashes the previous one.
+
+<!-- entry -->
+---
 title: The CLI no longer refuses to pull because .env.example is committed
 version: v1.23.2
 date: 2026-12-20

@@ -11,8 +11,7 @@ export type MergeResult = {
 };
 
 export type GroupChoice =
-  | { kind: "existing"; workspaceId: Id<"projects"> }
-  | { kind: "new" };
+  { kind: "existing"; workspaceId: Id<"projects"> } | { kind: "new" };
 
 export type Placed = { group: DuplicateGroup; note: string };
 

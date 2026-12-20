@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // next dev writes AGENTS.md and CLAUDE.md into the app on every start.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   transpilePackages: ["@envpilot/ui"],
 
   env: {

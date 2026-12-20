@@ -1,15 +1,20 @@
-import { createRootRoute, Outlet } from "@tanstack/react-router";
+import {
+  createRootRoute,
+  Outlet,
+  type ErrorComponentProps,
+} from "@tanstack/react-router";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
-function RootErrorComponent({ error }: { error: Error }) {
+function RootErrorComponent({ error }: ErrorComponentProps) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas">
       <div className="flex flex-col items-center gap-4 text-center">
         <AlertTriangle className="h-12 w-12 text-warning" />
         <h1 className="text-xl font-semibold text-ink">Something went wrong</h1>
         <p className="max-w-md text-sm text-ink-subtle">
-          {error.message || "An unexpected error occurred"}
+          {(error instanceof Error && error.message) ||
+            "An unexpected error occurred"}
         </p>
         <button
           onClick={() => window.location.reload()}

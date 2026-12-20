@@ -216,8 +216,7 @@ function AuditPageContent() {
   const convex = useConvex();
   const { organization } = useAuthContext();
   const activeOrganizationId = organization?.id as
-    | Id<"organizations">
-    | undefined;
+    Id<"organizations"> | undefined;
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");

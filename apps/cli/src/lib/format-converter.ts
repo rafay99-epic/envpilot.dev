@@ -1,13 +1,7 @@
 import { parseEnvFile, stringifyEnv } from "./env-file.js";
 
 export type FormatType =
-  | "env"
-  | "json"
-  | "yaml"
-  | "docker-compose"
-  | "aws"
-  | "vercel"
-  | "netlify";
+  "env" | "json" | "yaml" | "docker-compose" | "aws" | "vercel" | "netlify";
 
 export const ALL_FORMATS: FormatType[] = [
   "env",

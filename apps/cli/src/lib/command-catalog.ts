@@ -23,11 +23,7 @@ import { doctorCommand } from "../commands/doctor.js";
 import { exportCommand } from "../commands/export.js";
 
 export type CommandCategory =
-  | "Get Started"
-  | "Sync"
-  | "Browse"
-  | "Project"
-  | "Account";
+  "Get Started" | "Sync" | "Browse" | "Project" | "Account";
 
 export interface CLICommandDefinition {
   id: string;

@@ -222,15 +222,13 @@ export function useDocShares(docId: Id<"docs"> | undefined) {
  */
 export function useHasSharedWithMe() {
   return useQuery(convexApi.features.docs.shares.hasSharedWithMe, {}) as
-    | boolean
-    | undefined;
+    boolean | undefined;
 }
 
 /** Pages other people handed to the signed-in reader. */
 export function useSharedWithMe() {
   return useQuery(convexApi.features.docs.shares.listSharedWithMe, {}) as
-    | SharedWithMeEntry[]
-    | undefined;
+    SharedWithMeEntry[] | undefined;
 }
 
 /**

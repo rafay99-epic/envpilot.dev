@@ -15,6 +15,9 @@ const blogUrl = process.env.NEXT_PUBLIC_BLOG_URL || "https://blog.envpilot.dev";
 const docsUrl = process.env.NEXT_PUBLIC_DOCS_URL || "https://docs.envpilot.dev";
 
 const nextConfig: NextConfig = {
+  // next dev writes AGENTS.md and CLAUDE.md into the app on every start;
+  // experimental.agentUpgrade below is the same for upgrade reminders.
+  agentRules: false,
   // `next build` and `next dev` share this directory, including its
   // `node_modules` symlink farm. A build run while the dev server is up
   // rewrites that farm underneath it, and the dev server then fails to
@@ -73,6 +76,7 @@ const nextConfig: NextConfig = {
   // Tree-shakes barrel exports so only used icons/components are bundled.
   // lucide-react alone can drop ~200 KB without this.
   experimental: {
+    agentUpgrade: false,
     optimizePackageImports: [
       "lucide-react",
       "framer-motion",

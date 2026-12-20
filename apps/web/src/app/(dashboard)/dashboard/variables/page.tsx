@@ -88,8 +88,7 @@ export default function VariablesPage() {
   const deleteVariable = useDeleteVariable();
   const revealSecret = useRevealSecret();
   const activeOrganizationId = organization?.id as
-    | Id<"organizations">
-    | undefined;
+    Id<"organizations"> | undefined;
   const { convexUserId } = useConvexUser(user?.id);
   // Fetch variables via Convex cursor pagination (incremental "load more").
   // `results` accumulates every loaded page; client-side filters below
