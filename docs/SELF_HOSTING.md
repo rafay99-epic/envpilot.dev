@@ -62,15 +62,18 @@ bunx convex env set ADMIN_SECRET "$(openssl rand -hex 32)"
 ### 3. Seed the platform data
 
 After the first deploy, run the idempotent seed migrations so feature gates,
-the free and pro tiers, their features and the role registry exist. In CI this runs
-automatically after every deploy (see [`ci.md`](./ci.md)); to do it by hand:
+the free and pro tiers, their features and the role registry exist. Run this
+once by hand with the deployment's deploy key (`CONVEX_DEPLOY_KEY`) set:
 
 ```bash
 for m in seed-feature-registry seed-tier-definitions seed-tier-features seed-role-registry; do
-  bunx convex run features/admin/migrations:runMigration \
-    "$(jq -cn --arg secret "$ADMIN_SECRET" --arg name "$m" '{secret:$secret,name:$name}')"
+  bunx convex run features/admin/migrations:run "$(jq -cn --arg name "$m" '{name:$name}')"
 done
 ```
+
+CI reruns the feature-registry, tier-features and role-registry seeds after
+every deploy (see [`ci.md`](./ci.md)). It does not create tier definitions,
+so run the loop above once on a new deployment.
 
 ### 4. Configure WorkOS
 
