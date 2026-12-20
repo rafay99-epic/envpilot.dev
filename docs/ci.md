@@ -37,7 +37,7 @@ every pattern, so a `!x/**` entry would match every file outside `x`.
 
 | Changed path                                       | Surface(s)                                      |
 | -------------------------------------------------- | ----------------------------------------------- |
-| `convex/`                                          | convex                                          |
+| `convex/`                                          | convex; also checks web, admin, cli             |
 | `apps/web`, `apps/blog`, `apps/docs`, `apps/admin` | web / blog / docs / admin                       |
 | `apps/cli`, `apps/vscode-extension`                | cli / extension                                 |
 | `apps/jetbrains-plugin`                            | jetbrains                                       |
