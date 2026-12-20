@@ -1,4 +1,8 @@
 import { NextResponse } from "next/server";
+import {
+  ENVIRONMENT_LIST_TEXT,
+  isValidEnvironment,
+} from "@convex/lib/environments";
 import { ConvexHttpClient } from "convex/browser";
 import * as Sentry from "@sentry/nextjs";
 import { z } from "zod";
@@ -8,6 +12,7 @@ import {
   getBearerToken,
   getConvexUrl,
   mapPublicApiError,
+  parseMetadataOnly,
 } from "@/lib/public-api";
 
 type RouteParams = { params: Promise<{ slug: string }> };
@@ -46,9 +51,7 @@ export async function GET(request: Request, { params }: RouteParams) {
   const { searchParams } = new URL(request.url);
   const parsed = querySchema.safeParse({
     environment: searchParams.get("environment") ?? undefined,
-    metadataOnly: searchParams.has("metadata_only")
-      ? searchParams.get("metadata_only") === "true"
-      : undefined,
+    metadataOnly: parseMetadataOnly(searchParams),
   });
   if (!parsed.success) {
     return NextResponse.json(
@@ -57,6 +60,16 @@ export async function GET(request: Request, { params }: RouteParams) {
     );
   }
   const { environment, metadataOnly } = parsed.data;
+
+  if (environment && !isValidEnvironment(environment)) {
+    return NextResponse.json(
+      {
+        error: `Unknown environment "${environment}". Valid environments: ${ENVIRONMENT_LIST_TEXT}.`,
+        code: "UNKNOWN_ENVIRONMENT",
+      },
+      { status: 400, headers }
+    );
+  }
 
   const convexUrl = getConvexUrl();
   if (!convexUrl) {

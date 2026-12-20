@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
+import {
+  ENVIRONMENT_LIST_TEXT,
+  isValidEnvironment,
+} from "@convex/lib/environments";
 import { ConvexHttpClient } from "convex/browser";
 import * as Sentry from "@sentry/nextjs";
 import { api } from "@convex/_generated/api";
 import { reportApiError } from "@/lib/api-errors";
+import { getBearerToken } from "@/lib/public-api";
 import { sanitizeConvexError } from "@/lib/error-messages";
 
 /**
@@ -19,10 +24,8 @@ import { sanitizeConvexError } from "@/lib/error-messages";
  * redirect this route to the WorkOS sign-in page.
  */
 export async function GET(request: Request) {
-  const authorization = request.headers.get("authorization") ?? "";
-  const token = authorization.startsWith("Bearer ")
-    ? authorization.slice("Bearer ".length).trim()
-    : "";
+  // Shared helper: the scheme is matched case insensitively, per RFC 7235.
+  const token = getBearerToken(request);
 
   if (!token) {
     return NextResponse.json(
@@ -36,6 +39,18 @@ export async function GET(request: Request) {
   if (!environment) {
     return NextResponse.json(
       { error: "Missing required query param: environment" },
+      { status: 400 }
+    );
+  }
+  // An unknown name resolved to zero rows and answered 200 with an empty
+  // variables array, so the Action reported "pulled 0 variables" and the
+  // deploy continued with nothing set.
+  if (!isValidEnvironment(environment)) {
+    return NextResponse.json(
+      {
+        error: `Unknown environment "${environment}". Valid environments: ${ENVIRONMENT_LIST_TEXT}.`,
+        code: "UNKNOWN_ENVIRONMENT",
+      },
       { status: 400 }
     );
   }
@@ -111,6 +126,14 @@ export async function GET(request: Request) {
         },
         { status: 503 }
       );
+    }
+    if (/has no stored value/i.test(message)) {
+      Sentry.captureException(error, {
+        tags: { source: "cicd-pull", failure: "missing-value" },
+        extra: { environment },
+      });
+      // Names the key (never a value) so CI says what to re-save.
+      return NextResponse.json({ error: message }, { status: 422 });
     }
     if (/refusing a partial pull/i.test(message)) {
       Sentry.captureException(error, {
