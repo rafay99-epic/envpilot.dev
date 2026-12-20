@@ -270,6 +270,7 @@ export function VariableForm({
       {createsShared && (
         <SharedCreateNote
           offered={showRotation || availableTags !== undefined}
+          rotationOffered={showRotation}
           data={formData}
         />
       )}
@@ -361,15 +362,21 @@ function sharedCreateLabel(reach: Reach, count: number): string {
  */
 function SharedCreateNote({
   offered,
+  rotationOffered,
   data,
 }: {
   /** Whether this form shows tags or rotation at all. */
   offered: boolean;
+  /** The org's secret_rotation gate: only then can a schedule be set later. */
+  rotationOffered: boolean;
   data: Pick<VariableFormData, "tagIds" | "rotationFrequencyDays">;
 }) {
   if (!offered) return null;
   const picked =
     (data.tagIds?.length ?? 0) > 0 || (data.rotationFrequencyDays ?? 0) > 0;
+  const later = rotationOffered
+    ? " Set a schedule afterwards from its edit drawer."
+    : "";
   return (
     <p
       className={
@@ -379,8 +386,8 @@ function SharedCreateNote({
       }
     >
       {picked
-        ? "The tags and rotation schedule you picked are not saved with a shared variable. Set a schedule afterwards from its edit drawer."
-        : "A shared variable is created without tags or a rotation schedule. Set a schedule afterwards from its edit drawer."}
+        ? `The tags and rotation schedule you picked are not saved with a shared variable.${later}`
+        : `A shared variable is created without tags or a rotation schedule.${later}`}
     </p>
   );
 }
