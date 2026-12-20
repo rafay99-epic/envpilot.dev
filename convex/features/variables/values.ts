@@ -1100,6 +1100,14 @@ export const updateWithValue = action({
     if (!variable) {
       throw new Error("Variable not found");
     }
+    // A stale edit is refused before anything is minted, and only after the
+    // caller is authorized (the refusal names the key).
+    if (args.expectedVersion !== undefined) {
+      await ctx.runQuery(
+        internal.features.variables.queries._assertEditableAt,
+        { variableId: args.variableId, expectedVersion: args.expectedVersion }
+      );
+    }
     const project = await ctx.runQuery(
       internal.features.projects.queries._getById,
       {

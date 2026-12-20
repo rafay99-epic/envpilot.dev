@@ -4,7 +4,10 @@ import { query, internalQuery, type QueryCtx } from "../../_generated/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import { requireAuthedUser } from "../../lib/identity";
 import { checkBooleanFeature } from "../featureRegistry/gates";
-import { authorizeVariableAccess } from "../../lib/authHelpers";
+import {
+  authorizeVariableAccess,
+  requireVariableAccess,
+} from "../../lib/authHelpers";
 import { PURGE_RETENTION_DAYS } from "../vault/gc";
 import {
   resolveEffectiveVariables,
@@ -13,6 +16,7 @@ import {
 import {
   activeProjectsQuery,
   findSharedHolder,
+  isSharedHolder,
   isWorkspace,
   reaches,
 } from "../../lib/projectKind";
@@ -35,6 +39,7 @@ import {
   profileToLegacyProjectRole,
 } from "../../lib/authz";
 import {
+  assertUnchangedSince,
   buildActiveGrantMap,
   mapVariableRow,
   resolveProjectAccessContext,
@@ -1343,6 +1348,42 @@ export const _sharedForPush = internalQuery({
       out.push({ key: row.key, vaultRef: row.vaultRef });
     }
     return out;
+  },
+});
+
+/**
+ * The version check of an edit, run by an action BEFORE it mints a vault
+ * object so a stale write never orphans a secret. It authorizes first, with
+ * the same checks updateCore makes (write access, and for a shared row the
+ * update right in every project it reaches), so the refusal that names the
+ * key only ever reaches someone allowed to edit it. updateCore repeats the
+ * comparison inside its transaction as the race guard.
+ */
+export const _assertEditableAt = internalQuery({
+  args: {
+    variableId: v.id("environmentVariables"),
+    expectedVersion: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const actor = await requireAuthedUser(ctx);
+    const variable = await ctx.db.get(args.variableId);
+    const project = variable ? await ctx.db.get(variable.projectId) : null;
+    if (!variable || variable.deletedAt !== undefined || !project) {
+      throw new ConvexError("Variable not found");
+    }
+    await requireVariableAccess(ctx, actor._id, variable, "write", project);
+    if (isSharedHolder(project)) {
+      await assertRowCapability(
+        ctx,
+        actor._id,
+        project,
+        variable.appliesTo,
+        "project.variables.update"
+      );
+    }
+    assertUnchangedSince(variable.key, variable.version, args.expectedVersion);
+    return null;
   },
 });
 
