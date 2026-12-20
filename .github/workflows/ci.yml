@@ -315,7 +315,8 @@ jobs:
       #
       # convex/ is not a workspace package, so turbo never sees a change
       # there. The apps that import it (web, admin, cli) are added by hand
-      # when it changed; keep this list in sync with their turbo.json inputs.
+      # when it changed. web and admin also list it in their turbo.json inputs
+      # so cached builds see it; cli only imports it from a test.
       - name: Build, lint, typecheck, test (turbo, changed packages)
         env:
           EVENT: ${{ github.event_name }}
@@ -592,12 +593,14 @@ jobs:
           distribution: zulu
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
-      # Compile, test, ktlint, detekt. No verifyPlugin: it downloads every IDE
-      # in `pluginVerification` on each run. deploy-jetbrains.yml verifies
-      # before it publishes, so an incompatibility still blocks the release.
+      # Compile, test, ktlint, detekt, and buildPlugin for the zip the release
+      # attaches (`build` alone does not produce it). No verifyPlugin: it
+      # downloads every IDE in `pluginVerification` on each run.
+      # deploy-jetbrains.yml verifies before it publishes, so an
+      # incompatibility still blocks the release.
       - name: Build plugin
         working-directory: apps/jetbrains-plugin
-        run: ./gradlew build
+        run: ./gradlew build buildPlugin
       - name: Verify build-time values are embedded in the jar
         working-directory: apps/jetbrains-plugin
         run: |
