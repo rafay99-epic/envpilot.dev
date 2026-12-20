@@ -553,6 +553,8 @@ export const protectedEnvironmentsForWrite = internalQuery({
     accountId: v.optional(v.id("projectAccounts")),
     fileId: v.optional(v.id("projectFiles")),
     environments: v.optional(v.array(v.string())),
+    /** Shared rows: a reach the write moves to. */
+    reach: v.optional(v.union(v.literal("all"), v.array(v.id("projects")))),
   },
   returns: v.array(v.string()),
   handler: async (ctx, args) => {
@@ -560,12 +562,16 @@ export const protectedEnvironmentsForWrite = internalQuery({
     if (!project || project.deletedAt) return [];
     const targetId = args.variableId ?? args.accountId ?? args.fileId;
     const target = targetId ? await ctx.db.get(targetId) : null;
-    // A shared row is protected across every project it reaches.
+    // A shared row is protected across every project it reaches, before
+    // and after the write.
+    const reaches =
+      target && "key" in target ? [reachOf(target.appliesTo)] : [];
+    if (args.reach !== undefined) reaches.push(args.reach);
     return protectedEnvironmentsFor(
       ctx,
       project,
       touchedEnvironments(target?.environments, args.environments),
-      target && "key" in target ? [reachOf(target.appliesTo)] : undefined
+      reaches.length > 0 ? reaches : undefined
     );
   },
 });

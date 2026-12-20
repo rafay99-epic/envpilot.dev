@@ -605,6 +605,7 @@ async function storedHash(
 
 export type SharedRowForProject = {
   holderId: Id<"projects">;
+  organizationId: Id<"organizations">;
   key: string;
   environments: string[];
   description?: string;
@@ -662,6 +663,7 @@ export const _sharedRowFor = internalQuery({
     );
     return {
       holderId: holder._id,
+      organizationId: holder.organizationId,
       key: row.key,
       environments: row.environments,
       description: row.description,

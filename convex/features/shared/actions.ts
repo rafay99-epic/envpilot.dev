@@ -1,4 +1,4 @@
-import { v, ConvexError } from "convex/values";
+import { v, ConvexError, type Infer } from "convex/values";
 import { action, type ActionCtx } from "../../_generated/server";
 import { api, internal } from "../../_generated/api";
 import type { Id } from "../../_generated/dataModel";
@@ -356,6 +356,92 @@ export const makeShared = action({
 });
 
 /**
+ * Scope "all": one write to the shared row covering value, environments,
+ * description, sensitivity, rotation AND reach. When any project it reaches
+ * before or after protects a touched environment, all of it becomes ONE
+ * change request (a second request for the reach alone would be deduped
+ * against the first and lost). Checks run in the mutation; a refused write
+ * deletes the secret minted for it.
+ */
+async function updateShared(
+  ctx: ActionCtx,
+  row: SharedRowForProject,
+  args: {
+    variableId: Id<"environmentVariables">;
+    value?: string;
+    environments?: string[];
+    description?: string;
+    isSensitive?: boolean;
+    reach?: Infer<typeof reachValidator>;
+  },
+  rotation: number | undefined
+): Promise<WriteResult> {
+  const reach = args.reach === undefined ? undefined : toReach(args.reach);
+  const protectedEnvs: string[] = await ctx.runQuery(
+    internal.features.changeRequests.queries.protectedEnvironmentsForWrite,
+    {
+      projectId: row.holderId,
+      variableId: args.variableId,
+      environments: args.environments,
+      reach,
+    }
+  );
+  const vaultRef =
+    args.value === undefined
+      ? undefined
+      : (
+          await ctx.runAction(internal.features.vault.vault.createSecret, {
+            name: row.key,
+            value: args.value,
+            organizationId: row.organizationId,
+            projectId: row.holderId,
+          })
+        ).id;
+  try {
+    if (protectedEnvs.length > 0) {
+      const requestId: Id<"changeRequests"> = await ctx.runMutation(
+        internal.features.changeRequests.mutations.createStaged,
+        {
+          projectId: row.holderId,
+          resourceType: "variable",
+          kind: "update",
+          targetId: args.variableId,
+          environments: args.environments ?? row.environments,
+          payload: JSON.stringify({
+            description: args.description,
+            environments: args.environments,
+            isSensitive: args.isSensitive,
+            rotationFrequencyDays: rotation,
+            reach,
+          }),
+          vaultRef,
+          label: row.key,
+          source: "web",
+        }
+      );
+      return { requested: true, requestId };
+    }
+    await ctx.runMutation(internal.features.shared.mutations._update, {
+      variableId: args.variableId,
+      vaultRef,
+      environments: args.environments,
+      description: args.description,
+      isSensitive: args.isSensitive,
+      rotationFrequencyDays: rotation,
+      reach: args.reach,
+    });
+    return { variableId: args.variableId };
+  } catch (error) {
+    if (vaultRef !== undefined) {
+      await ctx
+        .runAction(internal.features.vault.vault.deleteSecret, { vaultRef })
+        .catch(() => {});
+    }
+    throw error;
+  }
+}
+
+/**
  * Edit a shared variable from one project. `scope: "all"` edits the shared
  * row for every project it reaches. `scope: "this"` writes an own value in
  * `viaProjectId` (creating the override, or updating the existing one) and
@@ -372,6 +458,8 @@ export const update = action({
     isSensitive: v.optional(v.boolean()),
     /** Days between rotations; null clears it; absent leaves it as is. */
     rotationFrequencyDays: v.optional(v.union(v.number(), v.null())),
+    /** Scope "all" only: move the row to these projects in the same write. */
+    reach: v.optional(reachValidator),
     scope: v.union(v.literal("all"), v.literal("this")),
   },
   returns: writeResult,
@@ -385,20 +473,9 @@ export const update = action({
     const rotation =
       args.rotationFrequencyDays === null ? 0 : args.rotationFrequencyDays;
 
-    if (args.scope === "all") {
-      const result = await ctx.runAction(
-        api.features.variables.values.updateWithValue,
-        {
-          variableId: args.variableId,
-          value: args.value,
-          environments: args.environments,
-          description: args.description,
-          isSensitive: args.isSensitive,
-          rotationFrequencyDays: rotation,
-          source: "web",
-        }
-      );
-      return "requested" in result ? result : { variableId: result._id };
+    if (args.scope === "all") return updateShared(ctx, row, args, rotation);
+    if (args.reach !== undefined) {
+      throw new ConvexError("Only an edit for every project changes the list.");
     }
 
     if (row.ownVariableId !== null) {
