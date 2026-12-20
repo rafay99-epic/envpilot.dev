@@ -8,7 +8,11 @@ import {
 } from "@convex/features/variables/resolve";
 import { findEnvironmentConflicts } from "@convex/features/variables/helpers";
 import { pickSurvivors } from "@convex/features/shared/consolidate";
-import { copiesToTrash, verdicts } from "@convex/features/shared/actions";
+import {
+  clashLines,
+  copiesToTrash,
+  verdicts,
+} from "@convex/features/shared/actions";
 import type { Clash, SharePlan } from "@convex/features/shared/queries";
 import {
   variableAccessFor,
@@ -346,5 +350,58 @@ describe("variableAccessFor (preloaded caller, no reads per row)", () => {
   it("caps an unassigned grant holder at read", () => {
     expect(variableAccessFor(caller([], [], "write"), row, [P1])).toBe("read");
     expect(variableAccessFor(caller([], []), row, [P1])).toBeNull();
+  });
+});
+
+describe("clashLines (the preview matches what the write would do)", () => {
+  const P2 = "p2" as Id<"projects">;
+  const line = (id: string, extra: Partial<Clash> = {}): Clash => ({
+    projectId: P2,
+    name: "p2",
+    variableId: id as Id<"environmentVariables">,
+    environments: ["production"],
+    value: { vaultRef: `ref-${id}`, hash: null },
+    canDelete: true,
+    ...extra,
+  });
+  const environments = ["production"];
+
+  it("offers replacing a readable, deletable copy inside the shared environments", () => {
+    const clash = line("a");
+    expect(
+      clashLines(
+        { clashes: [clash], environments },
+        new Map([[clash.variableId, "different" as const]])
+      )
+    ).toEqual([
+      { projectId: P2, name: "p2", verdict: "different", canReplace: true },
+    ]);
+  });
+
+  it("does not offer it when the caller cannot delete there or the copy spans more", () => {
+    const locked = line("b", { canDelete: false });
+    const wider = line("c", { environments: ["staging", "production"] });
+    expect(
+      clashLines({ clashes: [locked], environments }, new Map())[0].canReplace
+    ).toBe(false);
+    expect(
+      clashLines({ clashes: [wider], environments }, new Map())[0].canReplace
+    ).toBe(false);
+  });
+
+  it("folds a project's rows into one line: different wins, all must be replaceable", () => {
+    const same = line("d");
+    const locked = line("e", { canDelete: false });
+    expect(
+      clashLines(
+        { clashes: [same, locked], environments },
+        new Map([
+          [same.variableId, "same" as const],
+          [locked.variableId, "different" as const],
+        ])
+      )
+    ).toEqual([
+      { projectId: P2, name: "p2", verdict: "different", canReplace: false },
+    ]);
   });
 });

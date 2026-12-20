@@ -140,14 +140,10 @@ export const checkClashes = action({
       projectId: v.id("projects"),
       name: v.string(),
       verdict: v.union(v.literal("same"), v.literal("different")),
+      canReplace: v.boolean(),
     })
   ),
-  handler: async (
-    ctx,
-    args
-  ): Promise<
-    { projectId: Id<"projects">; name: string; verdict: Verdict }[]
-  > => {
+  handler: async (ctx, args): Promise<ClashLine[]> => {
     const plan: SharePlan = await ctx.runQuery(
       internal.features.shared.queries._plan,
       {
@@ -159,25 +155,45 @@ export const checkClashes = action({
         variableId: args.variableId,
       }
     );
-    const byVariable = await verdicts(ctx, plan, args.value);
-    // One line per project: "different" wins when it holds several rows.
-    const byProject = new Map<
-      Id<"projects">,
-      { projectId: Id<"projects">; name: string; verdict: Verdict }
-    >();
-    for (const clash of plan.clashes) {
-      const verdict = byVariable.get(clash.variableId) ?? "different";
-      const seen = byProject.get(clash.projectId);
-      if (seen && seen.verdict === "different") continue;
-      byProject.set(clash.projectId, {
-        projectId: clash.projectId,
-        name: clash.name,
-        verdict,
-      });
-    }
-    return [...byProject.values()];
+    return clashLines(plan, await verdicts(ctx, plan, args.value));
   },
 });
+
+type ClashLine = {
+  projectId: Id<"projects">;
+  name: string;
+  verdict: Verdict;
+  canReplace: boolean;
+};
+
+/**
+ * One preview line per project. "different" wins when a project holds
+ * several rows. `canReplace` says whether a write naming the project in
+ * replaceTheirs would go through: the same rule copiesToTrash and the
+ * plan's preflight apply (readable, deletable by the caller, inside the
+ * shared environments), decided from permissions only, never from values.
+ */
+export function clashLines(
+  plan: Pick<SharePlan, "clashes" | "environments">,
+  byVariable: Map<Id<"environmentVariables">, Verdict>
+): ClashLine[] {
+  const byProject = new Map<Id<"projects">, ClashLine>();
+  for (const clash of plan.clashes) {
+    const verdict = byVariable.get(clash.variableId) ?? "different";
+    const replaceable =
+      clash.value !== null &&
+      clash.canDelete &&
+      replaceableEnvironments(clash, plan.environments);
+    const seen = byProject.get(clash.projectId);
+    byProject.set(clash.projectId, {
+      projectId: clash.projectId,
+      name: clash.name,
+      verdict: seen?.verdict === "different" ? "different" : verdict,
+      canReplace: (seen?.canReplace ?? true) && replaceable,
+    });
+  }
+  return [...byProject.values()];
+}
 
 /** Create a variable shared by several projects (or all of them). */
 export const create = action({
