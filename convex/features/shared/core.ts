@@ -30,11 +30,13 @@ import { checkSharedLimit } from "../variables/mutations";
  * reaches, these ones included. Each copy still needs the delete right in
  * its own project.
  *
- * The ids come from a plan (or a stored proposal), so each is re-validated:
- * a live project of the same organization that the shared row reaches, the
- * same key, and nothing outside the shared environments. On the approval
- * path (`unchangedSince`), a copy edited after the proposal was filed is
- * kept as that project's own value instead of being thrown away.
+ * The ids come from a plan (or a stored proposal), so each is re-validated.
+ * An id outside the organization or not an own row is refused outright: no
+ * honest plan produces one. A copy that merely changed since the plan (its
+ * project left or dropped out of the reach, its key or environments moved,
+ * or it was edited) is, on the approval path (`approval`), kept as that
+ * project's own value and audited, since project-wins already handles it;
+ * on the direct path the caller is told to try again instead.
  */
 export async function trashOwnCopies(
   ctx: MutationCtx,
@@ -47,29 +49,51 @@ export async function trashOwnCopies(
       appliesTo: readonly Id<"projects">[] | undefined;
       environments: readonly string[];
     };
-    unchangedSince?: number;
+    approval?: { requestId: Id<"changeRequests">; filedAt: number };
   }
 ): Promise<void> {
   for (const id of args.ids) {
     const row = await ctx.db.get(id);
     if (!row || row.deletedAt !== undefined) continue;
-    if (
-      args.unchangedSince !== undefined &&
-      row.updatedAt > args.unchangedSince
-    ) {
-      continue;
-    }
     const project = await ctx.db.get(row.projectId);
     if (
       !project ||
-      project.deletedAt !== undefined ||
       isWorkspace(project) ||
-      project.organizationId !== args.shared.organizationId ||
+      project.organizationId !== args.shared.organizationId
+    ) {
+      throw new ConvexError(
+        `"${args.key}" is not a copy this write can replace.`
+      );
+    }
+    const stale =
+      project.deletedAt !== undefined ||
       !reaches(args.shared.appliesTo, project._id) ||
       row.key !== args.key ||
-      !row.environments.every((env) => args.shared.environments.includes(env))
-    ) {
-      throw new ConvexError(`"${args.key}" changed while sharing. Try again.`);
+      !row.environments.every((env) =>
+        args.shared.environments.includes(env)
+      ) ||
+      (args.approval !== undefined && row.updatedAt > args.approval.filedAt);
+    if (stale) {
+      if (args.approval === undefined) {
+        throw new ConvexError(
+          `"${args.key}" changed while sharing. Try again.`
+        );
+      }
+      await createAuditLog(ctx, {
+        organizationId: project.organizationId,
+        projectId: project._id,
+        variableId: row._id,
+        userId: args.actorId,
+        action: "change.applied",
+        details: {
+          requestId: args.approval.requestId,
+          key: row.key,
+          keptOwnValue: true,
+          reason: "changed after the request was filed",
+        },
+        resourceType: "variable",
+      });
+      continue;
     }
     try {
       await assertProjectCapability(
@@ -271,7 +295,9 @@ export async function adoptIntoHolderCore(
       appliesTo,
       environments: survivor.environments,
     },
-    unchangedSince: request?.createdAt,
+    approval: request
+      ? { requestId: request._id, filedAt: request.createdAt }
+      : undefined,
   });
 
   const now = Date.now();

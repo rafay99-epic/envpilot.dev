@@ -276,8 +276,8 @@ async function applyVariableChange(
             appliesTo,
             environments,
           },
-          // A copy edited while the proposal waited is kept, not lost.
-          unchangedSince: request.createdAt,
+          // A copy that changed while the proposal waited is kept, not lost.
+          approval: { requestId: request._id, filedAt: request.createdAt },
         });
       }
       return variableId;
