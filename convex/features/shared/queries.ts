@@ -223,6 +223,7 @@ export const forProject = query({
         isSensitive: row.isSensitive,
         version: row.version,
         updatedAt: row.updatedAt,
+        rotationFrequencyDays: row.rotationFrequencyDays ?? null,
         // Only for callers who may reveal it. The web's paginated list reads
         // own rows only, so this is the shared row's only ref.
         ...(canReveal ? { vaultRef: row.vaultRef } : {}),
@@ -563,6 +564,7 @@ export type SharedRowForProject = {
   ownVariableId: Id<"environmentVariables"> | null;
   /** May the caller read the shared value through this project? */
   canReveal: boolean;
+  rotationFrequencyDays?: number;
 };
 
 /** A shared row as seen through one project it reaches, for edits. */
@@ -616,6 +618,7 @@ export const _sharedRowFor = internalQuery({
       isSensitive: row.isSensitive,
       vaultRef: row.vaultRef,
       ownVariableId: own?._id ?? null,
+      rotationFrequencyDays: row.rotationFrequencyDays,
       canReveal:
         (await getVariableAccessIn(ctx, actor._id, row, resolved.project)) !==
         null,

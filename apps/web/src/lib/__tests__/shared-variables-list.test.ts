@@ -42,6 +42,7 @@ function shared(id: string, key: string, environments: string[]): SharedRow {
     isSensitive: false,
     version: 2,
     updatedAt: 5,
+    rotationFrequencyDays: null,
     vaultRef: `ref-${id}`,
     canReveal: true,
     reach: [A, B],

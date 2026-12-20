@@ -354,6 +354,8 @@ export const update = action({
     environments: v.optional(v.array(v.string())),
     description: v.optional(v.string()),
     isSensitive: v.optional(v.boolean()),
+    /** Days between rotations; null clears it; absent leaves it as is. */
+    rotationFrequencyDays: v.optional(v.union(v.number(), v.null())),
     scope: v.union(v.literal("all"), v.literal("this")),
   },
   returns: writeResult,
@@ -362,6 +364,10 @@ export const update = action({
       internal.features.shared.queries._sharedRowFor,
       { variableId: args.variableId, projectId: args.viaProjectId }
     );
+    // The variable cores take 0 to clear a schedule; their rotation gate and
+    // limit apply exactly as on any variable edit.
+    const rotation =
+      args.rotationFrequencyDays === null ? 0 : args.rotationFrequencyDays;
 
     if (args.scope === "all") {
       const result = await ctx.runAction(
@@ -372,6 +378,7 @@ export const update = action({
           environments: args.environments,
           description: args.description,
           isSensitive: args.isSensitive,
+          rotationFrequencyDays: rotation,
           source: "web",
         }
       );
@@ -387,6 +394,7 @@ export const update = action({
           environments: args.environments,
           description: args.description,
           isSensitive: args.isSensitive,
+          rotationFrequencyDays: rotation,
           source: "web",
         }
       );
@@ -415,6 +423,11 @@ export const update = action({
         environments: args.environments ?? row.environments,
         description: args.description ?? row.description,
         isSensitive: args.isSensitive ?? row.isSensitive,
+        // A new own value starts on the shared schedule unless told otherwise.
+        rotationFrequencyDays:
+          args.rotationFrequencyDays === null
+            ? undefined
+            : (args.rotationFrequencyDays ?? row.rotationFrequencyDays),
         source: "web",
       }
     );
