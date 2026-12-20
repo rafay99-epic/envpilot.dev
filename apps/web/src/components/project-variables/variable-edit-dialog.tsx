@@ -16,7 +16,7 @@ import {
 import { useUpdateVariable } from "@/hooks/queries";
 import { sanitizeConvexError } from "@/lib/error-messages";
 import { createLogger } from "@/lib/logger";
-import { isSharedReach, toReachArg } from "@/lib/shared-variables";
+import { isSharedReach, sameMembers, toReachArg } from "@/lib/shared-variables";
 import type { Variable } from "./types";
 
 const log = createLogger("app/dashboard/project-detail");
@@ -60,7 +60,14 @@ export function VariableEditDialog({
     variableId: Id<"environmentVariables">,
     data: VariableFormData
   ) => {
-    if (!projectId) return;
+    if (!projectId || !variable) return;
+    const sharing = data.reach !== undefined && isSharedReach(data.reach);
+    // Turning on more projects alone is a share, not an edit: skip the
+    // update so a protected environment files one share request for it.
+    if (sharing && !editsFields(variable, data)) {
+      await shareAfterSave(variableId, data);
+      return;
+    }
     try {
       const result = await updateVariable.mutateAsync({
         variableId,
@@ -77,10 +84,18 @@ export function VariableEditDialog({
       });
 
       if (result.requested) {
-        toast.success("Sent for approval.");
+        // Sharing a row with a pending change would apply that change to
+        // the shared value, so the share waits for the approval.
+        if (sharing) {
+          toast.warning(
+            "The edit was sent for approval, so it was not shared yet. Turn on the other projects again once it is applied."
+          );
+        } else {
+          toast.success("Sent for approval.");
+        }
         return;
       }
-      if (data.reach && isSharedReach(data.reach)) {
+      if (sharing) {
         await shareAfterSave(variableId, data);
         return;
       }
@@ -114,13 +129,11 @@ export function VariableEditDialog({
         keepTheirs: data.keepTheirs ?? [],
       });
       toast.success(
-        "requested" in result
-          ? "Saved. Sharing it was sent for approval."
-          : "Saved and shared."
+        "requested" in result ? "Sharing it was sent for approval." : "Shared."
       );
     } catch (err) {
-      // The edit itself landed; only the share was refused.
-      toast.error(`Saved, but not shared: ${sanitizeConvexError(err)}`);
+      // Any edit already landed; only the share was refused.
+      toast.error(`Not shared: ${sanitizeConvexError(err)}`);
     }
   };
 
@@ -160,5 +173,15 @@ export function VariableEditDialog({
           : undefined
       }
     />
+  );
+}
+
+/** Whether the drawer changes anything besides the projects it reaches. */
+function editsFields(variable: Variable, data: VariableFormData): boolean {
+  return (
+    data.value !== "" ||
+    data.description !== (variable.description ?? "") ||
+    data.isSensitive !== variable.isSensitive ||
+    !sameMembers(data.environments, variable.environments)
   );
 }

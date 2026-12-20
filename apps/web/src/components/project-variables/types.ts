@@ -19,8 +19,10 @@ export interface Variable {
   tagIds?: string[];
   /** Set on a shared row (it lives on the org's shared holder). */
   shared?: SharedRow;
-  /** Set on this project's own value for a shared key. */
-  overrides?: SharedRow;
+  /** On a shared row: environments this project's own rows for the key cover. */
+  ownEnvironments?: string[];
+  /** On this project's own value: every shared row it shadows (never empty). */
+  overrides?: SharedRow[];
 }
 
 export interface VersionRecord {

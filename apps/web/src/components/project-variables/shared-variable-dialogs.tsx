@@ -22,7 +22,9 @@ import {
   sanitizeConvexError,
 } from "@/lib/error-messages";
 import {
+  ownValueEnvironments,
   reachWithout,
+  revertProposal,
   sameMembers,
   sharedDeleteOptions,
   sameReach,
@@ -130,21 +132,28 @@ export function SharedVariableEditDialog({
     }
 
     try {
+      let requested = false;
       if (fieldsChanged || scope === "this") {
         const result = await update({
           variableId: row.variableId,
           viaProjectId: projectId,
           value: data.value || undefined,
-          environments: data.environments,
+          environments:
+            scope === "this"
+              ? ownValueEnvironments(
+                  data.environments,
+                  row.environments,
+                  variable?.ownEnvironments ?? []
+                )
+              : data.environments,
           description: data.description,
           isSensitive: data.isSensitive,
           scope,
         });
-        if ("requested" in result) {
-          toast.success("Sent for approval.");
-          return;
-        }
+        requested = "requested" in result;
       }
+      // A protected field edit is filed for approval; the project change
+      // still goes ahead (or is proposed) on its own.
       if (reachChanged) {
         await setReach({
           variableId: row.variableId,
@@ -152,11 +161,15 @@ export function SharedVariableEditDialog({
         });
       }
       toast.success(
-        scope === "this"
-          ? `${projectName} now has its own value.`
-          : reach === "all"
-            ? "Updated in every project."
-            : `Updated in ${reach.length} projects.`
+        requested
+          ? reachChanged
+            ? "Projects updated. The value change was sent for approval."
+            : "Sent for approval."
+          : scope === "this"
+            ? `${projectName} now has its own value.`
+            : reach === "all"
+              ? "Updated in every project."
+              : `Updated in ${reach.length} projects.`
       );
     } catch (error) {
       if (proposeOnProtected(error, row, { kind: "update", reach })) return;
@@ -226,6 +239,78 @@ export function SharedVariableEditDialog({
 }
 
 /**
+ * State and write behind the shared delete modal. Only the choices the
+ * caller's rights allow are offered; removing the last project is a delete.
+ */
+function useSharedDelete(
+  row: SharedRow | null,
+  projectId: Id<"projects"> | undefined,
+  projectName: string,
+  onClose: () => void
+) {
+  const { remove, removeFromProject } = useSharedActions();
+  const proposeOnProtected = useProposeOnProtected(row ? projectId : undefined);
+  const [pickedEverywhere, setEverywhere] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [isWorking, setIsWorking] = useState(false);
+
+  const close = () => {
+    setEverywhere(false);
+    setTyped("");
+    onClose();
+  };
+
+  const options =
+    row && projectId
+      ? sharedDeleteOptions(row, projectId)
+      : { removeHere: false, deleteAll: false };
+  const everywhere =
+    options.deleteAll && (pickedEverywhere || !options.removeHere);
+  const ready = !everywhere || typed === row?.key;
+
+  const confirm = async () => {
+    if (!row || !projectId || !ready) return;
+    setIsWorking(true);
+    const remaining = reachWithout(row, projectId);
+    try {
+      if (everywhere) {
+        await remove({ variableId: row.variableId });
+        toast.success(
+          `${row.key} deleted from ${row.reachedProjects.length} projects.`
+        );
+      } else {
+        await removeFromProject({ variableId: row.variableId, projectId });
+        toast.success(`${row.key} removed from ${projectName}.`);
+      }
+      close();
+    } catch (error) {
+      const proposed = proposeOnProtected(
+        error,
+        row,
+        everywhere || remaining.length === 0
+          ? { kind: "delete" }
+          : { kind: "update", reach: remaining }
+      );
+      if (proposed) close();
+      else toast.error(sanitizeConvexError(error));
+    }
+    setIsWorking(false);
+  };
+
+  return {
+    options,
+    everywhere,
+    setEverywhere,
+    typed,
+    setTyped,
+    ready,
+    isWorking,
+    close,
+    confirm,
+  };
+}
+
+/**
  * Delete for a shared row: remove it from this project only (default) or
  * delete it from every project it reaches, which asks for the key.
  */
@@ -241,66 +326,18 @@ export function SharedVariableDeleteDialog({
   projectName: string;
 }) {
   const row = variable?.shared ?? null;
-  const { remove, removeFromProject } = useSharedActions();
-  const proposeOnProtected = useProposeOnProtected(row ? projectId : undefined);
-  const [pickedEverywhere, setEverywhere] = useState(false);
-  const [typed, setTyped] = useState("");
-  const [isWorking, setIsWorking] = useState(false);
-  const fieldId = useId();
-
-  const close = () => {
-    setEverywhere(false);
-    setTyped("");
-    onClose();
-  };
-
+  const state = useSharedDelete(row, projectId, projectName, onClose);
   if (!row || !projectId) return null;
 
   const count = row.reachedProjects.length;
-  const others = row.reachedProjects
-    .filter((project) => project._id !== projectId)
-    .map((project) => project.name);
-  const options = sharedDeleteOptions(row, projectId);
-  // Only the choices the caller's rights allow are shown.
-  const everywhere =
-    options.deleteAll && (pickedEverywhere || !options.removeHere);
-  const confirmLabel = everywhere
+  const label = state.everywhere
     ? `Delete from all ${count} projects`
     : `Remove from ${projectName}`;
-  const ready = !everywhere || typed === row.key;
-
-  const handleConfirm = async () => {
-    if (!ready) return;
-    setIsWorking(true);
-    try {
-      if (everywhere) {
-        await remove({ variableId: row.variableId });
-        toast.success(`${row.key} deleted from ${count} projects.`);
-      } else {
-        await removeFromProject({
-          variableId: row.variableId,
-          projectId,
-        });
-        toast.success(`${row.key} removed from ${projectName}.`);
-      }
-      close();
-    } catch (error) {
-      const proposed = everywhere
-        ? proposeOnProtected(error, row, { kind: "delete" })
-        : proposeOnProtected(error, row, {
-            kind: "update",
-            reach: reachWithout(row, projectId),
-          });
-      if (proposed) close();
-      else toast.error(sanitizeConvexError(error));
-    }
-    setIsWorking(false);
-  };
 
   return (
     <Modal
       isOpen
-      onClose={close}
+      onClose={state.close}
       title={`delete ${row.key}?`}
       size="md"
       variant="danger"
@@ -310,65 +347,118 @@ export function SharedVariableDeleteDialog({
         <p className="text-sm text-ink-muted">
           This value is shared by {count} projects.
         </p>
-        <div role="radiogroup" aria-label="Delete from" className="space-y-2">
-          {options.removeHere && (
-            <Choice
-              name={fieldId}
-              checked={!everywhere}
-              onSelect={() => setEverywhere(false)}
-              title={`Remove from ${projectName} only`}
-              detail={
-                others.length > 0
-                  ? `${others.join(", ")} ${others.length === 1 ? "keeps" : "keep"} it.`
-                  : "No other project uses it, so it moves to trash."
-              }
-            />
-          )}
-          {options.deleteAll && (
-            <Choice
-              name={fieldId}
-              checked={everywhere}
-              onSelect={() => setEverywhere(true)}
-              title={`Delete from all ${count} projects`}
-              detail="Moves to trash for 7 days. Type the key to confirm."
-            />
-          )}
-        </div>
-
-        {everywhere && (
-          <div>
-            <label htmlFor={fieldId} className="block text-xs text-ink-subtle">
-              Type <span className="font-mono text-ink">{row.key}</span> to
-              confirm
-            </label>
-            <input
-              id={fieldId}
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={row.key}
-              className="mt-1.5 block w-full rounded-lg border px-3 py-2 font-mono text-sm focus:border-line-strong focus:outline-none focus:ring-1 focus:ring-line-strong border-line bg-surface-raised text-ink placeholder-ink-faint"
-            />
-          </div>
+        <DeleteChoices
+          row={row}
+          projectId={projectId}
+          projectName={projectName}
+          removeHere={state.options.removeHere}
+          deleteAll={state.options.deleteAll}
+          everywhere={state.everywhere}
+          onChange={state.setEverywhere}
+        />
+        {state.everywhere && (
+          <KeyConfirmField
+            phrase={row.key}
+            value={state.typed}
+            onChange={state.setTyped}
+          />
         )}
-
         <DialogActions
-          onCancel={close}
-          onConfirm={handleConfirm}
-          disabled={isWorking || !ready}
+          onCancel={state.close}
+          onConfirm={state.confirm}
+          disabled={state.isWorking || !state.ready}
           tone="danger"
         >
-          {isWorking ? "Working..." : confirmLabel}
+          {state.isWorking ? "Working..." : label}
         </DialogActions>
       </div>
     </Modal>
   );
 }
 
+/** The delete modal's two radio choices, each shown only when allowed. */
+function DeleteChoices({
+  row,
+  projectId,
+  projectName,
+  removeHere,
+  deleteAll,
+  everywhere,
+  onChange,
+}: {
+  row: SharedRow;
+  projectId: Id<"projects">;
+  projectName: string;
+  removeHere: boolean;
+  deleteAll: boolean;
+  everywhere: boolean;
+  onChange: (everywhere: boolean) => void;
+}) {
+  const name = useId();
+  const others = row.reachedProjects
+    .filter((project) => project._id !== projectId)
+    .map((project) => project.name);
+  return (
+    <div role="radiogroup" aria-label="Delete from" className="space-y-2">
+      {removeHere && (
+        <Choice
+          name={name}
+          checked={!everywhere}
+          onSelect={() => onChange(false)}
+          title={`Remove from ${projectName} only`}
+          detail={
+            others.length > 0
+              ? `${others.join(", ")} ${others.length === 1 ? "keeps" : "keep"} it.`
+              : "No other project uses it, so it moves to trash for 7 days."
+          }
+        />
+      )}
+      {deleteAll && (
+        <Choice
+          name={name}
+          checked={everywhere}
+          onSelect={() => onChange(true)}
+          title={`Delete from all ${row.reachedProjects.length} projects`}
+          detail="Moves to trash for 7 days. Type the key to confirm."
+        />
+      )}
+    </div>
+  );
+}
+
+/** "Type KEY to confirm", as in ConfirmDialog. */
+function KeyConfirmField({
+  phrase,
+  value,
+  onChange,
+}: {
+  phrase: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const fieldId = useId();
+  return (
+    <div>
+      <label htmlFor={fieldId} className="block text-xs text-ink-subtle">
+        Type <span className="font-mono text-ink">{phrase}</span> to confirm
+      </label>
+      <input
+        id={fieldId}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={phrase}
+        className="mt-1.5 block w-full rounded-lg border px-3 py-2 font-mono text-sm focus:border-line-strong focus:outline-none focus:ring-1 focus:ring-line-strong border-line bg-surface-raised text-ink placeholder-ink-faint"
+      />
+    </div>
+  );
+}
+
 /**
  * Rejoin the shared value: this project's own value for the key goes to
- * trash. Opened from the "Use shared value" row action.
+ * trash (or keeps only environments no shared row covers). Opened from the
+ * "Use shared value" row action.
  */
 export function UseSharedValueDialog({
   variable,
@@ -381,23 +471,29 @@ export function UseSharedValueDialog({
   projectId: Id<"projects"> | undefined;
   projectName: string;
 }) {
-  const row = variable?.overrides ?? null;
+  const rows = variable?.overrides ?? [];
   const { revertToShared } = useSharedActions();
-  const proposeDelete = useAction(
+  const proposeChange = useAction(
     api.features.changeRequests.actions.createVariableChange
   );
   const [isWorking, setIsWorking] = useState(false);
 
-  if (!variable || !row || !projectId) return null;
+  if (!variable || rows.length === 0 || !projectId) return null;
 
-  const others = row.reachedProjects.length - 1;
+  const others = rows[0].reachedProjects.length - 1;
   const ownId = variable._id;
+  const proposal = revertProposal(variable.environments, rows);
 
   const handleConfirm = async () => {
     setIsWorking(true);
     try {
-      await revertToShared({ projectId, variableId: row.variableId });
-      toast.success(`${projectName} uses the shared ${row.key} again.`);
+      // One call per shared row it shadows; Convex serializes them.
+      await Promise.all(
+        rows.map((row) =>
+          revertToShared({ projectId, variableId: row.variableId })
+        )
+      );
+      toast.success(`${projectName} uses the shared ${variable.key} again.`);
       onClose();
     } catch (error) {
       const blocked = getProtectedEnvironmentError(error);
@@ -407,11 +503,11 @@ export function UseSharedValueDialog({
           action: {
             label: "Propose change",
             onClick: () => {
-              void proposeDelete({
+              void proposeChange({
                 projectId,
-                kind: "delete",
                 variableId: ownId,
                 source: "web",
+                ...proposal,
               })
                 .then(() => toast.success("Sent for approval."))
                 .catch((err: unknown) => toast.error(sanitizeConvexError(err)));
@@ -429,7 +525,7 @@ export function UseSharedValueDialog({
     <Modal isOpen onClose={onClose} title="use the shared value again?">
       <div className="space-y-4">
         <p className="text-sm text-ink-muted">
-          {projectName} has its own {row.key}.{" "}
+          {projectName} has its own {variable.key}.{" "}
           {others > 0
             ? `The other ${others} ${others === 1 ? "project shares" : "projects share"} one value.`
             : ""}
@@ -439,7 +535,11 @@ export function UseSharedValueDialog({
           checked
           onSelect={() => {}}
           title={`Switch ${projectName} to the shared value`}
-          detail={`${projectName}'s own value goes to trash for 7 days.`}
+          detail={
+            proposal.kind === "delete"
+              ? `${projectName}'s own value goes to trash for 7 days.`
+              : `${projectName} keeps its own value only in ${proposal.environments.join(", ")}.`
+          }
         />
         <DialogActions
           onCancel={onClose}

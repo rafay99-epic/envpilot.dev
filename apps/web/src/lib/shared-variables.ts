@@ -43,17 +43,21 @@ export function sameReach(a: Reach, b: Reach): boolean {
 
 /**
  * Flip one project in or out. Leaving "all" turns it into every listed
- * project except the one switched off.
+ * project except the one switched off. A reach never becomes empty: the
+ * last project stays on.
  */
 export function toggleReach(
   reach: Reach,
   projectId: Id<"projects">,
   allIds: readonly Id<"projects">[]
 ): Reach {
-  if (reach === "all") return allIds.filter((id) => id !== projectId);
-  return reach.includes(projectId)
-    ? reach.filter((id) => id !== projectId)
-    : [...reach, projectId];
+  const next =
+    reach === "all"
+      ? allIds.filter((id) => id !== projectId)
+      : reach.includes(projectId)
+        ? reach.filter((id) => id !== projectId)
+        : [...reach, projectId];
+  return next.length === 0 ? reach : next;
 }
 
 /** The projects a shared row would still reach once `projectId` drops out. */
@@ -98,11 +102,14 @@ export interface ListableRow {
 
 /**
  * A row of the merged list. `shared` is set on rows that live on the shared
- * holder; `overrides` on own rows that shadow a shared value here.
+ * holder, with `ownEnvironments` holding the environments of this
+ * project's own rows that overlap it; `overrides` on own rows that shadow shared values here
+ * (every same-key shared row they overlap, never empty).
  */
 export type MergedRow<T extends ListableRow> = T & {
   shared?: SharedRow;
-  overrides?: SharedRow;
+  ownEnvironments?: string[];
+  overrides?: SharedRow[];
 };
 
 /** A shared row in list shape, narrowed to the environments it still serves. */
@@ -141,41 +148,77 @@ export function mergeSharedRows<T extends ListableRow>(
   shared: readonly SharedRow[],
   toRow: (row: SharedRow, environments: string[]) => T
 ): MergedRow<T>[] {
-  const covered = new Map<string, Set<string>>();
+  const ownByKey = new Map<string, T[]>();
   for (const row of own) {
-    const envs = covered.get(row.key) ?? new Set<string>();
-    for (const env of row.environments) envs.add(env);
-    covered.set(row.key, envs);
+    ownByKey.set(row.key, [...(ownByKey.get(row.key) ?? []), row]);
   }
 
   const sharedRows = [...shared]
     .sort((a, b) => a.key.localeCompare(b.key))
     .flatMap((row): MergedRow<T>[] => {
-      const taken = covered.get(row.key);
-      const environments = row.environments.filter((env) => !taken?.has(env));
-      return environments.length === 0
-        ? []
-        : [{ ...toRow(row, environments), shared: row }];
+      const sameKey = ownByKey.get(row.key) ?? [];
+      const taken = new Set(sameKey.flatMap((ownRow) => ownRow.environments));
+      const environments = row.environments.filter((env) => !taken.has(env));
+      if (environments.length === 0) return [];
+      const sharedEnvs = new Set(row.environments);
+      const ownEnvironments = sameKey
+        .filter((ownRow) =>
+          ownRow.environments.some((env) => sharedEnvs.has(env))
+        )
+        .flatMap((ownRow) => ownRow.environments);
+      return [{ ...toRow(row, environments), shared: row, ownEnvironments }];
     });
 
   const ownRows = own.map((row): MergedRow<T> => {
     const envs = new Set(row.environments);
-    const overrides = shared.find(
+    const overrides = shared.filter(
       (candidate) =>
         candidate.key === row.key &&
         candidate.environments.some((env) => envs.has(env))
     );
-    return overrides ? { ...row, overrides } : row;
+    return overrides.length > 0 ? { ...row, overrides } : row;
   });
 
   return [...sharedRows, ...ownRows];
+}
+
+/**
+ * Environments for "Only this project": the ones picked in the drawer, plus
+ * any this project's own value already has outside the shared row, so the
+ * own row never loses an environment the edit was not about.
+ */
+export function ownValueEnvironments(
+  picked: readonly string[],
+  sharedEnvironments: readonly string[],
+  ownEnvironments: readonly string[]
+): string[] {
+  const kept = ownEnvironments.filter(
+    (env) => !sharedEnvironments.includes(env) && !picked.includes(env)
+  );
+  return [...picked, ...kept];
+}
+
+/**
+ * What "Use shared value" asks a protected project to approve for one own
+ * row: delete it when every environment it has is shared, else keep only
+ * the environments no shared row covers.
+ */
+export function revertProposal(
+  ownEnvironments: readonly string[],
+  shared: readonly Pick<SharedRow, "environments">[]
+): { kind: "delete" } | { kind: "update"; environments: string[] } {
+  const sharedEnvs = new Set(shared.flatMap((row) => row.environments));
+  const kept = ownEnvironments.filter((env) => !sharedEnvs.has(env));
+  return kept.length === 0
+    ? { kind: "delete" }
+    : { kind: "update", environments: kept };
 }
 
 /** The filter bar's sharing choice. */
 export type SharingFilter = "shared" | "own" | null;
 
 export function matchesSharingFilter(
-  row: { shared?: SharedRow; overrides?: SharedRow },
+  row: { shared?: SharedRow; overrides?: readonly SharedRow[] },
   filter: SharingFilter
 ): boolean {
   if (filter === "shared") return row.shared !== undefined;

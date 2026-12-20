@@ -6,6 +6,8 @@ import type { Id } from "@convex/_generated/dataModel";
 import {
   matchesSharingFilter,
   mergeSharedRows,
+  ownValueEnvironments,
+  revertProposal,
   sameReach,
   sharedDeleteOptions,
   sharedToListable,
@@ -81,7 +83,7 @@ describe("mergeSharedRows", () => {
     const sharedRow = rows.find((row) => row.shared);
     expect(sharedRow?.environments).toEqual(["development"]);
     const ownRow = rows.find((row) => row._id === "o1");
-    expect(ownRow?.overrides?.variableId).toBe("s1");
+    expect(ownRow?.overrides?.map((r) => r.variableId)).toEqual(["s1"]);
   });
 
   it("drops a shared row every environment of which is overridden", () => {
@@ -92,7 +94,7 @@ describe("mergeSharedRows", () => {
     );
     expect(rows).toHaveLength(1);
     expect(rows[0]._id).toBe("o1");
-    expect(rows[0].overrides?.variableId).toBe("s1");
+    expect(rows[0].overrides?.map((r) => r.variableId)).toEqual(["s1"]);
   });
 
   it("does not mark an own row whose environments do not meet the shared row", () => {
@@ -110,7 +112,7 @@ describe("mergeSharedRows", () => {
 
 describe("matchesSharingFilter", () => {
   const sharedRow = { shared: shared("s1", "K", ["development"]) };
-  const ownValue = { overrides: shared("s1", "K", ["development"]) };
+  const ownValue = { overrides: [shared("s1", "K", ["development"])] };
   const plain = {};
 
   it("filters to shared rows or own values, or lets everything through", () => {
@@ -134,6 +136,11 @@ describe("toggleReach", () => {
   it("adds and removes a project", () => {
     expect(toggleReach([A], B, [A, B, C])).toEqual([A, B]);
     expect(toggleReach([A, B], A, [A, B, C])).toEqual([B]);
+  });
+
+  it("never empties the reach", () => {
+    expect(toggleReach("all", A, [A])).toBe("all");
+    expect(toggleReach([A], A, [A, B])).toEqual([A]);
   });
 
   it("turns every project into the listed ones minus the one switched off", () => {
@@ -177,5 +184,58 @@ describe("sharedDeleteOptions", () => {
       reachedProjects: [{ _id: A, name: "Portal" }],
     };
     expect(sharedDeleteOptions(last, A).removeHere).toBe(false);
+  });
+});
+
+describe("mergeSharedRows with several shared rows for one key", () => {
+  it("lists every shared row an own value shadows, and its own environments", () => {
+    const rows = mergeSharedRows(
+      [own("o1", "TOKEN", ["development", "production"])],
+      [
+        shared("s1", "TOKEN", ["development", "staging"]),
+        shared("s2", "TOKEN", ["production"]),
+      ],
+      sharedToListable
+    );
+    const ownRow = rows.find((row) => row._id === "o1");
+    expect(ownRow?.overrides?.map((r) => r.variableId)).toEqual(["s1", "s2"]);
+    const sharedRow = rows.find((row) => row.shared?.variableId === "s1");
+    expect(sharedRow?.environments).toEqual(["staging"]);
+    expect(sharedRow?.ownEnvironments).toEqual(["development", "production"]);
+  });
+});
+
+describe("ownValueEnvironments", () => {
+  it("keeps the own row's environments outside the shared row", () => {
+    expect(
+      ownValueEnvironments(
+        ["development", "production"],
+        ["development", "production"],
+        ["production", "staging"]
+      )
+    ).toEqual(["development", "production", "staging"]);
+  });
+
+  it("is just the picked ones when there is no own row", () => {
+    expect(ownValueEnvironments(["development"], ["development"], [])).toEqual([
+      "development",
+    ]);
+  });
+});
+
+describe("revertProposal", () => {
+  it("deletes an own row every environment of which is shared", () => {
+    expect(
+      revertProposal(["production"], [{ environments: ["production"] }])
+    ).toEqual({ kind: "delete" });
+  });
+
+  it("narrows an own row that also covers unshared environments", () => {
+    expect(
+      revertProposal(
+        ["development", "staging", "production"],
+        [{ environments: ["development"] }, { environments: ["production"] }]
+      )
+    ).toEqual({ kind: "update", environments: ["staging"] });
   });
 });

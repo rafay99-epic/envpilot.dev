@@ -90,7 +90,10 @@ export function VariablesList({
                   onEdit={() => onEdit(variable)}
                   onDelete={() => onDelete(variable)}
                   onViewHistory={() => onViewHistory(variable)}
-                  onReveal={() => onReveal(variable)}
+                  // A shared value the caller may not read here has no ref.
+                  onReveal={
+                    variable.vaultRef ? () => onReveal(variable) : undefined
+                  }
                   revealedValue={revealedValues[variable._id] ?? null}
                   isRevealing={revealingIds.has(variable._id)}
                   // A shared row: edit for every project needs the right in
@@ -113,7 +116,7 @@ export function VariablesList({
                     shared ? (
                       <SharedPill row={shared} projectName={projectName} />
                     ) : overrides ? (
-                      <OwnValuePill row={overrides} />
+                      <OwnValuePill row={overrides[0]} />
                     ) : undefined
                   }
                   onUseShared={
