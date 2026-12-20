@@ -122,6 +122,19 @@ export function copiesToTrash(
 }
 
 /**
+ * The copies to replace, each with the last write the plan saw, so the
+ * mutation can refuse when one was edited in between.
+ */
+function plannedCopies(
+  plan: Pick<SharePlan, "clashes">,
+  ids: readonly Id<"environmentVariables">[]
+): { id: Id<"environmentVariables">; updatedAt: number }[] {
+  return plan.clashes
+    .filter((clash) => ids.includes(clash.variableId))
+    .map((clash) => ({ id: clash.variableId, updatedAt: clash.updatedAt }));
+}
+
+/**
  * Projects that already hold their own value for this key in these
  * environments, with whether it matches. Pass the typed `value` for a new
  * shared variable, or `variableId` when making an existing one shared.
@@ -226,6 +239,7 @@ export const create = action({
       await verdicts(ctx, plan, args.value),
       args.replaceTheirs
     );
+    const trash = plannedCopies(plan, trashIds);
     const holderId: Id<"projects"> = await ctx.runMutation(
       internal.features.shared.mutations._ensureHolder,
       { organizationId: plan.organizationId }
@@ -281,7 +295,7 @@ export const create = action({
           description: args.description,
           isSensitive: args.isSensitive,
           reach: args.reach,
-          trashIds,
+          trash,
         }
       );
       return { variableId };
@@ -318,6 +332,7 @@ export const makeShared = action({
       await verdicts(ctx, plan, undefined),
       args.replaceTheirs
     );
+    const trash = plannedCopies(plan, trashIds);
     const holderId: Id<"projects"> = await ctx.runMutation(
       internal.features.shared.mutations._ensureHolder,
       { organizationId: plan.organizationId }
@@ -349,7 +364,7 @@ export const makeShared = action({
       variableId: args.variableId,
       key: plan.key,
       reach: args.reach,
-      trashIds,
+      trash,
     });
     return { variableId: args.variableId };
   },

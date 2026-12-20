@@ -361,6 +361,8 @@ export type Clash = {
   value: { vaultRef: string; hash: string | null } | null;
   /** The caller may move it to the trash (project.variables.delete). */
   canDelete: boolean;
+  /** Its last write when planned; a write refuses if it moved since. */
+  updatedAt: number;
 };
 
 export type SharePlan = {
@@ -547,6 +549,7 @@ export const _plan = internalQuery({
               }
             : null,
           canDelete: canDeleteIn.get(target._id) ?? false,
+          updatedAt: row.updatedAt,
         });
       }
     }

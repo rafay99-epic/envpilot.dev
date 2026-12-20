@@ -7,7 +7,11 @@ import {
   mergeOwnAndShared,
 } from "@convex/features/variables/resolve";
 import { findEnvironmentConflicts } from "@convex/features/variables/helpers";
-import { pickSurvivors } from "@convex/features/shared/consolidate";
+import {
+  environmentsLeftForLoser,
+  pickSurvivors,
+} from "@convex/features/shared/consolidate";
+import { trashOwnCopies } from "@convex/features/shared/core";
 import {
   clashLines,
   copiesToTrash,
@@ -244,6 +248,7 @@ describe("sharing never compares or replaces a value the caller cannot read", ()
     environments: ["production"],
     value: { vaultRef: `ref-${id}`, hash: `hash-${id}` },
     canDelete: true,
+    updatedAt: 0,
     ...extra,
   });
   const plan = (clashes: Clash[]): SharePlan => ({
@@ -362,6 +367,7 @@ describe("clashLines (the preview matches what the write would do)", () => {
     environments: ["production"],
     value: { vaultRef: `ref-${id}`, hash: null },
     canDelete: true,
+    updatedAt: 0,
     ...extra,
   });
   const environments = ["production"];
@@ -403,5 +409,75 @@ describe("clashLines (the preview matches what the write would do)", () => {
     ).toEqual([
       { projectId: P2, name: "p2", verdict: "different", canReplace: false },
     ]);
+  });
+});
+
+describe("environmentsLeftForLoser (consolidation keeps the newest shared)", () => {
+  const A = "pa" as Id<"projects">;
+  const B = "pb" as Id<"projects">;
+  const loser = { key: "API_URL", environments: ["staging", "production"] };
+
+  it("leaves nothing where the winner reaches the same environments", () => {
+    const winner = {
+      key: "API_URL",
+      environments: ["staging", "production"],
+      reach: [A],
+    };
+    expect(environmentsLeftForLoser(loser, A, [winner])).toEqual([]);
+    // Elsewhere the loser is still what that project pulled before.
+    expect(environmentsLeftForLoser(loser, B, [winner])).toEqual([
+      "staging",
+      "production",
+    ]);
+  });
+
+  it("only takes the environments the winner covers, and ignores other keys", () => {
+    expect(
+      environmentsLeftForLoser(loser, B, [
+        { key: "API_URL", environments: ["production"], reach: "all" },
+        { key: "OTHER", environments: ["staging"], reach: "all" },
+      ])
+    ).toEqual(["staging"]);
+  });
+});
+
+describe("trashOwnCopies on the direct path (never trashes a copy edited since the plan)", () => {
+  const ORG = "org" as Id<"organizations">;
+  const P = "pa" as Id<"projects">;
+  const copy = row("copy", "API_URL", ["production"], {
+    projectId: P,
+    updatedAt: 2,
+  });
+  const ctx = {
+    db: {
+      get: async (id: string) =>
+        id === copy._id
+          ? copy
+          : id === P
+            ? { _id: P, name: "Portal", organizationId: ORG }
+            : null,
+    },
+  } as unknown as Parameters<typeof trashOwnCopies>[0];
+  const args = {
+    ids: [copy._id],
+    key: "API_URL",
+    actorId: "user" as Id<"users">,
+    shared: {
+      organizationId: ORG,
+      appliesTo: undefined,
+      environments: ["production"],
+    },
+  };
+
+  it("refuses when the copy was written after the clash check", async () => {
+    await expect(
+      trashOwnCopies(ctx, { ...args, planned: new Map([[copy._id, 1]]) })
+    ).rejects.toThrow(/API_URL changed in Portal since you checked/);
+  });
+
+  it("refuses a copy the plan never saw", async () => {
+    await expect(trashOwnCopies(ctx, args)).rejects.toThrow(
+      /changed in Portal since you checked/
+    );
   });
 });

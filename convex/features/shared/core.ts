@@ -35,8 +35,10 @@ import { checkSharedLimit } from "../variables/mutations";
  * honest plan produces one. A copy that merely changed since the plan (its
  * project left or dropped out of the reach, its key or environments moved,
  * or it was edited) is, on the approval path (`approval`), kept as that
- * project's own value and audited, since project-wins already handles it;
- * on the direct path the caller is told to try again instead.
+ * project's own value and audited, since project-wins already handles it.
+ * On the direct path every copy must still be exactly what the plan saw
+ * (`planned`: its last write then); anything else refuses the whole write,
+ * so a value edited after the clash check is never thrown away.
  */
 export async function trashOwnCopies(
   ctx: MutationCtx,
@@ -50,6 +52,8 @@ export async function trashOwnCopies(
       environments: readonly string[];
     };
     approval?: { requestId: Id<"changeRequests">; filedAt: number };
+    /** Direct path: each copy's updatedAt when the plan read it. */
+    planned?: ReadonlyMap<Id<"environmentVariables">, number>;
   }
 ): Promise<void> {
   for (const id of args.ids) {
@@ -63,6 +67,14 @@ export async function trashOwnCopies(
     ) {
       throw new ConvexError(
         `"${args.key}" is not a copy this write can replace.`
+      );
+    }
+    if (
+      args.approval === undefined &&
+      args.planned?.get(id) !== row.updatedAt
+    ) {
+      throw new ConvexError(
+        `${args.key} changed in ${project.name} since you checked. Review the changes and try again.`
       );
     }
     const stale =
@@ -224,6 +236,8 @@ export async function adoptIntoHolderCore(
     reach: Reach;
     actorId: Id<"users">;
     viaRequestId?: Id<"changeRequests">;
+    /** Direct path: each duplicate's updatedAt when the plan read it. */
+    planned?: ReadonlyMap<Id<"environmentVariables">, number>;
   }
 ): Promise<null> {
   const holder = await ctx.db.get(args.holderId);
@@ -298,6 +312,7 @@ export async function adoptIntoHolderCore(
     approval: request
       ? { requestId: request._id, filedAt: request.createdAt }
       : undefined,
+    planned: args.planned,
   });
 
   const now = Date.now();

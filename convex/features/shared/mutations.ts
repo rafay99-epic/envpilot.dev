@@ -265,7 +265,9 @@ export const _create = internalMutation({
     description: v.optional(v.string()),
     isSensitive: v.optional(v.boolean()),
     reach: reachValidator,
-    trashIds: v.array(v.id("environmentVariables")),
+    trash: v.array(
+      v.object({ id: v.id("environmentVariables"), updatedAt: v.number() })
+    ),
   },
   returns: v.id("environmentVariables"),
   handler: async (ctx, args): Promise<Id<"environmentVariables">> => {
@@ -288,7 +290,8 @@ export const _create = internalMutation({
       appliesTo,
     });
     await trashOwnCopies(ctx, {
-      ids: args.trashIds,
+      ids: args.trash.map((copy) => copy.id),
+      planned: new Map(args.trash.map((copy) => [copy.id, copy.updatedAt])),
       key: args.key,
       actorId: actor._id,
       shared: {
@@ -332,7 +335,9 @@ export const _makeShared = internalMutation({
     variableId: v.id("environmentVariables"),
     key: v.string(),
     reach: reachValidator,
-    trashIds: v.array(v.id("environmentVariables")),
+    trash: v.array(
+      v.object({ id: v.id("environmentVariables"), updatedAt: v.number() })
+    ),
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
@@ -340,7 +345,8 @@ export const _makeShared = internalMutation({
     return adoptIntoHolderCore(ctx, {
       holderId: args.holderId,
       survivorId: args.variableId,
-      duplicateIds: args.trashIds,
+      duplicateIds: args.trash.map((copy) => copy.id),
+      planned: new Map(args.trash.map((copy) => [copy.id, copy.updatedAt])),
       key: args.key,
       reach: toReach(args.reach),
       actorId: actor._id,
