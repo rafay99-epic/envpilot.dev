@@ -256,6 +256,9 @@ export function isConnectivityError(error: unknown): boolean {
   const code = (error as { code?: string })?.code ?? "";
   if (
     [
+      // A session refresh that could not reach WorkOS (api.ts). Without this,
+      // an offline run purged its cache instead of serving it.
+      "SESSION_REFRESH_OFFLINE",
       "ECONNREFUSED",
       "ECONNRESET",
       "ENOTFOUND",

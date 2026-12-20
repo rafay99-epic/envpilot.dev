@@ -7,7 +7,12 @@ const sentry = vi.hoisted(() => ({
 
 vi.mock("../src/lib/sentry.js", () => sentry);
 
-import { CLIError, ErrorCodes, handleError } from "../src/lib/errors.js";
+import {
+  CLIError,
+  ErrorCodes,
+  handleError,
+  isConnectivityError,
+} from "../src/lib/errors.js";
 
 describe("CLI error telemetry", () => {
   beforeEach(() => {
@@ -104,5 +109,31 @@ describe("CLI error telemetry", () => {
 
     expect(sentry.captureError).not.toHaveBeenCalled();
     expect(sentry.flushSentry).toHaveBeenCalledOnce();
+  });
+});
+
+describe("isConnectivityError", () => {
+  it("treats an offline session refresh as connectivity, so run can serve its cache", () => {
+    const error = Object.assign(
+      new Error("Session refresh timed out. Try again."),
+      {
+        code: "SESSION_REFRESH_OFFLINE",
+        statusCode: 0,
+      }
+    );
+
+    expect(isConnectivityError(error)).toBe(true);
+  });
+
+  it("does not treat other refresh failures as connectivity", () => {
+    const error = Object.assign(
+      new Error("Session refresh failed. Try again."),
+      {
+        code: "SESSION_REFRESH_RETRY",
+        statusCode: 0,
+      }
+    );
+
+    expect(isConnectivityError(error)).toBe(false);
   });
 });
