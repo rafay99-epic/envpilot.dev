@@ -9,6 +9,7 @@ import { requireAuthedUser } from "../../lib/identity";
 import { internal } from "../../_generated/api";
 import {
   appliesToOf,
+  findSharedHolder,
   getOrCreateSharedHolder,
   isSharedHolder,
   isWorkspace,
@@ -195,6 +196,70 @@ export const revertToShared = mutation({
       }
     }
     return { removed, narrowed };
+  },
+});
+
+/**
+ * Give one own row back to every shared value it shadows, in ONE mutation:
+ * the environments any live shared row of the same key covers in this
+ * project leave the own row (it goes to the trash when none are left). All
+ * or nothing; a protected environment refuses the whole call with the usual
+ * PROTECTED_ENVIRONMENT error, so the client files one request for the row.
+ */
+export const revertAllToShared = mutation({
+  args: {
+    projectId: v.id("projects"),
+    ownVariableId: v.id("environmentVariables"),
+  },
+  returns: v.object({ removed: v.boolean(), kept: v.array(v.string()) }),
+  handler: async (ctx, args): Promise<{ removed: boolean; kept: string[] }> => {
+    const actor = await requireAuthedUser(ctx);
+    const own = await ctx.db.get(args.ownVariableId);
+    const project = await ctx.db.get(args.projectId);
+    if (
+      !own ||
+      own.deletedAt !== undefined ||
+      own.projectId !== args.projectId ||
+      !project ||
+      project.deletedAt !== undefined ||
+      isWorkspace(project)
+    ) {
+      throw new ConvexError("Variable not found");
+    }
+    const holder = await findSharedHolder(ctx.db, project.organizationId);
+    const covered = new Set<string>();
+    if (holder) {
+      for (const row of await ctx.db
+        .query("environmentVariables")
+        .withIndex("by_project_and_key", (q) =>
+          q.eq("projectId", holder._id).eq("key", own.key)
+        )
+        .collect()) {
+        if (row.deletedAt !== undefined) continue;
+        if (!reaches(row.appliesTo, args.projectId)) continue;
+        for (const env of row.environments) covered.add(env);
+      }
+    }
+    const kept = own.environments.filter((env) => !covered.has(env));
+    if (kept.length === own.environments.length) {
+      throw new ConvexError(
+        `No shared ${own.key} reaches this project, so there is nothing to go back to.`
+      );
+    }
+    if (kept.length === 0) {
+      await removeCore(ctx, {
+        variableId: args.ownVariableId,
+        deletedBy: actor._id,
+      });
+      return { removed: true, kept };
+    }
+    await updateCore(ctx, {
+      variableId: args.ownVariableId,
+      environments: kept,
+      updatedBy: actor._id,
+      changeReason: "Uses the shared value in the other environments",
+    });
+    return { removed: false, kept };
   },
 });
 
