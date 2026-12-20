@@ -235,14 +235,27 @@ export async function assertCouldWriteDirectly(
     }
     if (isWrite) {
       await requireVariableAccess(ctx, actorId, variable, "write", project);
-      if (shared && args.reach !== undefined) {
+      // A shared row is written only with the update right in every project
+      // it reaches now, and in every project a proposed reach adds; a
+      // per-variable grant is not enough. updateCore applies the same rule
+      // when the request is approved.
+      if (shared) {
         await assertRowCapability(
           ctx,
           actorId,
           project,
-          appliesToOf(args.reach),
+          variable.appliesTo,
           "project.variables.update"
         );
+        if (args.reach !== undefined) {
+          await assertRowCapability(
+            ctx,
+            actorId,
+            project,
+            appliesToOf(args.reach),
+            "project.variables.update"
+          );
+        }
       }
       return {
         target: variable,

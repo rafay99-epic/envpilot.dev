@@ -565,10 +565,20 @@ export async function updateCore(
   }
 
   // Authorization: effective write access — owner, assigned PM/team lead,
-  // or a developer holding a write grant on this variable. For a shared row
-  // that means every project it reaches now, and a reach change also needs
-  // the update right in every project it will reach.
+  // or a developer holding a write grant on this variable. A shared row
+  // also needs the update right itself (a grant is not enough) in every
+  // project it reaches now, and a reach change in every project it will
+  // reach.
   await requireVariableAccess(ctx, updatedBy, variable, "write", project);
+  if (isSharedHolder(project)) {
+    await assertRowCapability(
+      ctx,
+      updatedBy,
+      project,
+      variable.appliesTo,
+      "project.variables.update"
+    );
+  }
   const newAppliesTo =
     reach === undefined ? variable.appliesTo : appliesToOf(reach);
   if (reach !== undefined) {
