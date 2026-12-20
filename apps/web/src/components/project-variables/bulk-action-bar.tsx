@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { toast } from "sonner";
 import type { Id } from "@convex/_generated/dataModel";
 import { ConfirmDialog } from "@/components/ui";
@@ -15,12 +16,13 @@ export function BulkActionBar({
   projectId,
   organizationId,
   visibleVariableIds,
-  sharedIds,
+  selectableIds,
 }: {
   projectId: Id<"projects"> | undefined;
   organizationId: Id<"organizations"> | undefined;
   visibleVariableIds: string[];
-  sharedIds: ReadonlySet<string>;
+  /** This project's own rows the page knows of; nothing else is a target. */
+  selectableIds: ReadonlySet<string>;
 }) {
   const {
     selectedIds,
@@ -35,9 +37,22 @@ export function BulkActionBar({
   } = useVariableSelectionStore();
 
   const bulkDelete = useBulkDeleteVariables();
-  // A selected row that has since become shared is no longer a bulk target
-  // (it lives on the shared holder); the count and the delete skip it.
-  const selected = [...selectedIds].filter((id) => !sharedIds.has(id));
+  // A selected row that is no longer one of this project's own rows (it
+  // became shared, or left) is not a target; the count and delete skip it.
+  const selected = [...selectedIds].filter((id) => selectableIds.has(id));
+  const nothingLeft = selected.length === 0;
+  // The confirmation closes when its last target goes, instead of offering
+  // to delete 0 variables.
+  useEffect(() => {
+    if (showBulkDeleteConfirm && nothingLeft && !isBulkDeleting) {
+      setShowBulkDeleteConfirm(false);
+    }
+  }, [
+    showBulkDeleteConfirm,
+    nothingLeft,
+    isBulkDeleting,
+    setShowBulkDeleteConfirm,
+  ]);
 
   const handleBulkDelete = async () => {
     if (selected.length === 0 || !projectId) return;

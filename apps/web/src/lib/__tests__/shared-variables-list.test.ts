@@ -6,8 +6,10 @@ import type { Id } from "@convex/_generated/dataModel";
 import {
   addedProjects,
   canEditOnlyHere,
+  expectedVersionFor,
   matchesSharingFilter,
   mergeSharedRows,
+  nextOpenedVersions,
   otherSharingProjects,
   pickedReach,
   reachConflictNote,
@@ -431,5 +433,29 @@ describe("a reach that moves while the drawer is open", () => {
       edited: false,
       conflict: false,
     });
+  });
+});
+
+describe("the edit drawer's opened versions", () => {
+  const row = (version: number, ownVersion: number | null) => ({
+    variableId: "s1" as Id<"environmentVariables">,
+    version,
+    ownVersion,
+  });
+
+  it("keeps the versions while the same row stays open", () => {
+    const opened = nextOpenedVersions(null, row(3, 7));
+    expect(nextOpenedVersions(opened, row(4, 8))).toBe(opened);
+    expect(expectedVersionFor(opened, "all")).toBe(3);
+    expect(expectedVersionFor(opened, "this")).toBe(7);
+  });
+
+  it("captures the new version after a close and reopen", () => {
+    const opened = nextOpenedVersions(null, row(3, null));
+    const closed = nextOpenedVersions(opened, null);
+    expect(closed).toBeNull();
+    const reopened = nextOpenedVersions(closed, row(4, null));
+    expect(expectedVersionFor(reopened, "all")).toBe(4);
+    expect(expectedVersionFor(reopened, "this")).toBeUndefined();
   });
 });

@@ -99,6 +99,40 @@ export function pickedReach(
   };
 }
 
+/** The versions an edit drawer's form was filled from. */
+export type OpenedVersions = {
+  id: string;
+  version: number;
+  ownVersion: number | null;
+};
+
+/**
+ * The drawer's opened snapshot after a render: kept while the same row stays
+ * open, captured afresh when a row opens, dropped when the drawer closes, so
+ * reopening a row after it changed never sends the old version.
+ */
+export function nextOpenedVersions(
+  prev: OpenedVersions | null,
+  row: Pick<SharedRow, "variableId" | "version" | "ownVersion"> | null
+): OpenedVersions | null {
+  if (!row) return null;
+  if (prev?.id === row.variableId) return prev;
+  return {
+    id: row.variableId,
+    version: row.version,
+    ownVersion: row.ownVersion,
+  };
+}
+
+/** The expectedVersion a save sends: the shared row's, or the own row's. */
+export function expectedVersionFor(
+  opened: OpenedVersions | null,
+  scope: "all" | "this"
+): number | undefined {
+  if (!opened) return undefined;
+  return scope === "all" ? opened.version : (opened.ownVersion ?? undefined);
+}
+
 /** The note a drawer shows when its pick would overwrite a moved reach. */
 export function reachConflictNote(key: string): string {
   return `The projects for ${key} changed while you were editing. Reopen to see the current list.`;

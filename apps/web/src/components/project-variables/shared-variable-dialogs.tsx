@@ -25,6 +25,8 @@ import {
   canEditOnlyHere,
   hasOwnValue,
   reachesOnlyOne,
+  expectedVersionFor,
+  nextOpenedVersions,
   ownValueEnvironments,
   reachWithout,
   rotationChange,
@@ -32,6 +34,7 @@ import {
   sameMembers,
   sharedDeleteOptions,
   toReachArg,
+  type OpenedVersions,
   type Reach,
   type SharedRow,
 } from "@/lib/shared-variables";
@@ -147,7 +150,7 @@ export function SharedVariableEditDialog({
     // request when any project it reaches protects a touched environment.
     // Before the write: the row leaving the list because of this save is
     // not someone else's change.
-    markSaved();
+    markSaved(true);
     try {
       const result = await update({
         variableId: row.variableId,
@@ -174,6 +177,7 @@ export function SharedVariableEditDialog({
           : saveSummary(scope, projectName, data.keptOwn ?? [])
       );
     } catch (error) {
+      markSaved(false);
       const message = sanitizeConvexError(error);
       toast.error(message);
       throw new Error(message);
@@ -255,7 +259,8 @@ function useLiveSharedRow(
   onClose: () => void
 ): {
   row: SharedRow | null;
-  markSaved: () => void;
+  /** True before this drawer's write, false if that write failed. */
+  markSaved: (writing: boolean) => void;
   expectedVersion: (scope: "all" | "this") => number | undefined;
 } {
   const data = useSharedForProject(snapshot ? projectId : undefined);
@@ -263,22 +268,16 @@ function useLiveSharedRow(
     (candidate) => candidate.variableId === snapshot?.variableId
   );
   const row = snapshot ? (live ?? snapshot) : null;
-  // The versions the form was filled from, captured once per row: the save
-  // sends the matching one so the server refuses it if someone else changed
-  // the row meanwhile, instead of the stale form overwriting their edit.
-  const [opened, setOpened] = useState<{
-    id: string;
-    version: number;
-    ownVersion: number | null;
-  } | null>(null);
-  if (row && opened?.id !== row.variableId) {
-    setOpened({
-      id: row.variableId,
-      version: row.version,
-      ownVersion: row.ownVersion,
-    });
-  }
+  // The versions the form was filled from, captured when a row opens and
+  // dropped when the drawer closes: the save sends the matching one so the
+  // server refuses it if someone else changed the row meanwhile.
+  const [opened, setOpened] = useState<OpenedVersions | null>(null);
+  const nextOpened = nextOpenedVersions(opened, row);
+  if (nextOpened !== opened) setOpened(nextOpened);
+  // Set while this drawer's own write is in flight or done, so the row
+  // leaving the list because of it is not reported as someone else's change.
   const [savedId, setSavedId] = useState<string | null>(null);
+  if (!row && savedId !== null) setSavedId(null);
   const goneKey =
     snapshot !== null &&
     data !== undefined &&
@@ -293,13 +292,13 @@ function useLiveSharedRow(
   }, [goneKey, projectName, onClose]);
   return {
     row,
-    markSaved: () => setSavedId(snapshot?.variableId ?? null),
+    markSaved: (writing) =>
+      setSavedId(writing ? (snapshot?.variableId ?? null) : null),
     expectedVersion: (scope) =>
-      opened?.id !== row?.variableId
-        ? undefined
-        : scope === "all"
-          ? opened?.version
-          : (opened?.ownVersion ?? undefined),
+      expectedVersionFor(
+        nextOpened?.id === row?.variableId ? nextOpened : null,
+        scope
+      ),
   };
 }
 
@@ -431,7 +430,7 @@ function useSharedDelete(
   projectName: string,
   onClose: () => void,
   /** Called before the write, so its own effect is not reported as gone. */
-  beforeWrite: () => void
+  beforeWrite: (writing: boolean) => void
 ) {
   const { remove, removeFromProject } = useSharedActions();
   const proposeOnProtected = useProposeOnProtected(row ? projectId : undefined);
@@ -457,7 +456,7 @@ function useSharedDelete(
     if (!row || !projectId || !ready) return;
     setIsWorking(true);
     const remaining = reachWithout(row, projectId);
-    beforeWrite();
+    beforeWrite(true);
     try {
       if (everywhere) {
         await remove({ variableId: row.variableId });
@@ -475,6 +474,7 @@ function useSharedDelete(
           ? { kind: "delete" }
           : { kind: "update", reach: remaining }
       );
+      beforeWrite(false);
       if (proposed) close();
       else toast.error(sanitizeConvexError(error));
     }

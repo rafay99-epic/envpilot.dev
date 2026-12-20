@@ -111,7 +111,8 @@ export function VariablesPanel({
   const baseVariables = isSearching
     ? ((searchData?.results ?? []) as Variable[])
     : variables;
-  const { merged, sharedLoading, sharedIds } = useWithSharedRows(
+  const selectableIds = ownRowIds(variables, searchData?.results);
+  const { merged, sharedLoading } = useWithSharedRows(
     convexUserId ? projectId : undefined,
     baseVariables,
     isSearching ? trimmedSearch : ""
@@ -179,7 +180,7 @@ export function VariablesPanel({
       <BulkActionBar
         projectId={projectId}
         organizationId={organizationId}
-        sharedIds={sharedIds}
+        selectableIds={selectableIds}
         // Bulk actions act on this project's own rows only.
         visibleVariableIds={filteredVariables.flatMap((v) =>
           v.shared ? [] : [v._id]
@@ -215,19 +216,27 @@ function useWithSharedRows(
   projectId: Id<"projects"> | undefined,
   own: Variable[],
   searchTerm: string
-): {
-  merged: Variable[];
-  sharedLoading: boolean;
-  /** Every shared row's id: never a bulk target, even if once selected. */
-  sharedIds: ReadonlySet<string>;
-} {
+): { merged: Variable[]; sharedLoading: boolean } {
   const data = useSharedForProject(projectId);
   const shared = (data?.rows ?? []).filter((row) =>
     matchesSearch(row, searchTerm)
   );
   return {
     merged: mergeSharedRows<Variable>(own, shared, sharedToListable),
-    sharedIds: new Set((data?.rows ?? []).map((row) => row.variableId)),
     sharedLoading: data === undefined,
   };
+}
+
+/**
+ * Rows a bulk action may target: this project's own rows the page knows of
+ * (loaded pages and search results). A shared row never is, including one
+ * that stopped reaching this project after it was selected.
+ */
+function ownRowIds(
+  loaded: readonly Variable[],
+  searchResults: readonly { _id: string }[] | undefined
+): ReadonlySet<string> {
+  return new Set(
+    [...loaded, ...(searchResults ?? [])].map((variable) => variable._id)
+  );
 }
