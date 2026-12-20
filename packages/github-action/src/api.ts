@@ -83,6 +83,30 @@ export interface PullFilesParams {
 }
 
 /**
+ * `fetch` has no default timeout, so a stalled connection held the runner
+ * until the job's 6-hour limit with nothing in the log to explain it.
+ */
+const REQUEST_TIMEOUT_MS = 120_000;
+
+async function fetchWithTimeout(url: URL, token: string): Promise<Response> {
+  try {
+    return await fetch(url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error) {
+    // The bare abort message names neither the endpoint nor the limit.
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new Error(
+        `request to ${url.pathname} timed out after ${REQUEST_TIMEOUT_MS / 1000}s`
+      );
+    }
+    throw error;
+  }
+}
+
+/**
  * Fetch a project's secret files.
  *
  * The API key must carry the `files` resource, which Envpilot never grants
@@ -100,13 +124,7 @@ export async function pullFiles(
   if (params.metadataOnly) url.searchParams.set("metadataOnly", "1");
   for (const path of params.paths ?? []) url.searchParams.append("path", path);
 
-  const response = await fetch(url, {
-    method: "GET",
-    headers: {
-      Authorization: `Bearer ${params.token}`,
-      Accept: "application/json",
-    },
-  });
+  const response = await fetchWithTimeout(url, params.token);
 
   if (!response.ok) {
     throw new EnvpilotApiError(
@@ -144,13 +162,7 @@ export async function pullSecrets(
   const url = new URL("/api/v1/secrets", params.apiUrl);
   url.searchParams.set("environment", params.environment);
 
-  const response = await fetch(url, {
-    method: "GET",
-    headers: {
-      Authorization: `Bearer ${params.token}`,
-      Accept: "application/json",
-    },
-  });
+  const response = await fetchWithTimeout(url, params.token);
 
   if (!response.ok) {
     throw new EnvpilotApiError(

@@ -45,21 +45,30 @@ import {
   type DocSummary,
   type UpdatedDraft,
 } from "./docs";
-import { consumeRateLimit, normalizeClientRef } from "./helpers";
+import {
+  consumeRateLimit,
+  normalizeClientRef,
+  summarizeProjectsWithinBudget,
+} from "./helpers";
+import {
+  ENVIRONMENT_LIST_TEXT,
+  isValidEnvironment,
+} from "../../lib/environments";
 
 const SEARCH_MAX_PROJECTS = 20;
 const SEARCH_MAX_RESULTS = 100;
 const SEARCH_ROW_BUDGET = 8000;
-const VARIABLE_COUNT_CAP = 500;
 
 const organizationArg = v.optional(v.string());
 
 const projectSummaryValidator = v.object({
   name: v.string(),
   slug: v.string(),
-  variableCount: v.number(),
+  // Omitted, never zero, when the shared read budget ran out before this
+  // project was counted.
+  variableCount: v.optional(v.number()),
 });
-type ProjectSummary = { name: string; slug: string; variableCount: number };
+type ProjectSummary = { name: string; slug: string; variableCount?: number };
 
 const variableValidator = v.object({
   key: v.string(),
@@ -81,6 +90,8 @@ type ReadableVariables = {
   projectId: Id<"projects">;
   userId: Id<"users">;
   rows: Array<Omit<VariableRow, "value"> & { vaultRef: string }>;
+  /** Variables the caller can see but has no grant to read. Names only. */
+  inaccessible: Array<{ key: string; environments: string[] }>;
 };
 
 const searchResultValidator = v.object({
@@ -141,7 +152,7 @@ async function readableVariables(
   ctx: QueryCtx,
   projectId: Id<"projects">,
   userId: Id<"users">
-): Promise<ReadableVariables["rows"]> {
+): Promise<Pick<ReadableVariables, "rows" | "inaccessible">> {
   const { variables, truncatedAt } = await listWithAccessCore(ctx, {
     projectId,
     userId,
@@ -151,19 +162,28 @@ async function readableVariables(
       `Project has more than ${truncatedAt} active variables — refusing a partial pull. Contact support to raise the limit.`
     );
   }
-  return variables.flatMap((variable) =>
-    variable.hasAccess && variable.vaultRef !== undefined
-      ? [
-          {
-            key: variable.key,
-            environments: variable.environments,
-            isSensitive: variable.isSensitive,
-            updatedAt: variable.updatedAt,
-            vaultRef: variable.vaultRef,
-          },
-        ]
-      : []
-  );
+  // The truncation above is loud. Dropping an ungranted variable used to be
+  // silent, so a short list looked complete and an agent wrote a .env with a
+  // key missing. Those names are returned so the caller can say so.
+  const rows: ReadableVariables["rows"] = [];
+  const inaccessible: ReadableVariables["inaccessible"] = [];
+  for (const variable of variables) {
+    if (variable.hasAccess && variable.vaultRef !== undefined) {
+      rows.push({
+        key: variable.key,
+        environments: variable.environments,
+        isSensitive: variable.isSensitive,
+        updatedAt: variable.updatedAt,
+        vaultRef: variable.vaultRef,
+      });
+    } else if (!variable.hasAccess) {
+      inaccessible.push({
+        key: variable.key,
+        environments: variable.environments,
+      });
+    }
+  }
+  return { rows, inaccessible };
 }
 
 export const listProjects = action({
@@ -190,21 +210,7 @@ export const _listProjects = internalQuery({
       args.organization
     );
     const projects = await visibleProjects(ctx, user._id, organization._id);
-    return await Promise.all(
-      projects.map(async (project) => {
-        const active = await ctx.db
-          .query("environmentVariables")
-          .withIndex("by_project_deleted", (q) =>
-            q.eq("projectId", project._id).eq("deletedAt", undefined)
-          )
-          .take(VARIABLE_COUNT_CAP);
-        return {
-          name: project.name,
-          slug: project.slug,
-          variableCount: active.length,
-        };
-      })
-    );
+    return await summarizeProjectsWithinBudget(ctx, projects);
   },
 });
 
@@ -218,8 +224,14 @@ export const getVariables = action({
     prefix: v.optional(v.string()),
     metadataOnly: v.optional(v.boolean()),
   },
-  returns: v.array(variableValidator),
-  handler: async (ctx, args): Promise<VariableRow[]> => {
+  returns: v.object({
+    variables: v.array(variableValidator),
+    inaccessibleKeys: v.array(v.string()),
+  }),
+  handler: async (
+    ctx,
+    args
+  ): Promise<{ variables: VariableRow[]; inaccessibleKeys: string[] }> => {
     const principal = await verifyOAuthToken(args.token);
     const metadataOnly = args.metadataOnly ?? false;
     if (!metadataOnly && !args.environment) {
@@ -232,6 +244,16 @@ export const getVariables = action({
       metadataOnly ? "apiMetadata" : "cicdPull",
       oauthRateKey(principal)
     );
+    // This action is public, so the tool layer's enum is not enough. An
+    // unknown name matched nothing and answered with an empty list.
+    if (
+      args.environment !== undefined &&
+      !isValidEnvironment(args.environment)
+    ) {
+      throw new ConvexError(
+        `Unknown environment "${args.environment}". Valid environments: ${ENVIRONMENT_LIST_TEXT}.`
+      );
+    }
 
     const readable: ReadableVariables = await ctx.runQuery(
       internal.features.api.oauth._readVariables,
@@ -242,16 +264,24 @@ export const getVariables = action({
       }
     );
 
-    const keySet = args.keys ? new Set(args.keys) : null;
-    const filtered = readable.rows.filter(
-      (row) =>
-        (!args.environment || row.environments.includes(args.environment)) &&
-        (!keySet || keySet.has(row.key)) &&
-        (!args.prefix || row.key.startsWith(args.prefix))
-    );
+    // An empty array means no filter. A truthy [] matched nothing.
+    const keySet = args.keys?.length ? new Set(args.keys) : null;
+    const matches = (row: { key: string; environments: string[] }) =>
+      (!args.environment || row.environments.includes(args.environment)) &&
+      (!keySet || keySet.has(row.key)) &&
+      (!args.prefix || row.key.startsWith(args.prefix));
+    const filtered = readable.rows.filter(matches);
+    // Deduplicated: one key can live on two variables with disjoint
+    // environments.
+    const inaccessibleKeys = [
+      ...new Set(readable.inaccessible.filter(matches).map((row) => row.key)),
+    ];
 
     if (metadataOnly) {
-      return filtered.map(({ vaultRef: _vaultRef, ...row }) => row);
+      return {
+        variables: filtered.map(({ vaultRef: _vaultRef, ...row }) => row),
+        inaccessibleKeys,
+      };
     }
 
     const values = await pool(
@@ -282,7 +312,7 @@ export const getVariables = action({
       },
     });
 
-    return values;
+    return { variables: values, inaccessibleKeys };
   },
 });
 
@@ -304,7 +334,11 @@ export const _readVariables = internalQuery({
       organization._id,
       args.projectSlug
     );
-    const rows = await readableVariables(ctx, project._id, user._id);
+    const { rows, inaccessible } = await readableVariables(
+      ctx,
+      project._id,
+      user._id
+    );
     // An empty read may mean the project is not the user's at all: not
     // assigned and no variable grants. That reads as missing, before any
     // pull is recorded against it. Only empty reads pay for the check.
@@ -326,6 +360,7 @@ export const _readVariables = internalQuery({
       projectId: project._id,
       userId: user._id,
       rows,
+      inaccessible,
     };
   },
 });

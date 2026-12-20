@@ -27,6 +27,50 @@ types: [fix]
 
 <!-- entry -->
 ---
+title: The GitHub Action masks multiline secrets line by line
+version: v1.2.1
+date: 2026-12-20
+types: [security, fix]
+---
+
+- A multiline secret such as a PEM key or service-account JSON is now masked line by line. GitHub's log masker matches one line at a time, so a step that printed it showed it in full.
+- `env-file` refuses to write through a symlink and never leaves the secrets at an existing file's looser permissions.
+- Each request times out after 120 seconds instead of holding the runner until the job limit.
+
+
+<!-- entry -->
+---
+title: A pull that cannot be answered correctly now says so
+version: v1.72.2
+date: 2026-12-20
+types: [fix]
+---
+
+- A misspelled environment such as `prod` now returns `400 UNKNOWN_ENVIRONMENT` on every `/api/v1` endpoint. It used to return an empty list, so CI deployed with no variables and a green check.
+- A variable with no stored value aborts the pull instead of exporting an empty string.
+- `envpilot_get_variables` returns `inaccessibleKeys`: variables that match your filters but that you have no grant to read. A short list no longer looks complete.
+- Listing projects in a large organization no longer fails with `Server Error`.
+- `Authorization: bearer ...` works in any casing, `?metadata_only=1` is accepted everywhere, and `?keys=,,,` means no filter instead of no results.
+- Successful pulls now show up in the project audit log, not only refused ones.
+- A CI key can no longer pull a project after it moved to another organization.
+- If the MCP server is misconfigured, its sign-in metadata answers `503` naming what is missing instead of `404`.
+
+<!-- entry -->
+---
+title: Five security fixes across MCP, rollback, user lookups and Docker
+version: v1.72.1
+date: 2026-12-20
+types: [security, fix]
+---
+
+- An MCP write with a misspelled environment such as `Production` is now refused. Protection matching is exact, so it used to skip the change request and apply directly, landing a variable no reader could see.
+- Rolling a variable back now checks that its key is not already used in the same environment by another variable, the same rule every other write follows.
+- The public lookup that returned a user's profile for any email address is gone. Ownership transfer resolves the address on the server.
+- A public query that listed the members of any organization, with their emails, is gone.
+- The Docker image (`1.0.2`) no longer passes its own API key to your application's environment.
+
+<!-- entry -->
+---
 title: Agents can manage variables, secret files and shared accounts over MCP
 version: v1.72.0
 date: 2026-11-01
