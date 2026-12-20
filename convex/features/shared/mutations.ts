@@ -6,6 +6,7 @@ import {
 } from "../../_generated/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import { requireAuthedUser } from "../../lib/identity";
+import { internal } from "../../_generated/api";
 import {
   appliesToOf,
   getOrCreateSharedHolder,
@@ -14,7 +15,11 @@ import {
   reaches,
 } from "../../lib/projectKind";
 import { createCore, removeCore, updateCore } from "../variables/mutations";
-import { adoptIntoHolderCore, trashOwnCopies } from "./core";
+import {
+  adoptIntoHolderCore,
+  pruneProjectFromSharedRowsPage,
+  trashOwnCopies,
+} from "./core";
 import { reachValidator, toReach } from "./queries";
 
 /**
@@ -243,5 +248,31 @@ export const _makeShared = internalMutation({
       reach: toReach(args.reach),
       actorId: actor._id,
     });
+  },
+});
+
+/**
+ * Prune a project that moved to another organization from the old one's
+ * shared rows, one page per run. Until it finishes the stale id is inert:
+ * reach only counts projects of the holder's own organization.
+ */
+export const _pruneMovedProject = internalMutation({
+  args: {
+    organizationId: v.id("organizations"),
+    projectId: v.id("projects"),
+    actorId: v.id("users"),
+    cursor: v.union(v.string(), v.null()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const page = await pruneProjectFromSharedRowsPage(ctx, args);
+    if (!page.done) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.features.shared.mutations._pruneMovedProject,
+        { ...args, cursor: page.cursor }
+      );
+    }
+    return null;
   },
 });

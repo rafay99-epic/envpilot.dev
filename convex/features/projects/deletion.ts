@@ -9,7 +9,7 @@ import {
 import { del as deleteBlob } from "../files/blobStore";
 import { deleteVaultObject } from "../vault/gc";
 import { isWorkspace } from "../../lib/projectKind";
-import { pruneProjectFromSharedRows } from "../shared/core";
+import { pruneProjectFromSharedRowsPage } from "../shared/core";
 
 const EXTERNAL_BATCH_SIZE = 8;
 const DATABASE_BATCH_SIZE = 64;
@@ -251,22 +251,6 @@ async function deleteProjectRows(
     return rows.length > 0;
   }
 
-  if (stage === "workspace_links") {
-    // Shared rows that named this project stop naming it; one left with no
-    // project goes to the trash. One pass: the holder read is bounded by
-    // the shared-variable read cap.
-    const project = await ctx.db.get(projectId);
-    if (project && !isWorkspace(project)) {
-      await pruneProjectFromSharedRows(
-        ctx,
-        project.organizationId,
-        projectId,
-        actorId
-      );
-    }
-    return false;
-  }
-
   if (stage === "members") {
     const rows = await ctx.db
       .query("projectMembers")
@@ -362,7 +346,6 @@ export const processDeletion = internalMutation({
       stage === "doc_shares" ||
       stage === "docs" ||
       stage === "favorites" ||
-      stage === "workspace_links" ||
       stage === "members" ||
       stage === "access"
     ) {
@@ -374,6 +357,26 @@ export const processDeletion = internalMutation({
       );
       if (deletedRows) await scheduleProcess(ctx, args.projectId);
       else await advanceStage(ctx, args.projectId, stage);
+      return null;
+    }
+
+    if (stage === "workspace_links") {
+      // Shared rows that named this project stop naming it; one left with
+      // no project goes to the trash. Paged through the holder with the
+      // deletion cursor, one bounded page per run.
+      const page = isWorkspace(project)
+        ? { done: true, cursor: "" }
+        : await pruneProjectFromSharedRowsPage(ctx, {
+            organizationId: project.organizationId,
+            projectId: args.projectId,
+            actorId,
+            cursor: project.deletionCursor ?? null,
+          });
+      if (page.done) await advanceStage(ctx, args.projectId, stage);
+      else {
+        await ctx.db.patch(args.projectId, { deletionCursor: page.cursor });
+        await scheduleProcess(ctx, args.projectId);
+      }
       return null;
     }
 

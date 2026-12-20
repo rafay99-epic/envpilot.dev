@@ -109,39 +109,51 @@ async function trashRow(
   });
 }
 
+/** Holder rows read per prune page. */
+const PRUNE_PAGE = 64;
+
 /**
  * A project left the organization (deleted, or moved to another one): drop
  * it from every shared row that names it. A row left reaching no live
  * project goes to the trash, so it stops holding a limit slot and its key.
  * Rows that reach every project need nothing; that reach is resolved live.
+ *
+ * One bounded page per call; the caller keeps the cursor and calls again
+ * until `done` (Convex allows one paginated read per function).
  */
-export async function pruneProjectFromSharedRows(
+export async function pruneProjectFromSharedRowsPage(
   ctx: MutationCtx,
-  organizationId: Id<"organizations">,
-  projectId: Id<"projects">,
-  actorId: Id<"users">
-): Promise<void> {
-  const holder = await findSharedHolder(ctx.db, organizationId);
-  if (!holder) return;
-  const rows = await ctx.db
+  args: {
+    organizationId: Id<"organizations">;
+    projectId: Id<"projects">;
+    actorId: Id<"users">;
+    cursor: string | null;
+  }
+): Promise<{ done: boolean; cursor: string }> {
+  const holder = await findSharedHolder(ctx.db, args.organizationId);
+  if (!holder) return { done: true, cursor: "" };
+  const page = await ctx.db
     .query("environmentVariables")
     .withIndex("by_project_deleted", (q) =>
       q.eq("projectId", holder._id).eq("deletedAt", undefined)
     )
-    .collect();
-  for (const row of rows) {
-    if (!row.appliesTo?.includes(projectId)) continue;
-    const live = (await reachedProjects(ctx.db, organizationId, row.appliesTo))
+    .paginate({ cursor: args.cursor, numItems: PRUNE_PAGE });
+  for (const row of page.page) {
+    if (!row.appliesTo?.includes(args.projectId)) continue;
+    const live = (
+      await reachedProjects(ctx.db, args.organizationId, row.appliesTo)
+    )
       .map((project) => project._id)
-      .filter((id) => id !== projectId);
+      .filter((id) => id !== args.projectId);
     if (live.length > 0) {
       await ctx.db.patch(row._id, { appliesTo: live, updatedAt: Date.now() });
       continue;
     }
-    await trashRow(ctx, row, holder, actorId, "no project left", {
+    await trashRow(ctx, row, holder, args.actorId, "no project left", {
       noProjectLeft: true,
     });
   }
+  return { done: page.isDone, cursor: page.continueCursor };
 }
 
 /**
