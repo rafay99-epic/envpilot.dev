@@ -23,6 +23,7 @@ import {
 } from "@/lib/error-messages";
 import {
   otherSharingProjects,
+  canEditOnlyHere,
   ownValueEnvironments,
   reachWithout,
   rotationChange,
@@ -86,6 +87,7 @@ export function SharedVariableEditDialog({
   projectName,
   organizationId,
   canCreateVariable,
+  canUpdateVariable,
   showRotation,
 }: {
   variable: Variable | null;
@@ -94,6 +96,7 @@ export function SharedVariableEditDialog({
   projectName: string;
   organizationId: Id<"organizations"> | undefined;
   canCreateVariable: boolean;
+  canUpdateVariable: boolean;
   /** The org's secret_rotation gate, as for every other variable. */
   showRotation: boolean;
 }) {
@@ -141,9 +144,10 @@ export function SharedVariableEditDialog({
       throw new Error(problem);
     }
 
-    try {
-      let requested = false;
-      if (fieldsChanged || scope === "this") {
+    // 1. The value and fields. A failure here saved nothing.
+    let fields: FieldsOutcome = "unchanged";
+    if (fieldsChanged || scope === "this") {
+      try {
         const result = await update({
           variableId: row.variableId,
           viaProjectId: projectId,
@@ -161,33 +165,37 @@ export function SharedVariableEditDialog({
           rotationFrequencyDays: rotation,
           scope,
         });
-        requested = "requested" in result;
+        fields = "requested" in result ? "requested" : "saved";
+      } catch (error) {
+        if (proposeOnProtected(error, row, { kind: "update" })) return;
+        const message = sanitizeConvexError(error);
+        toast.error(message);
+        throw new Error(message);
       }
-      // A protected field edit is filed for approval; the project change
-      // still goes ahead (or is proposed) on its own.
-      if (reachChanged) {
+    }
+
+    // 2. The projects it reaches, reported on its own: a refused reach
+    // change never turns a saved value into a failed save.
+    if (reachChanged) {
+      try {
         await setReach({
           variableId: row.variableId,
           reach: toReachArg(reach),
         });
+      } catch (error) {
+        if (fields !== "unchanged") toast.success(fieldsSummary(fields));
+        if (proposeOnProtected(error, row, { kind: "update", reach })) return;
+        const message = sanitizeConvexError(error);
+        if (fields === "unchanged") {
+          toast.error(message);
+          throw new Error(message);
+        }
+        toast.error(`The projects were not changed: ${message}`);
+        return;
       }
-      toast.success(
-        requested
-          ? reachChanged
-            ? "Projects updated. The value change was sent for approval."
-            : "Sent for approval."
-          : scope === "this"
-            ? `${projectName} now has its own value.`
-            : reach === "all"
-              ? "Updated in every project."
-              : `Updated in ${reach.length} projects.`
-      );
-    } catch (error) {
-      if (proposeOnProtected(error, row, { kind: "update", reach })) return;
-      const message = sanitizeConvexError(error);
-      toast.error(message);
-      throw new Error(message);
     }
+
+    toast.success(saveSummary(fields, reachChanged, scope, reach, projectName));
   };
 
   return (
@@ -241,7 +249,10 @@ export function SharedVariableEditDialog({
               {
                 value: "this",
                 label: `Only ${projectName}`,
-                disabled: !canCreateVariable,
+                disabled: !canEditOnlyHere(variable?.ownOverlaps, {
+                  canCreate: canCreateVariable,
+                  canUpdate: canUpdateVariable,
+                }),
               },
             ]}
           />
@@ -249,6 +260,33 @@ export function SharedVariableEditDialog({
       }
     />
   );
+}
+
+type FieldsOutcome = "saved" | "requested" | "unchanged";
+
+function fieldsSummary(fields: Exclude<FieldsOutcome, "unchanged">): string {
+  return fields === "saved"
+    ? "Value saved."
+    : "The value change was sent for approval.";
+}
+
+/** The success toast for a shared edit, naming what changed. */
+function saveSummary(
+  fields: FieldsOutcome,
+  reachChanged: boolean,
+  scope: "all" | "this",
+  reach: Reach,
+  projectName: string
+): string {
+  if (fields === "requested") {
+    return reachChanged
+      ? "Projects updated. The value change was sent for approval."
+      : "Sent for approval.";
+  }
+  if (scope === "this") return `${projectName} now has its own value.`;
+  return reach === "all"
+    ? "Updated in every project."
+    : `Updated in ${reach.length} projects.`;
 }
 
 /**

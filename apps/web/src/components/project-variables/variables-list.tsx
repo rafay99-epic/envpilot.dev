@@ -7,7 +7,11 @@ import { AnimatedList } from "@/components/dashboard/animated-list";
 import { VariableListItem } from "@/components/variables";
 import { OwnValuePill, SharedPill } from "@/components/variables/shared-pills";
 import type { Tag } from "@/hooks";
-import { sharedDeleteOptions, type SharedRow } from "@/lib/shared-variables";
+import {
+  canEditOnlyHere,
+  sharedDeleteOptions,
+  type SharedRow,
+} from "@/lib/shared-variables";
 import { VariablesEmptyState } from "./variables-empty-state";
 import type { Variable, VariableCapabilities } from "./types";
 
@@ -100,7 +104,11 @@ export function VariablesList({
                   // all of them; "only this project" needs create here.
                   canEdit={
                     shared
-                      ? shared.canEdit || canCreateVariable
+                      ? shared.canEdit ||
+                        canEditOnlyHere(variable.ownOverlaps, {
+                          canCreate: canCreateVariable,
+                          canUpdate: canUpdateVariable,
+                        })
                       : canUpdateVariable || variable.permission === "write"
                   }
                   canDelete={

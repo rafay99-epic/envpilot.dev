@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Id } from "@convex/_generated/dataModel";
 import {
+  canEditOnlyHere,
   matchesSharingFilter,
   mergeSharedRows,
   otherSharingProjects,
@@ -269,5 +270,19 @@ describe("rotationChange", () => {
     expect(rotationChange(null, 30)).toBe(30);
     expect(rotationChange(90, 30)).toBe(30);
     expect(rotationChange(90, 0)).toBeNull();
+  });
+});
+
+describe("canEditOnlyHere", () => {
+  it("needs update when this project already has its own value", () => {
+    const rights = { canCreate: true, canUpdate: false };
+    expect(canEditOnlyHere([["production"]], rights)).toBe(false);
+    expect(canEditOnlyHere([], rights)).toBe(true);
+  });
+
+  it("needs create when it does not", () => {
+    expect(
+      canEditOnlyHere(undefined, { canCreate: false, canUpdate: true })
+    ).toBe(false);
   });
 });

@@ -160,6 +160,18 @@ export function rotationChange(
   return after === 0 ? null : after;
 }
 
+/**
+ * Whether "Only this project" is open to the caller: it updates the
+ * project's existing own value when there is one (update right), else
+ * creates one (create right).
+ */
+export function canEditOnlyHere(
+  ownOverlaps: readonly string[][] | undefined,
+  rights: { canCreate: boolean; canUpdate: boolean }
+): boolean {
+  return (ownOverlaps?.length ?? 0) > 0 ? rights.canUpdate : rights.canCreate;
+}
+
 /** "A", "A and B", "A, B and C". */
 export function listNames(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";
