@@ -64,6 +64,18 @@ describe("refreshAccessToken", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("treats a WorkOS 408 as upstream, not as the user's network", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(408, {})));
+
+    const refresh = refreshAccessToken("refresh-a");
+    await vi.runAllTimersAsync();
+
+    await expect(refresh).resolves.toMatchObject({
+      kind: "transient",
+      cause: "upstream",
+    });
+  });
+
   it("does not treat a malformed success response as a dead session", async () => {
     vi.stubGlobal(
       "fetch",

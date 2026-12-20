@@ -254,9 +254,10 @@ function isTimeoutError(error: unknown): boolean {
 }
 
 function transientCause(status: number): RefreshTransientCause | null {
-  if (status === 408) return "timeout";
   if (status === 429) return "rate_limited";
-  if ([500, 502, 503, 504].includes(status)) return "upstream";
+  // A 408 is WorkOS answering, so it is upstream. "timeout" is reserved for
+  // our own abort, which the CLI treats as the user's network.
+  if ([408, 500, 502, 503, 504].includes(status)) return "upstream";
   return null;
 }
 
