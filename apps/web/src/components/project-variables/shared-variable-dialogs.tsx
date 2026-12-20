@@ -103,7 +103,6 @@ export function SharedVariableEditDialog({
   const { update } = useSharedActions();
   const protection = useProtection(row ? projectId : undefined);
   const picker = useSharedPicker(row ? organizationId : undefined);
-  const proposeOnProtected = useProposeOnProtected(row ? projectId : undefined);
   // Remembered per row, so opening another row starts from its default:
   // every project when the caller may edit them all, else only this one.
   const [picked, setPicked] = useState<{
