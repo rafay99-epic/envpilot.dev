@@ -13,6 +13,9 @@ import {
   hasCapability,
   getVariableAccess,
   getVariableAccessIn,
+  loadCallerVariableAccess,
+  variableAccessFor,
+  type CallerVariableAccess,
   isEnvironmentScopeAllowed,
 } from "../../lib/authz";
 import {
@@ -122,27 +125,65 @@ export const forProject = query({
     const all = await holderRows(ctx, holder);
     const limit = { used: all.length, max };
 
-    // This project's own environments per shared key, read by key through
-    // the index so the override flags are exact however many own rows the
-    // project has.
-    const ownEnvsByKey = new Map<string, Set<string>>();
-    const ownEnvs = async (key: string) => {
-      let envs = ownEnvsByKey.get(key);
-      if (!envs) {
-        const rows = await ctx.db
-          .query("environmentVariables")
-          .withIndex("by_project_and_key", (q) =>
-            q.eq("projectId", args.projectId).eq("key", key)
-          )
-          .collect();
-        envs = new Set(
-          rows
-            .filter((row) => row.deletedAt === undefined)
-            .flatMap((row) => row.environments)
-        );
-        ownEnvsByKey.set(key, envs);
+    // This project's own rows per shared key, read by key through the index
+    // so the override flags are exact however many own rows it has.
+    const ownByKey = new Map<string, Doc<"environmentVariables">[]>();
+    const ownRows = async (key: string) => {
+      let rows = ownByKey.get(key);
+      if (!rows) {
+        rows = (
+          await ctx.db
+            .query("environmentVariables")
+            .withIndex("by_project_and_key", (q) =>
+              q.eq("projectId", args.projectId).eq("key", key)
+            )
+            .collect()
+        ).filter((row) => row.deletedAt === undefined);
+        ownByKey.set(key, rows);
       }
-      return envs;
+      return rows;
+    };
+
+    // Environments every shared row reaching this project covers, per key:
+    // what revertAllToShared takes off an own row.
+    const sharedEnvsByKey = new Map<string, Set<string>>();
+    for (const row of all) {
+      if (!reaches(row.appliesTo, args.projectId)) continue;
+      const envs = sharedEnvsByKey.get(row.key) ?? new Set<string>();
+      for (const env of row.environments) envs.add(env);
+      sharedEnvsByKey.set(row.key, envs);
+    }
+
+    // Reverting an own row narrows it (an update: write access to that row)
+    // or, when nothing is left, trashes it (the delete right here). Both
+    // resolved once per call, the same checks updateCore and removeCore make.
+    let caller: CallerVariableAccess | null | undefined;
+    let canDeleteHere: boolean | undefined;
+    const canRevertOwn = async (own: Doc<"environmentVariables">) => {
+      const covered = sharedEnvsByKey.get(own.key) ?? new Set<string>();
+      if (own.environments.every((env) => covered.has(env))) {
+        canDeleteHere ??= await assertProjectCapability(
+          ctx,
+          actor._id,
+          project._id,
+          "project.variables.delete",
+          project
+        )
+          .then(() => true)
+          .catch(() => false);
+        return canDeleteHere;
+      }
+      if (caller === undefined) {
+        caller = await loadCallerVariableAccess(
+          ctx,
+          actor._id,
+          project.organizationId
+        );
+      }
+      return (
+        caller !== null &&
+        variableAccessFor(caller, own, [project._id]) === "write"
+      );
     };
 
     const projects = await activeProjectsQuery(
@@ -214,7 +255,14 @@ export const forProject = query({
       // scope and the row's grants. The access context resolved above holds
       // all three, so this is the list rule with no per-row reads.
       const canReveal = mapVariableRow(row, access).hasAccess;
-      const shadowed = await ownEnvs(row.key);
+      const shadowing = (await ownRows(row.key)).filter((own) =>
+        own.environments.some((env) => row.environments.includes(env))
+      );
+      let canRevert = shadowing.length > 0;
+      for (const own of shadowing) {
+        if (!canRevert) break;
+        canRevert = await canRevertOwn(own);
+      }
       rows.push({
         variableId: row._id,
         key: row.key,
@@ -230,7 +278,9 @@ export const forProject = query({
         canReveal,
         reach: reachOf(row.appliesTo),
         reachedProjects: reached.map((p) => ({ _id: p._id, name: p.name })),
-        overriddenHere: row.environments.some((env) => shadowed.has(env)),
+        overriddenHere: shadowing.length > 0,
+        // Whether "Use shared value" on the own row(s) here would go through.
+        canRevert,
         canEdit,
         canDelete: await canDeleteRow(row),
       });
