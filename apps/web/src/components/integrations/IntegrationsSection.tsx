@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
@@ -65,6 +65,28 @@ type ProviderState =
   | { status: "loading" }
   | { status: "error" }
   | { status: "ready"; slack: boolean; discord: boolean };
+
+/** Which chat providers this deployment can connect. Toasts on failure. */
+async function fetchProviderState(): Promise<ProviderState> {
+  try {
+    const response = await fetch("/api/integrations/providers", {
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error("Provider lookup failed");
+    const data = (await response.json()) as {
+      slack?: unknown;
+      discord?: unknown;
+    };
+    return {
+      status: "ready",
+      slack: data.slack === true,
+      discord: data.discord === true,
+    };
+  } catch {
+    toast.error("Connection options could not be loaded.");
+    return { status: "error" };
+  }
+}
 
 function providerName(provider: Provider): string {
   return provider === "slack" ? "Slack" : "Discord";
@@ -227,31 +249,15 @@ export function IntegrationsSection({
     null
   );
 
-  const loadProviders = useCallback(async () => {
-    setProviderState({ status: "loading" });
-    try {
-      const response = await fetch("/api/integrations/providers", {
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error("Provider lookup failed");
-      const data = (await response.json()) as {
-        slack?: unknown;
-        discord?: unknown;
-      };
-      setProviderState({
-        status: "ready",
-        slack: data.slack === true,
-        discord: data.discord === true,
-      });
-    } catch {
-      setProviderState({ status: "error" });
-      toast.error("Connection options could not be loaded.");
-    }
-  }, []);
-
   useEffect(() => {
-    void loadProviders();
-  }, [loadProviders]);
+    let cancelled = false;
+    void fetchProviderState().then((next) => {
+      if (!cancelled) setProviderState(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const searchParams = useSearchParams();
   const pathname = usePathname();
@@ -478,7 +484,13 @@ export function IntegrationsSection({
               <p className="text-sm text-ink-muted">
                 Connection options are temporarily unavailable.
               </p>
-              <TerminalButton variant="secondary" onClick={loadProviders}>
+              <TerminalButton
+                variant="secondary"
+                onClick={() => {
+                  setProviderState({ status: "loading" });
+                  void fetchProviderState().then(setProviderState);
+                }}
+              >
                 Retry
               </TerminalButton>
             </div>
