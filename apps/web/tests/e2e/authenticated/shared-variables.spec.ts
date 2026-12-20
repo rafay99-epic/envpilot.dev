@@ -5,6 +5,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import { authedConvex } from "../convex";
 import { hasE2ECredentials, SKIP_REASON } from "../env";
 import {
+  fixtureError,
   getWorkerProjectSlug,
   resolveOwnedProject,
   variableRow,
@@ -47,8 +48,12 @@ async function ensurePeerProject(
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    // A tier cap on projects means this org cannot host the fixture.
-    if (!/already exists/i.test(message)) return null;
+    // Another test in this worker created it first: fine.
+    if (/already exists/i.test(message)) return peer;
+    // A tier cap on projects is a missing precondition: the caller skips.
+    if (/limit/i.test(message)) return null;
+    // Anything else is a real failure, never a silent skip.
+    throw fixtureError(`creating the shared peer project failed: ${message}`);
   }
   return peer;
 }
