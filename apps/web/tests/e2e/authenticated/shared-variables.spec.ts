@@ -83,9 +83,11 @@ async function deleteEverywhere(page: Page, key: string) {
     await deleteButton.click();
     const dialog = page.getByRole("dialog");
     if (isShared) {
-      await dialog.getByRole("radio", { name: /Delete from all/ }).check();
+      // Test ids, not labels: the delete-all label is "Delete", "Delete from
+      // all N projects" or "Delete from every project" depending on reach.
+      await dialog.getByTestId("shared-delete-all").check();
       await dialog.getByRole("textbox").fill(key);
-      await dialog.getByRole("button", { name: /^Delete from all/ }).click();
+      await dialog.getByTestId("shared-delete-confirm").click();
     } else {
       await dialog.getByRole("textbox").fill(key);
       await dialog.getByRole("button", { name: "Delete", exact: true }).click();
