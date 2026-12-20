@@ -519,6 +519,12 @@ describe("requestReaches (what a request on the holder is checked across)", () =
     ).toEqual(["all"]);
   });
 
+  it("checks a share that names no reach as every project, as it is applied", () => {
+    expect(
+      requestReaches({ projectId: SOURCE, appliesTo: undefined }, H, undefined)
+    ).toEqual([[SOURCE], "all"]);
+  });
+
   it("falls back to every project when nothing names a reach", () => {
     expect(requestReaches(null, H, undefined)).toEqual(["all"]);
   });

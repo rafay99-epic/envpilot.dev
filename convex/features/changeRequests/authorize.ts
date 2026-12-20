@@ -307,8 +307,9 @@ export async function assertCouldWriteDirectly(
  * Every reach a request on the shared holder touches, so scope and
  * protection are decided across all of them: the target's current reach
  * (its project list when it lives on the holder, or the project it is
- * shared FROM when a share moves an own row in) and the proposed one.
- * Pure so the rule is testable.
+ * shared FROM when a share moves an own row in) and the proposed one. A
+ * share that names no reach is applied as every project, so it is checked
+ * as every project too. Pure so the rule is testable.
  */
 export function requestReaches(
   target: Pick<Doc<"environmentVariables">, "projectId" | "appliesTo"> | null,
@@ -316,14 +317,13 @@ export function requestReaches(
   proposed: Reach | undefined
 ): Reach[] {
   const reaches: Reach[] = [];
+  const isShare = target !== null && target.projectId !== holderId;
   if (target) {
-    reaches.push(
-      target.projectId === holderId
-        ? reachOf(target.appliesTo)
-        : [target.projectId]
-    );
+    reaches.push(isShare ? [target.projectId] : reachOf(target.appliesTo));
   }
-  if (proposed !== undefined) reaches.push(proposed);
+  // Applied as `payload.reach ?? "all"` (apply.ts, authorize's share branch).
+  const effective = proposed ?? (isShare ? "all" : undefined);
+  if (effective !== undefined) reaches.push(effective);
   return reaches.length > 0 ? reaches : ["all"];
 }
 
