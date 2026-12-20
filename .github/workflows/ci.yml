@@ -974,9 +974,10 @@ jobs:
           } > /tmp/release-body.md
           cat /tmp/release-body.md
 
+      # No continue-on-error: the release gate already required build-cli and
+      # build-extension to succeed, so a missing artifact is a real fault.
       - name: Download CLI artifact
         if: needs.changes.outputs.run_cli == 'true'
-        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: envpilot-cli-${{ github.sha }}
@@ -984,7 +985,6 @@ jobs:
 
       - name: Download VSIX artifact
         if: needs.changes.outputs.run_extension == 'true'
-        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: envpilot-vsix-${{ github.sha }}
