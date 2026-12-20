@@ -313,6 +313,7 @@ export function VariableForm({
         onCancel={onCancel}
         isSubmitting={isSubmitting}
         checking={picker.pending}
+        blockedReason={picker.limitBlocked}
         proposing={proposing}
         label={label}
       />
@@ -343,6 +344,7 @@ function FormActions({
   onCancel,
   isSubmitting,
   checking,
+  blockedReason,
   proposing,
   label,
 }: {
@@ -351,6 +353,8 @@ function FormActions({
   isSubmitting: boolean;
   /** The shared clash preview is still running. */
   checking: boolean;
+  /** Why the submit is disabled outright, e.g. the shared variable cap. */
+  blockedReason: string | null;
   proposing: boolean;
   label: string;
 }) {
@@ -371,7 +375,8 @@ function FormActions({
         <button
           type="submit"
           data-testid="variable-submit"
-          disabled={isSubmitting || checking}
+          disabled={isSubmitting || checking || blockedReason !== null}
+          title={blockedReason ?? undefined}
           className="rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 bg-ink text-ink-inverse hover:bg-ink-muted"
         >
           {isSubmitting

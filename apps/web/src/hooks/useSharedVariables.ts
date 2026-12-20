@@ -10,6 +10,7 @@ import {
   addedProjects,
   isSharedReach,
   pickedReach,
+  reachConflictNote,
   toReachArg,
   type Reach,
 } from "@/lib/shared-variables";
@@ -140,6 +141,8 @@ type ReachPickerSharing = {
   initialReach: Reach;
   projects: readonly { _id: Id<"projects"> }[] | undefined;
   disabled?: boolean;
+  /** A shared pick cannot be saved (the tier cap): the reason. */
+  sharedBlocked?: string;
   checkClashes?: {
     variableId?: Id<"environmentVariables">;
     /**
@@ -189,6 +192,16 @@ function clashTarget(
   return { enabled: added.length > 0, reach: added, keepOnly };
 }
 
+/** The tier-cap reason, when a NEW pick would share and the cap is hit. */
+function sharedLimitReason(
+  sharing: ReachPickerSharing | undefined,
+  reach: Reach,
+  editingShared: boolean
+): string | null {
+  if (editingShared || !isSharedReach(reach)) return null;
+  return sharing?.sharedBlocked ?? null;
+}
+
 /**
  * Why a save must wait or stop: the projects moved under the user's pick,
  * or a replacing save's preview is pending or failed.
@@ -198,9 +211,7 @@ function blockReason(
   replacing: boolean,
   conflictKey: string | null
 ): string | null {
-  if (conflictKey !== null) {
-    return `The projects for ${conflictKey} changed while you were editing. Reopen to see the current list.`;
-  }
+  if (conflictKey !== null) return reachConflictNote(conflictKey);
   if (!replacing) return null;
   if (check.status === "checking") {
     return "Checking the other projects. Try again in a moment.";
@@ -257,6 +268,7 @@ export function useReachPicker(
     enabled: target.enabled,
   });
   const clashes = check.clashes;
+  const limitBlocked = sharedLimitReason(sharing, reach, target.keepOnly);
 
   return {
     reach,
@@ -267,11 +279,15 @@ export function useReachPicker(
     shared: target.keepOnly || isSharedReach(reach),
     count: reach === "all" ? (sharing?.projects?.length ?? 0) : reach.length,
     clashes,
-    blocked: blockReason(
-      check,
-      target.enabled && !target.keepOnly,
-      conflict ? form.key : null
-    ),
+    /** The tier cap, when the pick would share: the submit is disabled. */
+    limitBlocked,
+    blocked:
+      limitBlocked ??
+      blockReason(
+        check,
+        target.enabled && !target.keepOnly,
+        conflict ? form.key : null
+      ),
     /** The user changed Projects and the row's projects moved meanwhile. */
     conflict,
     pending: target.enabled && check.status === "checking",

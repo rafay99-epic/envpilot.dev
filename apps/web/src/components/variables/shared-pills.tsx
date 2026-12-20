@@ -6,6 +6,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import {
   listNames,
   otherSharingProjects,
+  reachesOnlyOne,
   type SharedRow,
 } from "@/lib/shared-variables";
 
@@ -45,7 +46,9 @@ export function SharedPill({
         </span>
         {listNames(row.reachedProjects.map((project) => project.name))}
         <span className="block text-ink-subtle">
-          Edit here to change all, or just {projectName}.
+          {reachesOnlyOne(row)
+            ? "Edit here to change it."
+            : `Edit here to change all, or just ${projectName}.`}
         </span>
       </span>
     </span>

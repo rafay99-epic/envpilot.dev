@@ -10,6 +10,7 @@ import {
   mergeSharedRows,
   otherSharingProjects,
   pickedReach,
+  reachConflictNote,
   ownValueEnvironments,
   revertOutcome,
   reachesOnlyOne,
@@ -259,9 +260,7 @@ describe("ownValueEnvironments", () => {
     expect(
       ownValueEnvironments(["development", "production"], row, [])
     ).toBeUndefined();
-    expect(ownValueEnvironments(["development"], row, [])).toEqual([
-      "development",
-    ]);
+    expect(ownValueEnvironments(["development"], row, [])).toBeUndefined();
   });
 });
 
@@ -410,5 +409,26 @@ describe("reachesOnlyOne", () => {
         reachedProjects: [{ _id: A, name: "Portal" }],
       })
     ).toBe(false);
+  });
+});
+
+describe("a reach that moves while the drawer is open", () => {
+  it("refuses the user's pick with the reopen note", () => {
+    // Opened on [A, B]; someone else adds C; the user drops B.
+    const opened = [A, B];
+    const liveAfter = [A, B, C];
+    const state = pickedReach(opened, liveAfter, [A]);
+    expect(state.conflict).toBe(true);
+    expect(reachConflictNote("API_KEY")).toBe(
+      "The projects for API_KEY changed while you were editing. Reopen to see the current list."
+    );
+  });
+
+  it("shows the new reach when the user has not touched Projects", () => {
+    expect(pickedReach([A, B], [A, B, C], null)).toEqual({
+      reach: [A, B, C],
+      edited: false,
+      conflict: false,
+    });
   });
 });

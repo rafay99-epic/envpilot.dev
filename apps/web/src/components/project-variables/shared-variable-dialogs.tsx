@@ -101,7 +101,14 @@ export function SharedVariableEditDialog({
   /** The org's secret_rotation gate, as for every other variable. */
   showRotation: boolean;
 }) {
-  const row = variable?.shared ?? null;
+  // The list hands over the row as it was when clicked; read it live so a
+  // change someone else makes while the drawer is open is seen (the
+  // Projects row refuses to overwrite a reach that moved underneath).
+  const snapshot = variable?.shared ?? null;
+  const live = useSharedForProject(snapshot ? projectId : undefined)?.rows.find(
+    (candidate) => candidate.variableId === snapshot?.variableId
+  );
+  const row = snapshot ? (live ?? snapshot) : null;
   const { update } = useSharedActions();
   const protection = useProtection(row ? projectId : undefined);
   const picker = useSharedPicker(row ? organizationId : undefined);
@@ -332,6 +339,15 @@ function ownValueProblem(
   }
   if (data.value === "" && !row.canReveal && !hasOwnValue(row, ownOverlaps)) {
     return `Enter a value to give ${projectName} its own.`;
+  }
+  // The own row is not on the loaded list, so its environments are unknown
+  // here; changing them could drop some. Its other fields still save.
+  if (
+    row.overriddenHere &&
+    ownOverlaps.length === 0 &&
+    !sameMembers(data.environments, row.environments)
+  ) {
+    return `${projectName}'s own ${row.key} is further down the list. Load more variables to change its environments, or edit that row directly.`;
   }
   return null;
 }

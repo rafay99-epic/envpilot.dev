@@ -99,6 +99,11 @@ export function pickedReach(
   };
 }
 
+/** The note a drawer shows when its pick would overwrite a moved reach. */
+export function reachConflictNote(key: string): string {
+  return `The projects for ${key} changed while you were editing. Reopen to see the current list.`;
+}
+
 /** Projects `next` reaches that `before` did not, out of the listed ones. */
 export function addedProjects(
   before: Reach,
@@ -299,7 +304,7 @@ export function mergeSharedRows<T extends ListableRow>(
  * any this project's own value already has outside the shared row, so the
  * own row never loses an environment the edit was not about. When the own
  * row exists but is not on the loaded page, its environments are left to
- * the server (undefined) unless the user changed the picked set.
+ * the server (undefined).
  */
 export function ownValueEnvironments(
   picked: readonly string[],
@@ -311,9 +316,9 @@ export function ownValueEnvironments(
     const taken = new Set([...row.environments, ...picked]);
     return [...picked, ...own.filter((env) => !taken.has(env))];
   }
-  if (row.overriddenHere && sameMembers(picked, row.environments)) {
-    return undefined;
-  }
+  // The own row exists but is not loaded: its environments are unknown
+  // here, so the server keeps them (ownValueProblem refuses a change).
+  if (row.overriddenHere) return undefined;
   return [...picked];
 }
 

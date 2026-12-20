@@ -274,6 +274,8 @@ export interface SharingConfig {
   };
   /** Shown under the row while the reach is shared, e.g. the tier cap. */
   notice?: ReactNode;
+  /** Set when a shared pick cannot be saved (the tier cap): the reason. */
+  sharedBlocked?: string;
 }
 
 /** The Projects row with its notice and clash notes, driven by the form. */

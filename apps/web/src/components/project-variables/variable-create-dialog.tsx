@@ -158,6 +158,9 @@ export function VariableCreateDialog({
               lockCurrent: true,
               hint: `Leave it on just ${projectName} for a normal variable. Pick more and they share one value: edit once, every project updates.`,
               checkClashes: {},
+              sharedBlocked: atLimit
+                ? "Shared variable limit reached. Upgrade your plan to share more."
+                : undefined,
               notice: atLimit ? (
                 <p className="rounded-lg px-3 py-2.5 text-[13px] bg-warning-soft text-warning">
                   Shared variable limit reached ({sharedLimit.used}/
