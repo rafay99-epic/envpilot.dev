@@ -22,7 +22,7 @@
     },
     "apps/admin": {
       "name": "@envpilot/admin",
-      "version": "1.14.0",
+      "version": "1.14.1",
       "dependencies": {
         "@dnd-kit/core": "^6.3.1",
         "@dnd-kit/utilities": "^3.2.2",
@@ -60,7 +60,7 @@
     },
     "apps/blog": {
       "name": "@envpilot/blog",
-      "version": "1.9.3",
+      "version": "1.9.4",
       "dependencies": {
         "@envpilot/ui": "workspace:*",
         "date-fns": "^4.4.0",
@@ -90,7 +90,7 @@
     },
     "apps/cli": {
       "name": "@envpilot/cli",
-      "version": "1.23.1",
+      "version": "1.23.3",
       "bin": {
         "envpilot": "./dist/index.js",
       },
@@ -125,7 +125,7 @@
     },
     "apps/docs": {
       "name": "@envpilot/docs",
-      "version": "2.7.0",
+      "version": "2.7.2",
       "dependencies": {
         "@envpilot/ui": "workspace:*",
         "gray-matter": "^4.0.3",
@@ -154,7 +154,7 @@
     },
     "apps/vscode-extension": {
       "name": "envpilot",
-      "version": "1.17.2",
+      "version": "1.17.3",
       "dependencies": {
         "@sentry/node": "^10.78.2",
         "axios": "^1.22.0",
@@ -165,7 +165,7 @@
         "@envpilot/secret-files": "workspace:*",
         "@envpilot/tsconfig": "workspace:*",
         "@types/node": "^22.20.8",
-        "@types/vscode": "^1.150.0",
+        "@types/vscode": "^1.85.0",
         "@vscode/vsce": "^3.9.2",
         "esbuild": "^0.19.12",
         "eslint": "^9.39.5",
@@ -177,7 +177,7 @@
     },
     "apps/web": {
       "name": "@envpilot/web",
-      "version": "1.72.0",
+      "version": "1.72.3",
       "dependencies": {
         "@envpilot/ui": "workspace:*",
         "@modelcontextprotocol/sdk": "^1.32.3",
@@ -302,9 +302,9 @@
         "typescript": "^5.9.3",
       },
       "peerDependencies": {
-        "next": "^16.5.3",
-        "react": "^19.3.1",
-        "react-dom": "^19.3.1",
+        "next": "^16",
+        "react": "^19",
+        "react-dom": "^19",
       },
     },
   },

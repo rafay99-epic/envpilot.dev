@@ -15,6 +15,16 @@
 
 <!-- entry -->
 ---
+title: Updated dependencies across the platform
+version: v1.72.3
+date: 2026-12-20
+types: [improvement]
+---
+
+The web app, CLI (`1.23.3`) and VS Code extension (`1.17.3`) now run on Next.js 16.5, React 19.3 and Convex 1.52, with every other dependency on its latest compatible release. Nothing changes in how they behave.
+
+<!-- entry -->
+---
 title: Agents can manage variables, secret files and shared accounts over MCP
 version: v1.72.0
 date: 2026-11-01
