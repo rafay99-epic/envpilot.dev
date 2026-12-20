@@ -135,6 +135,24 @@ function writeSecretFile(root: string, file: EnvpilotFile): void {
       throw new Error("refusing a path that escapes through a symlink");
     }
   }
+  writeSecretBytes(
+    destination,
+    Buffer.from(file.content, "base64"),
+    file.mode === "0400" ? 0o400 : 0o600
+  );
+}
+
+/**
+ * Stage secret bytes into a fresh exclusive temp file and rename it over
+ * `destination`. A pre-existing file never holds the secret at its old,
+ * possibly world-readable mode, and a symlink at the destination is refused
+ * rather than written through. Used by secret files and by `env-file`.
+ */
+function writeSecretBytes(
+  destination: string,
+  body: Buffer,
+  mode: number
+): void {
   try {
     if (lstatSync(destination).isSymbolicLink()) {
       throw new Error("refusing to write through a symlink");
@@ -143,17 +161,10 @@ function writeSecretFile(root: string, file: EnvpilotFile): void {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
-  // A pre-existing file keeps its old (possibly world-readable) mode while
-  // new secret contents land in it, so stage into a fresh exclusive temp at
-  // the restrictive mode and rename over the target instead.
   mkdirSync(dirname(destination), { recursive: true });
-  const mode = file.mode === "0400" ? 0o400 : 0o600;
   const temp = `${destination}.envpilot-${process.pid}-${randomBytes(8).toString("hex")}.tmp`;
   try {
-    writeFileSync(temp, Buffer.from(file.content, "base64"), {
-      mode,
-      flag: "wx",
-    });
+    writeFileSync(temp, body, { mode, flag: "wx" });
     chmodSync(temp, mode);
     renameSync(temp, destination);
   } catch (error) {
@@ -165,6 +176,31 @@ function writeSecretFile(root: string, file: EnvpilotFile): void {
     throw error;
   }
   chmodSync(destination, mode);
+}
+
+/**
+ * Lines of a multiline value shorter than this are not registered on their
+ * own. A `}` or `{` line would otherwise mask every brace in the job log.
+ */
+const MIN_MASKABLE_LINE = 6;
+
+/**
+ * Register a value with the runner's log masker.
+ *
+ * The masker matches line by line, so a PEM key or pretty-printed JSON
+ * registered only as one multi-line string was printed in full when a later
+ * step echoed it. Each line is registered as well as the whole value.
+ * Blank values are skipped: setSecret("") masks every line of the log.
+ */
+function maskValue(value: string): void {
+  // setSecret on blank or whitespace-only text masks every space in the log.
+  if (value.trim() === "") return;
+  core.setSecret(value);
+  if (!value.includes("\n")) return;
+  for (const line of value.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.length >= MIN_MASKABLE_LINE) core.setSecret(trimmed);
+  }
 }
 
 export async function run(): Promise<void> {
@@ -191,13 +227,8 @@ export async function run(): Promise<void> {
 
     // CRITICAL ORDER: mask every value before anything that could export or
     // log it, so it is redacted in logs even if a later workflow step echoes
-    // it. Skip empty values — core.setSecret("") would mask every subsequent
-    // log line for the rest of the job.
-    for (const variable of variables) {
-      if (variable.value !== "") {
-        core.setSecret(variable.value);
-      }
-    }
+    // it.
+    for (const variable of variables) maskValue(variable.value);
 
     if (exportEnv) {
       for (const variable of variables) {
@@ -206,11 +237,11 @@ export async function run(): Promise<void> {
     }
 
     if (envFile) {
-      const content = buildDotenvContent(variables);
-      writeFileSync(envFile, content, { mode: 0o600 });
-      // writeFileSync only applies `mode` when creating a new file; chmod
-      // explicitly so an existing file at this path also ends up 0600.
-      chmodSync(envFile, 0o600);
+      writeSecretBytes(
+        resolve(envFile),
+        Buffer.from(buildDotenvContent(variables), "utf8"),
+        0o600
+      );
     }
 
     core.info(
