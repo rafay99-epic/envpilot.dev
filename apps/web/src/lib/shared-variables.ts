@@ -60,6 +60,17 @@ export function toggleReach(
   return next.length === 0 ? reach : next;
 }
 
+/** Projects `next` reaches that `before` did not, out of the listed ones. */
+export function addedProjects(
+  before: Reach,
+  next: Reach,
+  allIds: readonly Id<"projects">[]
+): Id<"projects">[] {
+  if (before === "all") return [];
+  const had = new Set(before);
+  return (next === "all" ? allIds : next).filter((id) => !had.has(id));
+}
+
 /** The projects a shared row would still reach once `projectId` drops out. */
 export function reachWithout(
   row: Pick<SharedRow, "reachedProjects">,

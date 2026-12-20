@@ -20,6 +20,7 @@ import {
   sanitizeConvexError,
 } from "@/lib/error-messages";
 import {
+  listNames,
   otherSharingProjects,
   canEditOnlyHere,
   hasOwnValue,
@@ -171,7 +172,12 @@ export function SharedVariableEditDialog({
       toast.success(
         "requested" in result
           ? "Sent for approval."
-          : saveSummary(scope, reach, projectName)
+          : saveSummary(
+              scope,
+              reachChanged ? reach : row.reach,
+              projectName,
+              data.keptOwn ?? []
+            )
       );
     } catch (error) {
       const message = sanitizeConvexError(error);
@@ -211,6 +217,9 @@ export function SharedVariableEditDialog({
               lockCurrent: false,
               disabled: scope === "this",
               hint: "Turn a project off to stop sharing with it. Turn one on to add it.",
+              // Added projects with their own value keep it; the drawer
+              // says so before the save instead of counting them in.
+              checkClashes: { keepOnly: { since: row.reach } },
             }
           : undefined
       }
@@ -244,16 +253,27 @@ export function SharedVariableEditDialog({
   );
 }
 
-/** The success toast for a shared edit, naming what changed. */
+/**
+ * The success toast for a shared edit. It counts only the projects that
+ * take the shared value: added projects that keep their own are named, not
+ * counted.
+ */
 function saveSummary(
   scope: "all" | "this",
   reach: Reach,
-  projectName: string
+  projectName: string,
+  keptOwn: readonly { name: string }[]
 ): string {
   if (scope === "this") return `${projectName} now has its own value.`;
-  return reach === "all"
-    ? "Updated in every project."
-    : `Updated in ${reach.length} projects.`;
+  const kept =
+    keptOwn.length === 0
+      ? ""
+      : ` ${listNames(keptOwn.map((project) => project.name))} ${keptOwn.length === 1 ? "keeps its" : "keep their"} own value.`;
+  if (reach === "all") {
+    return `${keptOwn.length === 0 ? "Updated in every project." : "Updated in every other project."}${kept}`;
+  }
+  const taking = reach.length - keptOwn.length;
+  return `Updated in ${Math.max(taking, 0)} ${taking === 1 ? "project" : "projects"}.${kept}`;
 }
 
 /**

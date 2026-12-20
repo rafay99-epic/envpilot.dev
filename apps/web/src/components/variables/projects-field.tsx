@@ -253,7 +253,11 @@ export interface SharingConfig {
   disabled?: boolean;
   hint: ReactNode;
   /** Check other projects' own values when the reach grows (create, share). */
-  checkClashes?: { variableId?: Id<"environmentVariables"> };
+  checkClashes?: {
+    variableId?: Id<"environmentVariables">;
+    /** Editing a shared row: only report projects being added. */
+    keepOnly?: { since: Reach };
+  };
   /** Shown under the row while the reach is shared, e.g. the tier cap. */
   notice?: ReactNode;
 }
@@ -281,14 +285,46 @@ export function SharingSection({
         hint={sharing.hint}
       />
       {picker.shared && sharing.notice}
-      {picker.shared && !sharing.disabled && (
-        <ClashNotes
-          variableKey={variableKey}
-          clashes={picker.clashes}
-          replaced={picker.replaced}
-          onReplace={picker.setReplace}
-        />
-      )}
+      {picker.shared &&
+        !sharing.disabled &&
+        (sharing.checkClashes?.keepOnly ? (
+          <KeptOwnNotes variableKey={variableKey} clashes={picker.clashes} />
+        ) : (
+          <ClashNotes
+            variableKey={variableKey}
+            clashes={picker.clashes}
+            replaced={picker.replaced}
+            onReplace={picker.setReplace}
+          />
+        ))}
     </>
+  );
+}
+
+/**
+ * Projects added to an existing shared variable that already hold their own
+ * value for it. The edit cannot replace them, so they keep it; saying so
+ * here is what keeps the save from looking like it reached them.
+ */
+function KeptOwnNotes({
+  variableKey,
+  clashes,
+}: {
+  variableKey: string;
+  clashes: readonly Clash[];
+}) {
+  if (clashes.length === 0) return null;
+  return (
+    <div className="space-y-2" data-testid="shared-kept-own">
+      {clashes.map((clash) => (
+        <p
+          key={clash.projectId}
+          className="rounded-lg px-3 py-2.5 text-[13px] bg-warning-soft text-warning"
+        >
+          {clash.name} already has its own {variableKey}, so {clash.name} keeps
+          its own value.
+        </p>
+      ))}
+    </div>
   );
 }

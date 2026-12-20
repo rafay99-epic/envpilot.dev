@@ -6,7 +6,12 @@ import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { sanitizeConvexError } from "@/lib/error-messages";
-import { isSharedReach, toReachArg, type Reach } from "@/lib/shared-variables";
+import {
+  addedProjects,
+  isSharedReach,
+  toReachArg,
+  type Reach,
+} from "@/lib/shared-variables";
 
 /** Shared rows that reach this project, its holder id and the tier cap. */
 export function useSharedForProject(projectId: Id<"projects"> | undefined) {
@@ -129,22 +134,63 @@ export function useClashes(args: {
     : { status: "checking", clashes: NO_CLASHES };
 }
 
+type ReachPickerSharing = {
+  currentProjectId: Id<"projects">;
+  initialReach: Reach;
+  projects: readonly { _id: Id<"projects"> }[] | undefined;
+  disabled?: boolean;
+  checkClashes?: {
+    variableId?: Id<"environmentVariables">;
+    /**
+     * Editing an existing shared row: check only the projects added since
+     * `since`. Their own values stay (the edit cannot replace them), so the
+     * check informs and never blocks.
+     */
+    keepOnly?: { since: Reach };
+  };
+};
+
+/** Which projects the clash preview asks about, and whether it runs. */
+function clashTarget(
+  sharing: ReachPickerSharing | undefined,
+  reach: Reach
+): { enabled: boolean; reach: Reach; keepOnly: boolean } {
+  const checkClashes = sharing?.checkClashes;
+  if (!sharing || !checkClashes || sharing.disabled) {
+    return { enabled: false, reach, keepOnly: false };
+  }
+  if (!checkClashes.keepOnly) {
+    return { enabled: isSharedReach(reach), reach, keepOnly: false };
+  }
+  const added = addedProjects(
+    checkClashes.keepOnly.since,
+    reach,
+    (sharing.projects ?? []).map((project) => project._id)
+  );
+  return { enabled: added.length > 0, reach: added, keepOnly: true };
+}
+
+/** Why a replacing save must wait: the preview is pending or failed. */
+function blockReason(check: ClashCheck, replacing: boolean): string | null {
+  if (!replacing) return null;
+  if (check.status === "checking") {
+    return "Checking the other projects. Try again in a moment.";
+  }
+  if (check.status === "failed") {
+    return `Could not check the other projects: ${check.error}`;
+  }
+  return null;
+}
+
 /**
  * State behind a drawer's Projects row: the picked reach, the clash check it
  * triggers, and which clashing projects the user chose to overwrite.
- * Keeping theirs is the default. A choice belongs to the reach, key, environments and
- * value it was made for; changing any of them starts safe again.
+ * Keeping theirs is the default. A choice belongs to the reach, key,
+ * environments and value it was made for; changing any of them starts safe
+ * again.
  */
 export function useReachPicker(
-  sharing:
-    | {
-        currentProjectId: Id<"projects">;
-        initialReach: Reach;
-        projects: readonly { _id: Id<"projects"> }[] | undefined;
-        disabled?: boolean;
-        checkClashes?: { variableId?: Id<"environmentVariables"> };
-      }
-    | undefined,
+  sharing: ReachPickerSharing | undefined,
   form: { key: string; value: string; environments: readonly string[] }
 ) {
   const [reach, setReach] = useState<Reach>(() => sharing?.initialReach ?? []);
@@ -161,35 +207,26 @@ export function useReachPicker(
   }>({ scope, replaced: new Set() });
   const replaced: ReadonlySet<Id<"projects">> =
     choices.scope === scope ? choices.replaced : new Set();
-  const shared = isSharedReach(reach);
-  const checking =
-    sharing?.checkClashes !== undefined && !sharing.disabled && shared;
+  const target = clashTarget(sharing, reach);
   const check = useClashes({
     projectId: sharing?.currentProjectId,
     key: form.key,
     environments: form.environments,
-    reach,
-    value: form.value,
-    variableId: sharing?.checkClashes?.variableId,
-    enabled: checking,
+    reach: target.reach,
+    value: target.keepOnly ? undefined : form.value,
+    variableId: target.keepOnly ? undefined : sharing?.checkClashes?.variableId,
+    enabled: target.enabled,
   });
   const clashes = check.clashes;
 
   return {
     reach,
     setReach,
-    shared,
+    shared: isSharedReach(reach),
     count: reach === "all" ? (sharing?.projects?.length ?? 0) : reach.length,
     clashes,
-    /** Why a shared save must wait: the preview is pending or failed. */
-    blocked: !checking
-      ? null
-      : check.status === "checking"
-        ? "Checking the other projects. Try again in a moment."
-        : check.status === "failed"
-          ? `Could not check the other projects: ${check.error}`
-          : null,
-    pending: checking && check.status === "checking",
+    blocked: blockReason(check, target.enabled && !target.keepOnly),
+    pending: target.enabled && check.status === "checking",
     replaced,
     setReplace: (projectId: Id<"projects">, replace: boolean) => {
       const next = new Set(replaced);
@@ -197,24 +234,46 @@ export function useReachPicker(
       else next.delete(projectId);
       setChoices({ scope, replaced: next });
     },
-    /**
-     * What the form adds to its submission: the reach and the projects whose
-     * different own value the user chose to replace (everything else stays
-     * theirs, on the server too).
-     */
-    formFields: sharing
-      ? {
-          reach,
-          replaceTheirs: clashes
-            .filter(
-              (clash) =>
-                clash.verdict === "different" &&
-                clash.canReplace &&
-                replaced.has(clash.projectId)
-            )
-            .map((clash) => clash.projectId),
-        }
-      : {},
+    formFields: submissionFields(
+      sharing,
+      target.keepOnly,
+      reach,
+      clashes,
+      replaced
+    ),
+  };
+}
+
+/**
+ * What the form adds to its submission: the reach, plus either the added
+ * projects that keep their own value (editing a shared row) or the projects
+ * whose different own value the user chose to replace (everything else
+ * stays theirs, on the server too).
+ */
+function submissionFields(
+  sharing: ReachPickerSharing | undefined,
+  keepOnly: boolean,
+  reach: Reach,
+  clashes: readonly Clash[],
+  replaced: ReadonlySet<Id<"projects">>
+) {
+  if (!sharing) return {};
+  if (keepOnly) {
+    return {
+      reach,
+      keptOwn: clashes.map(({ projectId, name }) => ({ projectId, name })),
+    };
+  }
+  return {
+    reach,
+    replaceTheirs: clashes
+      .filter(
+        (clash) =>
+          clash.verdict === "different" &&
+          clash.canReplace &&
+          replaced.has(clash.projectId)
+      )
+      .map((clash) => clash.projectId),
   };
 }
 

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Id } from "@convex/_generated/dataModel";
 import {
+  addedProjects,
   canEditOnlyHere,
   matchesSharingFilter,
   mergeSharedRows,
@@ -343,5 +344,16 @@ describe("sharedToListable", () => {
       tagIds: ["tag1" as Id<"variableTags">],
     };
     expect(sharedToListable(row, ["development"]).tagIds).toEqual(["tag1"]);
+  });
+});
+
+describe("addedProjects", () => {
+  it("lists the projects a reach change adds", () => {
+    expect(addedProjects([A], [A, B, C], [A, B, C])).toEqual([B, C]);
+    expect(addedProjects([A, B], "all", [A, B, C])).toEqual([C]);
+  });
+
+  it("adds nothing when the row already reached every project", () => {
+    expect(addedProjects("all", [A], [A, B])).toEqual([]);
   });
 });
