@@ -38,6 +38,18 @@ export function MermaidChart({ chart }: { chart: string | undefined }) {
   const [failed, setFailed] = useState(false);
   const empty = !chart || chart.trim().length === 0;
 
+  // Clearing the chart drops the old diagram, so the next one shows its
+  // source until it renders instead of the previous SVG. Adjusted during
+  // render (React's pattern for resetting state on a prop change).
+  const [wasEmpty, setWasEmpty] = useState(empty);
+  if (empty !== wasEmpty) {
+    setWasEmpty(empty);
+    if (empty) {
+      setSvg(null);
+      setFailed(true);
+    }
+  }
+
   useEffect(() => {
     if (!chart || empty) return;
     let cancelled = false;

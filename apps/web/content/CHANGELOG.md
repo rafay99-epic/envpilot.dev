@@ -21,7 +21,7 @@ date: 2026-12-20
 types: [improvement]
 ---
 
-The web app, CLI (`1.23.3`) and VS Code extension (`1.17.3`) now run on Next.js 16.5, React 19.3 and Convex 1.52, with every other dependency on its latest compatible release. Nothing changes in how they behave.
+The web app now runs on Next.js 16.5, React 19.3 and Convex 1.52. The CLI (`1.23.3`) and VS Code extension (`1.17.3`) ship with Convex 1.52. Every other dependency is on its latest compatible release, and nothing changes in how they behave.
 
 <!-- entry -->
 ---
