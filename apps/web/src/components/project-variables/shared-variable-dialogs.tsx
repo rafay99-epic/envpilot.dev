@@ -101,7 +101,7 @@ export function SharedVariableEditDialog({
   /** The org's secret_rotation gate, as for every other variable. */
   showRotation: boolean;
 }) {
-  const { row, markSaved } = useLiveSharedRow(
+  const { row, markSaved, expectedVersion } = useLiveSharedRow(
     variable?.shared ?? null,
     projectId,
     projectName,
@@ -162,6 +162,7 @@ export function SharedVariableEditDialog({
         isSensitive: data.isSensitive,
         rotationFrequencyDays: rotation,
         reach: reachChanged ? toReachArg(reach) : undefined,
+        expectedVersion: expectedVersion(scope),
         scope,
       });
       markSaved();
@@ -247,11 +248,31 @@ function useLiveSharedRow(
   projectId: Id<"projects"> | undefined,
   projectName: string,
   onClose: () => void
-): { row: SharedRow | null; markSaved: () => void } {
+): {
+  row: SharedRow | null;
+  markSaved: () => void;
+  expectedVersion: (scope: "all" | "this") => number | undefined;
+} {
   const data = useSharedForProject(snapshot ? projectId : undefined);
   const live = data?.rows.find(
     (candidate) => candidate.variableId === snapshot?.variableId
   );
+  const row = snapshot ? (live ?? snapshot) : null;
+  // The versions the form was filled from, captured once per row: the save
+  // sends the matching one so the server refuses it if someone else changed
+  // the row meanwhile, instead of the stale form overwriting their edit.
+  const [opened, setOpened] = useState<{
+    id: string;
+    version: number;
+    ownVersion: number | null;
+  } | null>(null);
+  if (row && opened?.id !== row.variableId) {
+    setOpened({
+      id: row.variableId,
+      version: row.version,
+      ownVersion: row.ownVersion,
+    });
+  }
   const [savedId, setSavedId] = useState<string | null>(null);
   const goneKey =
     snapshot !== null &&
@@ -266,8 +287,14 @@ function useLiveSharedRow(
     onClose();
   }, [goneKey, projectName, onClose]);
   return {
-    row: snapshot ? (live ?? snapshot) : null,
+    row,
     markSaved: () => setSavedId(snapshot?.variableId ?? null),
+    expectedVersion: (scope) =>
+      opened?.id !== row?.variableId
+        ? undefined
+        : scope === "all"
+          ? opened?.version
+          : (opened?.ownVersion ?? undefined),
   };
 }
 
