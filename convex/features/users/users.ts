@@ -8,6 +8,13 @@ import { assertOrgAction } from "../../lib/authz";
  * User Queries and Mutations
  */
 
+/**
+ * Public on purpose: API routes call getOrCreateConvexUser through the shared
+ * UNAUTHENTICATED client before any Convex identity exists, and
+ * dashboard-auth reads ban state off the result. Both take an identifier the
+ * caller already holds, so neither is enumerable. Convex-side callers use
+ * _getByWorkosId below instead.
+ */
 export const getById = query({
   args: { userId: v.id("users") },
   handler: async (ctx, args) => {
@@ -25,46 +32,14 @@ export const getByWorkosId = query({
   },
 });
 
-export const getByEmail = query({
-  args: { email: v.string() },
+/** Internal twin for Convex-side callers, which already hold a ctx. */
+export const _getByWorkosId = internalQuery({
+  args: { workosId: v.string() },
   handler: async (ctx, args) => {
     return await ctx.db
       .query("users")
-      .withIndex("by_email", (q) => q.eq("email", args.email))
+      .withIndex("by_workos_id", (q) => q.eq("workosId", args.workosId))
       .first();
-  },
-});
-
-export const search = query({
-  args: {
-    searchTerm: v.string(),
-    organizationId: v.id("organizations"),
-    limit: v.optional(v.number()),
-  },
-  handler: async (ctx, args) => {
-    const searchLower = args.searchTerm.toLowerCase();
-    const limit = args.limit ?? 10;
-
-    // Only search users who are members of the specified organization
-    const members = await ctx.db
-      .query("organizationMembers")
-      .withIndex("by_organization", (q) =>
-        q.eq("organizationId", args.organizationId)
-      )
-      .collect();
-
-    const users = await Promise.all(members.map((m) => ctx.db.get(m.userId)));
-
-    const matches = users
-      .filter(
-        (user): user is NonNullable<typeof user> =>
-          user !== null &&
-          (user.email.toLowerCase().includes(searchLower) ||
-            (user.name?.toLowerCase().includes(searchLower) ?? false))
-      )
-      .slice(0, limit);
-
-    return matches;
   },
 });
 

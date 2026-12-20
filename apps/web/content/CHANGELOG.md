@@ -27,7 +27,22 @@ types: [fix]
 - Listing projects in a large organization no longer fails with `Server Error`.
 - `Authorization: bearer ...` works in any casing, `?metadata_only=1` is accepted everywhere, and `?keys=,,,` means no filter instead of no results.
 - Successful pulls now show up in the project audit log, not only refused ones.
+- A CI key can no longer pull a project after it moved to another organization.
 - If the MCP server is misconfigured, its sign-in metadata answers `503` naming what is missing instead of `404`.
+
+<!-- entry -->
+---
+title: Five security fixes across MCP, rollback, user lookups and Docker
+version: v1.72.1
+date: 2026-12-20
+types: [security, fix]
+---
+
+- An MCP write with a misspelled environment such as `Production` is now refused. Protection matching is exact, so it used to skip the change request and apply directly, landing a variable no reader could see.
+- Rolling a variable back now checks that its key is not already used in the same environment by another variable, the same rule every other write follows.
+- The public lookup that returned a user's profile for any email address is gone. Ownership transfer resolves the address on the server.
+- A public query that listed the members of any organization, with their emails, is gone.
+- The Docker image (`1.0.2`) no longer passes its own API key to your application's environment.
 
 <!-- entry -->
 ---
