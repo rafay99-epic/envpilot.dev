@@ -48,6 +48,7 @@ const EXPECTED_ERROR_CODES = new Set([
   ErrorCodes.INVALID_INPUT,
   ErrorCodes.NOT_INITIALIZED,
   "SESSION_EXPIRED",
+  "SESSION_REFRESH_OFFLINE",
 ]);
 const SAFE_TELEMETRY_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
@@ -167,10 +168,12 @@ export function formatError(error: unknown): string {
 export async function handleError(error: unknown): Promise<never> {
   console.error(formatError(error));
 
+  // Offline, DNS and connect timeouts are the user's network, not a bug.
   const code = errorCode(error);
-  if (!code || !EXPECTED_ERROR_CODES.has(code)) {
-    captureError(error, telemetryTags(error));
-  }
+  const expected =
+    (code !== undefined && EXPECTED_ERROR_CODES.has(code)) ||
+    isConnectivityError(error);
+  if (!expected) captureError(error, telemetryTags(error));
 
   await flushSentry();
   process.exit(exitCode(error));
@@ -253,6 +256,9 @@ export function isConnectivityError(error: unknown): boolean {
   const code = (error as { code?: string })?.code ?? "";
   if (
     [
+      // A session refresh that could not reach WorkOS (api.ts). Without this,
+      // an offline run purged its cache instead of serving it.
+      "SESSION_REFRESH_OFFLINE",
       "ECONNREFUSED",
       "ECONNRESET",
       "ENOTFOUND",
@@ -266,10 +272,25 @@ export function isConnectivityError(error: unknown): boolean {
     return true;
   }
   // An error that carries an HTTP status is a server RESPONSE, not a
-  // connectivity failure.
-  if ((error as { status?: number })?.status !== undefined) return false;
+  // connectivity failure. APIError calls it statusCode and uses 0 for "no
+  // response", which is still connectivity.
+  const { status, statusCode } = (error ?? {}) as {
+    status?: number;
+    statusCode?: number;
+  };
+  if (status !== undefined || (statusCode !== undefined && statusCode !== 0)) {
+    return false;
+  }
   const message = error instanceof Error ? error.message : String(error);
-  return /fetch failed|network|socket hang up|getaddrinfo|connect timeout/i.test(
+  // Anything Convex sent back is a server answer, even when it is about the
+  // network (the vault action throws "Vault read failed (code=network_error)").
+  if (
+    (error as { data?: unknown })?.data !== undefined ||
+    /\[CONVEX |\[Request ID:/.test(message)
+  ) {
+    return false;
+  }
+  return /fetch failed|network (error|request failed|timeout)|socket hang up|getaddrinfo|connect timeout/i.test(
     message
   );
 }

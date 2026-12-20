@@ -116,6 +116,20 @@ describe("ensureFreshAccessToken", () => {
     expect(mocks.expireAccountSession).not.toHaveBeenCalled();
   });
 
+  it("marks a refresh that could not reach WorkOS as offline", async () => {
+    mocks.getActiveAccount.mockReturnValue(account("account-a"));
+    mocks.refreshAccessToken.mockResolvedValue({
+      kind: "transient",
+      cause: "timeout",
+      message: "Session refresh timed out. Try again.",
+    });
+
+    await expect(ensureFreshAccessToken()).rejects.toMatchObject({
+      code: "SESSION_REFRESH_OFFLINE",
+    });
+    expect(mocks.expireAccountSession).not.toHaveBeenCalled();
+  });
+
   it("expires only the account whose current token is terminally rejected", async () => {
     mocks.getActiveAccount.mockReturnValue(account("account-a"));
     mocks.refreshAccessToken.mockResolvedValue({

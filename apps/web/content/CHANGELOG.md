@@ -15,6 +15,18 @@
 
 <!-- entry -->
 ---
+title: The CLI no longer refuses to pull because .env.example is committed
+version: v1.23.2
+date: 2026-12-20
+types: [fix]
+---
+
+- `envpilot pull`, `push` and `init` counted a committed `.env.example`, `.env.sample`, `.env.template` or `.env.dist` as a leaked secret and refused to run. Templates are meant to be committed and are now ignored, the same way `envpilot doctor` already treated them.
+- A command that fails because the network is down or WorkOS could not be reached is no longer sent to error reporting. It is still shown to you.
+- `envpilot run` with no network and an expiring session now serves your offline cache. It used to delete the cache and fail.
+
+<!-- entry -->
+---
 title: The GitHub Action masks multiline secrets line by line
 version: v1.2.1
 date: 2026-12-20

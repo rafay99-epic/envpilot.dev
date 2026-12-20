@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { z } from "zod";
 import { readEnvFile } from "../env-file.js";
+import { isEnvTemplate } from "../project-config.js";
 
 // ── Result shapes ───────────────────────────────────────────────────────────
 
@@ -348,19 +349,6 @@ function workspaceDirs(root: string, globs: string[] | undefined): string[] {
 
 // ── Local .env shadowing ────────────────────────────────────────────────────
 
-/** Templates are meant to be committed and never loaded, so they never shadow. */
-/**
- * Suffixes that mark a checked-in TEMPLATE rather than a real env file.
- * These are meant to be committed, so flagging them as leaked secrets is the
- * kind of false positive that teaches people to ignore the tool.
- */
-export const TEMPLATE_SUFFIXES = [".example", ".sample", ".template", ".dist"];
-
-/** Whether a path is a committed template rather than a real env file. */
-export function isEnvTemplate(path: string): boolean {
-  return TEMPLATE_SUFFIXES.some((suffix) => path.endsWith(suffix));
-}
-
 function scanShadows(
   root: string,
   injectedKeys: ReadonlySet<string> | undefined
@@ -375,7 +363,7 @@ function scanShadows(
   const shadows: ShadowFile[] = [];
   for (const name of entries.sort()) {
     if (!/^\.env($|\.)/.test(name)) continue;
-    if (TEMPLATE_SUFFIXES.some((suffix) => name.endsWith(suffix))) continue;
+    if (isEnvTemplate(name)) continue;
 
     let keys: string[];
     try {
