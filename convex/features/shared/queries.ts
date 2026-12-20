@@ -7,6 +7,10 @@ import {
   assertProjectAction,
   assertProjectCapability,
   assertRowCapability,
+  bypassesAssignment,
+  getActiveMembership,
+  getRoleProfile,
+  hasCapability,
   getVariableAccess,
   getVariableAccessIn,
   isEnvironmentScopeAllowed,
@@ -34,6 +38,7 @@ import {
   assertWithinEnvironmentScope,
   environmentConflictMessage,
   findEnvironmentConflicts,
+  mapVariableRow,
   resolveProjectAccessContext,
 } from "../variables/helpers";
 
@@ -206,9 +211,9 @@ export const forProject = query({
         canEdit = await canWriteIn(p, row.environments);
       }
       // Revealing reads the value through THIS project: its assignment,
-      // scope and the row's grants, the same rule the reveal action applies.
-      const canReveal =
-        (await getVariableAccessIn(ctx, actor._id, row, project)) !== null;
+      // scope and the row's grants. The access context resolved above holds
+      // all three, so this is the list rule with no per-row reads.
+      const canReveal = mapVariableRow(row, access).hasAccess;
       const shadowed = await ownEnvs(row.key);
       rows.push({
         variableId: row._id,
@@ -243,25 +248,37 @@ export const projectsForPicker = query({
   args: { organizationId: v.id("organizations") },
   handler: async (ctx, args) => {
     const actor = await requireAuthedUser(ctx);
-    const can = (
-      project: Doc<"projects">,
-      capability: Parameters<typeof assertProjectCapability>[3]
-    ) =>
-      assertProjectCapability(ctx, actor._id, project._id, capability, project)
-        .then(() => true)
-        .catch(() => false);
+    // The same rule as assertProjectCapability, resolved once: the owner
+    // class reaches every project, everyone else their assigned ones, and
+    // the role's capabilities decide what they may do there.
+    const membership = await getActiveMembership(
+      ctx,
+      args.organizationId,
+      actor._id
+    );
+    if (!membership) return [];
+    const profile = await getRoleProfile(ctx, membership.role);
+    const owner = bypassesAssignment(profile);
+    const assigned = owner
+      ? null
+      : new Set(
+          (
+            await ctx.db
+              .query("projectMembers")
+              .withIndex("by_user", (q) => q.eq("userId", actor._id))
+              .collect()
+          ).map((row) => row.projectId)
+        );
+    if (!hasCapability(profile, "project.read")) return [];
+    const canWrite = hasCapability(profile, "project.variables.update");
+    const canCreate = hasCapability(profile, "project.variables.create");
     const out = [];
     for (const project of await activeProjectsQuery(
       ctx.db,
       args.organizationId
     ).collect()) {
-      if (!(await can(project, "project.read"))) continue;
-      out.push({
-        _id: project._id,
-        name: project.name,
-        canWrite: await can(project, "project.variables.update"),
-        canCreate: await can(project, "project.variables.create"),
-      });
+      if (assigned && !assigned.has(project._id)) continue;
+      out.push({ _id: project._id, name: project.name, canWrite, canCreate });
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));
   },

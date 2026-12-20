@@ -6,8 +6,13 @@ import { requireAuthedUser } from "../../lib/identity";
 import { isCronPaused } from "../billing/tierLimits";
 import { checkBooleanFeature } from "../featureRegistry/gates";
 import { createAuditLog } from "../../lib/audit";
-import { activeProjectsQuery } from "../../lib/projectKind";
 import {
+  activeProjectsQuery,
+  findSharedHolder,
+  reaches,
+} from "../../lib/projectKind";
+import {
+  getVariableAccess,
   isEnvironmentScopeAllowed,
   normalizeOrgRole,
   getActiveMembership,
@@ -81,6 +86,11 @@ export const listExpiringVariables = query({
       }
     }
 
+    // Shared rows expire too. They are listed under the holder's name and
+    // linked to the first accessible project they reach, for callers who
+    // may read them.
+    const holder = await findSharedHolder(ctx.db, args.organizationId);
+
     const sevenDaysFromNow = Date.now() + 7 * 24 * 60 * 60 * 1000;
     const resultLimit = args.limit ?? 100;
 
@@ -110,6 +120,27 @@ export const listExpiringVariables = query({
       if (variable.deletedAt !== undefined) continue;
       if (!variable.rotationFrequencyDays) continue;
       if (variable.expiresAt === undefined) continue;
+
+      if (holder && variable.projectId === holder._id) {
+        const via = [...accessibleProjects.values()].find((candidate) =>
+          reaches(variable.appliesTo, candidate._id)
+        );
+        if (!via) continue;
+        if (
+          (await getVariableAccess(ctx, actor._id, variable, holder)) === null
+        )
+          continue;
+        results.push({
+          _id: variable._id,
+          key: variable.key,
+          projectName: holder.name,
+          projectId: via._id,
+          expiresAt: variable.expiresAt,
+          rotationStatus: variable.rotationStatus ?? "active",
+          rotationFrequencyDays: variable.rotationFrequencyDays,
+        });
+        continue;
+      }
 
       const project = accessibleProjects.get(variable.projectId as string);
       if (!project) continue;
