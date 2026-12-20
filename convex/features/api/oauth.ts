@@ -246,7 +246,10 @@ export const getVariables = action({
     );
     // This action is public, so the tool layer's enum is not enough. An
     // unknown name matched nothing and answered with an empty list.
-    if (args.environment && !isValidEnvironment(args.environment)) {
+    if (
+      args.environment !== undefined &&
+      !isValidEnvironment(args.environment)
+    ) {
       throw new ConvexError(
         `Unknown environment "${args.environment}". Valid environments: ${ENVIRONMENT_LIST_TEXT}.`
       );

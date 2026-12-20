@@ -143,9 +143,13 @@ export const _listScopedProjects = internalQuery({
     } else {
       // Deduplicated: a key whose scope list repeats an id would otherwise
       // return that project twice and count it twice.
-      const resolved = await Promise.all(
-        [...new Set(args.scopeProjects)].map((id) => ctx.db.get(id))
-      );
+      const scopedIds = [...new Set(args.scopeProjects)];
+      if (scopedIds.length > MAX_PULL_ROWS) {
+        throw new ConvexError(
+          `This key is scoped to more than ${MAX_PULL_ROWS} projects — refusing a partial list. Contact support to raise the limit.`
+        );
+      }
+      const resolved = await Promise.all(scopedIds.map((id) => ctx.db.get(id)));
       projects = resolved.filter(
         (project): project is Doc<"projects"> =>
           project !== null &&

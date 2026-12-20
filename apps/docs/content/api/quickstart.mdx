@@ -101,21 +101,21 @@ curl "https://www.envpilot.dev/api/v1/projects/backend/variables?environment=pro
 
 Every error response — across all v1 endpoints — has the same shape: `{ "error": "<message>", "code": "<CODE>" }`, plus an `x-request-id` header worth logging for support.
 
-| Status | Code                  | Meaning                                                                                                 |
-| ------ | --------------------- | ------------------------------------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`    | Missing or malformed query params (e.g. no `environment` and no `metadata_only=true`)                   |
-| 400    | `UNKNOWN_ENVIRONMENT` | `environment` is not `development`, `staging` or `production`. Matching is exact                        |
-| 401    | `MISSING_TOKEN`       | No `Authorization: Bearer` header                                                                       |
-| 401    | `INVALID_KEY`         | Key is unknown, revoked, or expired — all three look identical to the caller                            |
-| 403    | `FORBIDDEN_SCOPE`     | Key doesn't include this resource type or environment                                                   |
-| 403    | `FORBIDDEN_SURFACE`   | Key isn't enabled for this surface (REST vs. GitHub Action vs. Docker)                                  |
-| 403    | `TIER_GATE`           | Organization's plan no longer includes the public API                                                   |
-| 404    | `NOT_FOUND`           | Project outside the key's scope, or genuinely doesn't exist — see [Understand scope](#understand-scope) |
-| 422    | `OVERFLOW`            | Project exceeds the 1000-row bounded-read cap — see [Bounded reads](#bounded-reads-no-pagination)       |
-| 429    | `RATE_LIMITED`        | Bucket exceeded — see [Rate limits](/limits/rate-limits)                                                |
-| 503    | `DECRYPT_FAILED`      | Vault couldn't decrypt one of the values in this pull                                                   |
-| 503    | `CONFIG_ERROR`        | Server-side misconfiguration, not your key                                                              |
-| 500    | `INTERNAL_ERROR`      | Unrecognized failure                                                                                    |
+| Status | Code                  | Meaning                                                                                                                                           |
+| ------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`    | Missing or malformed query params (e.g. no `environment` and no `metadata_only=true`)                                                             |
+| 400    | `UNKNOWN_ENVIRONMENT` | `environment` is not `development`, `staging` or `production`. Matching is exact                                                                  |
+| 401    | `MISSING_TOKEN`       | No `Authorization: Bearer` header                                                                                                                 |
+| 401    | `INVALID_KEY`         | Key is unknown, revoked, or expired — all three look identical to the caller                                                                      |
+| 403    | `FORBIDDEN_SCOPE`     | Key doesn't include this resource type or environment                                                                                             |
+| 403    | `FORBIDDEN_SURFACE`   | Key isn't enabled for this surface (REST vs. GitHub Action vs. Docker)                                                                            |
+| 403    | `TIER_GATE`           | Organization's plan no longer includes the public API                                                                                             |
+| 404    | `NOT_FOUND`           | Project outside the key's scope, or genuinely doesn't exist — see [Understand scope](#understand-scope)                                           |
+| 422    | `OVERFLOW`            | More than 1000 rows in one read: variables or accounts in a project, or projects in a listing — see [Bounded reads](#bounded-reads-no-pagination) |
+| 429    | `RATE_LIMITED`        | Bucket exceeded — see [Rate limits](/limits/rate-limits)                                                                                          |
+| 503    | `DECRYPT_FAILED`      | Vault couldn't decrypt one of the values in this pull                                                                                             |
+| 503    | `CONFIG_ERROR`        | Server-side misconfiguration, not your key                                                                                                        |
+| 500    | `INTERNAL_ERROR`      | Unrecognized failure                                                                                                                              |
 
 ```bash
 curl -i "https://www.envpilot.dev/api/v1/projects/backend/variables?environment=production" \
@@ -126,7 +126,7 @@ curl -i "https://www.envpilot.dev/api/v1/projects/backend/variables?environment=
 
 ## Bounded reads, no pagination
 
-There's no cursor or page parameter on any read endpoint — `keys`, `prefix`, and `metadata_only` are filters, not pagination. A pull is **all-or-nothing up to 1000 active rows** per project (variables and accounts each). If a project has more than that, the request fails outright with `422 OVERFLOW` and a message telling you to contact support to raise the limit — you will never get a silently-truncated partial page back.
+There's no cursor or page parameter on any read endpoint — `keys`, `prefix`, and `metadata_only` are filters, not pagination. A pull is **all-or-nothing up to 1000 active rows** per project (variables and accounts each). The project listing follows the same rule for more than 1000 projects. If a read would exceed it, the request fails outright with `422 OVERFLOW` and a message telling you to contact support to raise the limit — you will never get a silently-truncated partial page back.
 
 The same "loud, not partial" rule applies to decryption: if any single value in the pull fails to decrypt, the **whole request fails** with `503 DECRYPT_FAILED` naming the offending key. Nothing decrypted so far is returned — Envpilot would rather fail a pull than hand back a response with one variable silently missing.
 

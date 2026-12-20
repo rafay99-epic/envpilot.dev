@@ -127,6 +127,14 @@ export async function GET(request: Request) {
         { status: 503 }
       );
     }
+    if (/has no stored value/i.test(message)) {
+      Sentry.captureException(error, {
+        tags: { source: "cicd-pull", failure: "missing-value" },
+        extra: { environment },
+      });
+      // Names the key (never a value) so CI says what to re-save.
+      return NextResponse.json({ error: message }, { status: 422 });
+    }
     if (/refusing a partial pull/i.test(message)) {
       Sentry.captureException(error, {
         tags: { source: "cicd-pull", failure: "variable-overflow" },

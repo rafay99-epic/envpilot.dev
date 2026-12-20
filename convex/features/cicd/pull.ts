@@ -173,6 +173,12 @@ export const _authorizePull = internalMutation({
         await logApiKeyDenied("project_deleted");
         return { ok: false as const, denied: "invalid_token" as const };
       }
+      // projects.move rewrites organizationId and leaves keys alone, so a
+      // key's scoped id can point at a project another organization now owns.
+      if (project.organizationId !== apiKey.organizationId) {
+        await logApiKeyDenied("project_moved");
+        return { ok: false as const, denied: "invalid_token" as const };
+      }
       // A key scoped to a workspace row must not pull it as if it were a
       // project. Same uniform denial as every other bad key.
       if (isWorkspace(project)) {
@@ -324,9 +330,7 @@ export const pullSecrets = action({
       | {
           ok: false;
           denied:
-            | "invalid_token"
-            | "environment_scope"
-            | "tier_gate_public_api";
+            "invalid_token" | "environment_scope" | "tier_gate_public_api";
         } = await ctx.runMutation(internal.features.cicd.pull._authorizePull, {
       tokenHash,
       environment: args.environment,
