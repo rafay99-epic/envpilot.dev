@@ -55,7 +55,7 @@ and Vercel deploys that depend on the backend contract require `deploy-convex`:
 deploy-convex
   ├─ seeds after every deploy (idempotent upserts):
   │    seed-feature-registry, seed-tier-features,
-  │    seed-role-registry, migrate-roles, seed-changelog
+  │    seed-role-registry
   → publish-cli (npm) + publish-extension (Open VSX) + publish-action (public repo)
   → deploy-jetbrains (signed plugin → JetBrains Marketplace, version-guarded)
   → deploy-homebrew
