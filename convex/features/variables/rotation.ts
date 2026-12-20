@@ -12,8 +12,9 @@ import {
   reaches,
 } from "../../lib/projectKind";
 import {
-  getVariableAccess,
   isEnvironmentScopeAllowed,
+  loadCallerVariableAccess,
+  variableAccessFor,
   normalizeOrgRole,
   getActiveMembership,
   getRoleProfile,
@@ -88,8 +89,14 @@ export const listExpiringVariables = query({
 
     // Shared rows expire too. They are listed under the holder's name and
     // linked to the first accessible project they reach, for callers who
-    // may read them.
+    // may read them. Their access is evaluated in memory from one preload of
+    // the caller's assignments and grants, so it costs no reads per row.
     const holder = await findSharedHolder(ctx.db, args.organizationId);
+    const caller = holder
+      ? await loadCallerVariableAccess(ctx, actor._id, args.organizationId)
+      : null;
+    const liveProjectIds = allProjects.map((project) => project._id);
+    const live = new Set(liveProjectIds);
 
     const sevenDaysFromNow = Date.now() + 7 * 24 * 60 * 60 * 1000;
     const resultLimit = args.limit ?? 100;
@@ -122,14 +129,16 @@ export const listExpiringVariables = query({
       if (variable.expiresAt === undefined) continue;
 
       if (holder && variable.projectId === holder._id) {
+        if (!caller) continue;
         const via = [...accessibleProjects.values()].find((candidate) =>
           reaches(variable.appliesTo, candidate._id)
         );
         if (!via) continue;
-        if (
-          (await getVariableAccess(ctx, actor._id, variable, holder)) === null
-        )
-          continue;
+        const reached =
+          variable.appliesTo === undefined
+            ? liveProjectIds
+            : variable.appliesTo.filter((id) => live.has(id));
+        if (variableAccessFor(caller, variable, reached) === null) continue;
         results.push({
           _id: variable._id,
           key: variable.key,

@@ -21,6 +21,9 @@ import {
   getVariableAccess,
   getVariableAccessIn,
   isEnvironmentScopeAllowed,
+  loadCallerVariableAccess,
+  variableAccessFor,
+  type CallerVariableAccess,
   normalizeOrgRole,
   toLegacyProjectRole,
   getActiveMembership,
@@ -40,8 +43,9 @@ import {
 } from "./helpers";
 
 const LIST_READ_CAP = 500;
-/** Shared rows a global search scans per organization. */
-const SHARED_SEARCH_CAP = 1000;
+/** Shared rows a global search reads per step, and at most per organization. */
+const SHARED_SEARCH_PAGE = 200;
+const SHARED_SEARCH_CEILING = 5000;
 
 export const listByProject = query({
   args: {
@@ -82,23 +86,30 @@ export const listByProject = query({
  * Shared rows for an org-wide list or search: each live holder row that
  * reaches at least one of `projects` and that the caller may read, once.
  * `via` is the first such project, which gives the row a real page to link
- * to; the row itself is labelled with the holder's name.
+ * to; the row itself is labelled with the holder's name. Evaluated in memory
+ * from the caller's preloaded access (`liveProjectIds` = the organization's
+ * active projects, what an every-project row reaches), so a large holder
+ * costs no reads per row.
  */
-async function sharedRowsVisibleIn<P extends { _id: Id<"projects"> }>(
-  ctx: QueryCtx,
-  userId: Id<"users">,
-  holder: Doc<"projects">,
+function sharedRowsVisibleIn<P extends { _id: Id<"projects"> }>(
+  caller: CallerVariableAccess,
+  liveProjectIds: readonly Id<"projects">[],
   rows: readonly Doc<"environmentVariables">[],
   projects: readonly P[]
-): Promise<
-  { row: Doc<"environmentVariables">; via: P; access: "write" | "read" }[]
-> {
+): { row: Doc<"environmentVariables">; via: P; access: "write" | "read" }[] {
+  const live = new Set(liveProjectIds);
   const out = [];
   for (const row of rows) {
     if (row.deletedAt !== undefined) continue;
     const via = projects.find((project) => reaches(row.appliesTo, project._id));
     if (!via) continue;
-    const access = await getVariableAccess(ctx, userId, row, holder);
+    const access = variableAccessFor(
+      caller,
+      row,
+      row.appliesTo === undefined
+        ? liveProjectIds
+        : row.appliesTo.filter((id) => live.has(id))
+    );
     if (access === null) continue;
     out.push({ row, via, access });
   }
@@ -233,13 +244,19 @@ export const listOrgVariablesWithAccess = query({
           q.eq("projectId", holder._id).eq("deletedAt", undefined)
         )
         .take(perProjectLimit);
-      for (const { row, via, access } of await sharedRowsVisibleIn(
+      const caller = await loadCallerVariableAccess(
         ctx,
         actor._id,
-        holder,
-        sharedRows,
-        accessibleProjects
-      )) {
+        args.organizationId
+      );
+      for (const { row, via, access } of caller
+        ? sharedRowsVisibleIn(
+            caller,
+            liveProjects.map((p) => p._id),
+            sharedRows,
+            accessibleProjects
+          )
+        : []) {
         const { vaultRef, ...metadata } = row;
         results.push({
           ...metadata,
@@ -385,13 +402,19 @@ export const listOrgVariablesWithAccessPaginated = query({
         )
         .order("desc")
         .paginate({ numItems, cursor: ic });
-      for (const { row, via, access } of await sharedRowsVisibleIn(
+      const caller = await loadCallerVariableAccess(
         ctx,
         actor._id,
-        holder,
-        inner.page,
-        accessibleProjects
-      )) {
+        args.organizationId
+      );
+      for (const { row, via, access } of caller
+        ? sharedRowsVisibleIn(
+            caller,
+            liveProjects.map((p) => p._id),
+            inner.page,
+            accessibleProjects
+          )
+        : []) {
         const { vaultRef, ...metadata } = row;
         page.push({
           ...metadata,
@@ -1099,34 +1122,63 @@ export const globalSearchWithAccess = query({
         results.length < RESULT_LIMIT
           ? await findSharedHolder(ctx.db, membership.organizationId)
           : null;
-      if (holder) {
-        const sharedRows = await ctx.db
-          .query("environmentVariables")
-          .withIndex("by_project_deleted", (q) =>
-            q.eq("projectId", holder._id).eq("deletedAt", undefined)
+      const caller = holder
+        ? await loadCallerVariableAccess(
+            ctx,
+            actor._id,
+            membership.organizationId
           )
-          .take(SHARED_SEARCH_CAP);
-        await preloadTags(sharedRows);
-        for (const { row, via } of await sharedRowsVisibleIn(
-          ctx,
-          actor._id,
-          holder,
-          sharedRows.filter(matchesSearch),
-          accessibleProjects
-        )) {
-          const resolvedTags = resolveTagsFor(row);
-          results.push({
-            _id: row._id as string,
-            key: row.key,
-            environments: row.environments,
-            isSensitive: row.isSensitive,
-            tags: resolvedTags.length > 0 ? resolvedTags : undefined,
-            projectName: holder.name,
-            projectSlug: via.slug,
-            projectColor: via.color,
-            organizationName: org.name,
-          });
-          if (results.length >= RESULT_LIMIT) break;
+        : null;
+      if (holder && caller) {
+        const liveProjectIds = (
+          await activeProjectsQuery(ctx.db, membership.organizationId).collect()
+        ).map((p) => p._id);
+        // Page through the holder by creation time until the result limit
+        // is met or the rows run out: filtering after a fixed cap would
+        // miss matches past it. The ceiling only guards the query's read
+        // budget.
+        let after: number | null = null;
+        let scanned = 0;
+        while (
+          results.length < RESULT_LIMIT &&
+          scanned < SHARED_SEARCH_CEILING
+        ) {
+          const since: number = after ?? -1;
+          const chunk: Doc<"environmentVariables">[] = await ctx.db
+            .query("environmentVariables")
+            .withIndex("by_project_deleted", (q) =>
+              q
+                .eq("projectId", holder._id)
+                .eq("deletedAt", undefined)
+                .gt("_creationTime", since)
+            )
+            .take(SHARED_SEARCH_PAGE);
+          if (chunk.length === 0) break;
+          scanned += chunk.length;
+          after = chunk[chunk.length - 1]._creationTime;
+          const matching = chunk.filter(matchesSearch);
+          await preloadTags(matching);
+          for (const { row, via } of sharedRowsVisibleIn(
+            caller,
+            liveProjectIds,
+            matching,
+            accessibleProjects
+          )) {
+            const resolvedTags = resolveTagsFor(row);
+            results.push({
+              _id: row._id as string,
+              key: row.key,
+              environments: row.environments,
+              isSensitive: row.isSensitive,
+              tags: resolvedTags.length > 0 ? resolvedTags : undefined,
+              projectName: holder.name,
+              projectSlug: via.slug,
+              projectColor: via.color,
+              organizationName: org.name,
+            });
+            if (results.length >= RESULT_LIMIT) break;
+          }
+          if (chunk.length < SHARED_SEARCH_PAGE) break;
         }
       }
       if (results.length >= RESULT_LIMIT) break;

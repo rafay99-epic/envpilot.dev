@@ -924,14 +924,37 @@ async function resolveResourceAccess(
   if (!membership) return null;
 
   const profile = await getRoleProfile(ctx, membership.role);
-  if (bypassesAssignment(profile)) return "write";
+  const projectMembership = bypassesAssignment(profile)
+    ? null
+    : await ctx.db
+        .query("projectMembers")
+        .withIndex("by_project_and_user", (q) =>
+          q.eq("projectId", args.projectId).eq("userId", args.userId)
+        )
+        .first();
 
-  const projectMembership = await ctx.db
-    .query("projectMembers")
-    .withIndex("by_project_and_user", (q) =>
-      q.eq("projectId", args.projectId).eq("userId", args.userId)
-    )
-    .first();
+  const before = accessBeforeGrant(
+    profile,
+    projectMembership,
+    args.resourceEnvironments,
+    args.blanketWrite
+  );
+  if (before !== "grant") return before;
+  return accessFromGrant(profile, projectMembership, await args.getGrant());
+}
+
+/**
+ * The part of resolveResourceAccess decided without a grant. Pure, so a
+ * caller that preloaded the assignments can evaluate many rows without
+ * reads. "grant" means the per-resource grant decides.
+ */
+function accessBeforeGrant(
+  profile: RoleProfile,
+  assignment: Pick<Doc<"projectMembers">, "environments"> | null,
+  resourceEnvironments: readonly string[],
+  blanketWrite: CapabilityKey
+): "write" | "read" | null | "grant" {
+  if (bypassesAssignment(profile)) return "write";
 
   // Environment scope FIRST: an assigned env-scopeable role never gets
   // access to an out-of-scope resource — blanket write and grants included.
@@ -939,30 +962,34 @@ async function resolveResourceAccess(
   // write capability — the seeded editor — must not write out-of-scope
   // resources it can't even see in lists.)
   if (
-    projectMembership &&
+    assignment &&
     !isEnvironmentScopeAllowed(
-      effectiveEnvironments(profile, projectMembership.environments),
-      args.resourceEnvironments
+      effectiveEnvironments(profile, assignment.environments),
+      [...resourceEnvironments]
     )
   ) {
     return null;
   }
 
-  if (projectMembership && hasCapability(profile, args.blanketWrite)) {
-    return "write";
-  }
+  if (assignment && hasCapability(profile, blanketWrite)) return "write";
 
   // Blanket read (auditor class): every in-scope resource, no grants needed.
-  if (projectMembership && hasCapability(profile, "access.blanket_read")) {
+  if (assignment && hasCapability(profile, "access.blanket_read")) {
     return "read";
   }
+  return "grant";
+}
 
-  // Grant fallback (and unassigned per-resource sharing for ANY org member).
-  const grant = await args.getGrant();
+/** Grant fallback (and unassigned per-resource sharing for ANY org member). */
+function accessFromGrant(
+  profile: RoleProfile,
+  assignment: Pick<Doc<"projectMembers">, "environments"> | null,
+  grant: { permission: string } | null | undefined
+): "write" | "read" | null {
   if (!grant) return null;
 
   // Users without a project assignment are capped at read (viewer sharing).
-  if (!projectMembership) return "read";
+  if (!assignment) return "read";
 
   // Assigned grant-fallback roles: the grant decides (legacy "admin" → write).
   if (hasCapability(profile, "access.grant_fallback")) {
@@ -972,6 +999,82 @@ async function resolveResourceAccess(
   // Assigned role with neither blanket access nor grant fallback: the grant
   // still caps at read (defensive default — never widens access).
   return "read";
+}
+
+/**
+ * Everything variable access depends on for one caller in one organization,
+ * read once: role profile, project assignments and active grants. Lets a
+ * list evaluate many rows (shared rows reaching many projects included)
+ * with no further reads. Null when the caller is not an active member.
+ */
+export type CallerVariableAccess = {
+  profile: RoleProfile;
+  assignments: Map<Id<"projects">, Doc<"projectMembers">>;
+  grants: Map<Id<"environmentVariables">, Doc<"variablePermissions">>;
+};
+
+export async function loadCallerVariableAccess(
+  ctx: MutationCtx | QueryCtx,
+  userId: Id<"users">,
+  organizationId: Id<"organizations">
+): Promise<CallerVariableAccess | null> {
+  const membership = await getActiveMembership(ctx, organizationId, userId);
+  if (!membership) return null;
+  const profile = await getRoleProfile(ctx, membership.role);
+  const assignments = new Map(
+    (
+      await ctx.db
+        .query("projectMembers")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .collect()
+    ).map((row) => [row.projectId, row])
+  );
+  const now = Date.now();
+  const grants = new Map<
+    Id<"environmentVariables">,
+    Doc<"variablePermissions">
+  >();
+  for (const grant of await ctx.db
+    .query("variablePermissions")
+    .withIndex("by_user_active", (q) =>
+      q.eq("userId", userId).eq("isActive", true)
+    )
+    .collect()) {
+    if (grant.expiresAt && grant.expiresAt <= now) continue;
+    if (!grants.has(grant.variableId)) grants.set(grant.variableId, grant);
+  }
+  return { profile, assignments, grants };
+}
+
+/**
+ * getVariableAccess, evaluated in memory from a preloaded caller. Pass the
+ * projects the row is read through: its own project for an ordinary row,
+ * every live project a shared row reaches. Write needs write in all of
+ * them, read needs read in any.
+ */
+export function variableAccessFor(
+  caller: CallerVariableAccess,
+  variable: Pick<Doc<"environmentVariables">, "_id" | "environments">,
+  projectIds: readonly Id<"projects">[]
+): "write" | "read" | null {
+  if (projectIds.length === 0) return null;
+  const levels = projectIds.map((projectId) => {
+    const assignment = caller.assignments.get(projectId) ?? null;
+    const before = accessBeforeGrant(
+      caller.profile,
+      assignment,
+      variable.environments,
+      "project.variables.update"
+    );
+    if (before !== "grant") return before;
+    return accessFromGrant(
+      caller.profile,
+      assignment,
+      caller.grants.get(variable._id)
+    );
+  });
+  if (levels.every((level) => level === "write")) return "write";
+  return levels.some((level) => level !== null) ? "read" : null;
 }
 
 /**

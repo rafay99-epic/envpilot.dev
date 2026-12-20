@@ -10,6 +10,10 @@ import { findEnvironmentConflicts } from "@convex/features/variables/helpers";
 import { pickSurvivors } from "@convex/features/shared/consolidate";
 import { copiesToTrash, verdicts } from "@convex/features/shared/actions";
 import type { Clash, SharePlan } from "@convex/features/shared/queries";
+import {
+  variableAccessFor,
+  type CallerVariableAccess,
+} from "@convex/lib/authz";
 import type { Doc, Id } from "@convex/_generated/dataModel";
 
 const HOLDER = "holder" as Id<"projects">;
@@ -282,5 +286,65 @@ describe("sharing never compares or replaces a value the caller cannot read", ()
     expect(copiesToTrash(plan([same, locked]), byVariable, [])).toEqual([
       same.variableId,
     ]);
+  });
+});
+
+describe("variableAccessFor (preloaded caller, no reads per row)", () => {
+  const P1 = "p1" as Id<"projects">;
+  const P2 = "p2" as Id<"projects">;
+  const row = {
+    _id: "v1" as Id<"environmentVariables">,
+    environments: ["production"],
+  };
+  const caller = (
+    capabilities: string[],
+    assignments: Array<[Id<"projects">, string[] | undefined]>,
+    grant?: "read" | "write"
+  ): CallerVariableAccess =>
+    ({
+      profile: {
+        capabilities: Object.fromEntries(capabilities.map((c) => [c, true])),
+      },
+      assignments: new Map(
+        assignments.map(([projectId, environments]) => [
+          projectId,
+          { projectId, environments },
+        ])
+      ),
+      grants: new Map(grant ? [[row._id, { permission: grant }]] : []),
+    }) as unknown as CallerVariableAccess;
+
+  it("gives the owner class write everywhere", () => {
+    expect(variableAccessFor(caller(["org.manage"], []), row, [P1, P2])).toBe(
+      "write"
+    );
+  });
+
+  it("needs write in every reached project for write, any one for read", () => {
+    const writer = caller(
+      ["project.variables.update", "access.blanket_read"],
+      [[P1, undefined]]
+    );
+    expect(variableAccessFor(writer, row, [P1])).toBe("write");
+    // Not assigned to P2 and no grant: read through P1 only.
+    expect(variableAccessFor(writer, row, [P1, P2])).toBe("read");
+  });
+
+  it("denies an assigned scoped role outside its environments, grants included", () => {
+    const scoped = caller(
+      [
+        "access.env_scoped",
+        "project.variables.update",
+        "access.grant_fallback",
+      ],
+      [[P1, ["development"]]],
+      "write"
+    );
+    expect(variableAccessFor(scoped, row, [P1])).toBeNull();
+  });
+
+  it("caps an unassigned grant holder at read", () => {
+    expect(variableAccessFor(caller([], [], "write"), row, [P1])).toBe("read");
+    expect(variableAccessFor(caller([], []), row, [P1])).toBeNull();
   });
 });
