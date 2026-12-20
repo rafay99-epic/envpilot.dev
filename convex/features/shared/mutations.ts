@@ -146,62 +146,6 @@ export const remove = mutation({
 });
 
 /**
- * Drop this project's own value for a shared key so the shared value applies
- * again. An own row that also covers environments the shared row does not
- * keeps those and only loses the overlap.
- */
-export const revertToShared = mutation({
-  args: {
-    projectId: v.id("projects"),
-    variableId: v.id("environmentVariables"),
-  },
-  returns: v.object({ removed: v.number(), narrowed: v.number() }),
-  handler: async (
-    ctx,
-    args
-  ): Promise<{ removed: number; narrowed: number }> => {
-    const actor = await requireAuthedUser(ctx);
-    const { row, holder } = await loadShared(ctx, args.variableId);
-    await assertReachedProject(ctx, holder, row, args.projectId);
-    const own = (
-      await ctx.db
-        .query("environmentVariables")
-        .withIndex("by_project_and_key", (q) =>
-          q.eq("projectId", args.projectId).eq("key", row.key)
-        )
-        .collect()
-    ).filter(
-      (candidate) =>
-        candidate.deletedAt === undefined &&
-        candidate.environments.some((env) => row.environments.includes(env))
-    );
-    let removed = 0;
-    let narrowed = 0;
-    for (const candidate of own) {
-      const kept = candidate.environments.filter(
-        (env) => !row.environments.includes(env)
-      );
-      if (kept.length === 0) {
-        await removeCore(ctx, {
-          variableId: candidate._id,
-          deletedBy: actor._id,
-        });
-        removed++;
-      } else {
-        await updateCore(ctx, {
-          variableId: candidate._id,
-          environments: kept,
-          updatedBy: actor._id,
-          changeReason: "Uses the shared value in the other environments",
-        });
-        narrowed++;
-      }
-    }
-    return { removed, narrowed };
-  },
-});
-
-/**
  * Give one own row back to every shared value it shadows, in ONE mutation:
  * the environments any live shared row of the same key covers in this
  * project leave the own row (it goes to the trash when none are left). All
