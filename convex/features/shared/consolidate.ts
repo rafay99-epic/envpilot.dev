@@ -25,8 +25,9 @@ import { findEnvironmentConflicts } from "../variables/helpers";
  * moves to the holder with `appliesTo` set to exactly the projects it reached
  * before (its own list cut to the group's members, or all the members). Two
  * moved rows claiming the same key and environment keep the most recently
- * updated one shared; the other turns into own values in the projects it
- * reached, which is what those projects pulled before. Memberships are
+ * updated one shared; the other turns into own values only in the projects
+ * (and environments) the newer row does not reach, where it is still what
+ * those projects pulled before. Memberships are
  * deleted, the emptied workspaces are soft-deleted, and the old
  * `settings.sharedVariables` switch is unset.
  *
@@ -70,6 +71,34 @@ export function pickSurvivors(candidates: readonly Candidate[]): {
     kept.push(row._id);
   }
   return { kept, losers };
+}
+
+/** A row that stays shared after a fold, with the projects it reaches. */
+export type FoldWinner = {
+  key: string;
+  environments: readonly string[];
+  reach: readonly Id<"projects">[] | "all";
+};
+
+/**
+ * The environments a losing row still owes one project: its own minus those
+ * a kept shared row of the same key covers there. Where the newer value
+ * reaches, it applies as shared; turning the older one into an own value
+ * there would make it win (own beats shared), the opposite of the rule.
+ * Pure so the rule is testable.
+ */
+export function environmentsLeftForLoser(
+  loser: { key: string; environments: readonly string[] },
+  projectId: Id<"projects">,
+  winners: readonly FoldWinner[]
+): string[] {
+  const covered = new Set<string>();
+  for (const winner of winners) {
+    if (winner.key !== loser.key) continue;
+    if (winner.reach !== "all" && !winner.reach.includes(projectId)) continue;
+    for (const env of winner.environments) covered.add(env);
+  }
+  return loser.environments.filter((env) => !covered.has(env));
 }
 
 export const _orgPage = internalQuery({
@@ -245,9 +274,12 @@ export const _consolidateOrg = internalMutation({
     // the projects instead, which are all marked changed at the end.
     const touched = new Set<Id<"projects">>();
 
-    // A losing row becomes own values in the projects it reached. The first
-    // project that can take it gets the row itself, the rest are owed
-    // copies. Environments a project already owns stay its own.
+    // A losing row becomes own values in the projects it reached, but only
+    // for environments the row it lost to does not cover there (filled in
+    // once survivors are known). The first project that can take it gets the
+    // row itself, the rest are owed copies. Environments a project already
+    // owns stay its own.
+    const winners: FoldWinner[] = [];
     const convertToOwn = async (
       row: Doc<"environmentVariables">,
       reach: Id<"projects">[]
@@ -255,15 +287,17 @@ export const _consolidateOrg = internalMutation({
       const receivers: { projectId: Id<"projects">; environments: string[] }[] =
         [];
       for (const projectId of reach) {
+        const owed = environmentsLeftForLoser(row, projectId, winners);
+        if (owed.length === 0) continue;
         const environments = await freeEnvironments(
           ctx,
           projectId,
           row.key,
-          row.environments
+          owed
         );
         if (environments.length > 0)
           receivers.push({ projectId, environments });
-        if (environments.length < row.environments.length) {
+        if (environments.length < owed.length) {
           result.skipped.push(`${row.key}@${projectId}`);
         }
       }
@@ -330,6 +364,18 @@ export const _consolidateOrg = internalMutation({
       ...live.map(({ row }) => row),
     ]);
     const losing = new Set(losers);
+    for (const row of alreadyShared) {
+      if (losing.has(row._id)) continue;
+      winners.push({
+        key: row.key,
+        environments: row.environments,
+        reach: row.appliesTo ?? "all",
+      });
+    }
+    for (const { row, reach } of live) {
+      if (losing.has(row._id)) continue;
+      winners.push({ key: row.key, environments: row.environments, reach });
+    }
 
     for (const { row, reach } of moving) {
       if (losing.has(row._id)) {
