@@ -496,7 +496,11 @@ jobs:
     needs: [changes, checks-passed]
     # main-only (minutes diet): deploys are the only consumer of the artifact;
     # PR compile breakage is already caught by the consolidated checks job.
+    # !failure() is required: checks-passed depends on build-jetbrains and
+    # smoke-docker-image, and without it a skip in either (no JetBrains or
+    # Docker change) cascades here and the release ships with no tarball.
     if: |
+      !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.changes.outputs.run_cli == 'true'
     runs-on: ubuntu-latest
@@ -529,8 +533,9 @@ jobs:
   build-extension:
     name: Build VSIX
     needs: [changes, checks-passed]
-    # main-only (minutes diet): see build-cli.
+    # main-only (minutes diet) and !failure() for skip cascades: see build-cli.
     if: |
+      !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.changes.outputs.run_extension == 'true'
     runs-on: ubuntu-latest
@@ -846,6 +851,7 @@ jobs:
     name: GitHub Release
     needs:
       - changes
+      - checks-passed
       - build-cli
       - build-extension
       - e2e
@@ -863,6 +869,8 @@ jobs:
     # Skipped deploys (surface unchanged) must not block the release,
     # so check for failure/cancelled explicitly instead of success().
     # A failed e2e gate DOES block the release — nothing shipped.
+    # So do red checks and a failed artifact build: the deploys after them
+    # report "skipped", not "failure", which the list below would accept.
     # A failed Vercel deploy also blocks: a tagged release must never
     # advertise a revision whose site never reached production.
     #
@@ -878,7 +886,12 @@ jobs:
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.changes.result == 'success' &&
       needs.changes.outputs.any == 'true' &&
+      needs.checks-passed.result == 'success' &&
       (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') &&
+      needs.build-cli.result != 'failure' &&
+      needs.build-cli.result != 'cancelled' &&
+      needs.build-extension.result != 'failure' &&
+      needs.build-extension.result != 'cancelled' &&
       needs.deploy-convex.result != 'failure' &&
       needs.deploy-convex.result != 'cancelled' &&
       needs.deploy-web.result != 'failure' &&
@@ -961,9 +974,11 @@ jobs:
           } > /tmp/release-body.md
           cat /tmp/release-body.md
 
+      # No continue-on-error: the release gate already required build-cli,
+      # build-extension and (via checks-passed) build-jetbrains to succeed,
+      # so a missing artifact is a real fault.
       - name: Download CLI artifact
         if: needs.changes.outputs.run_cli == 'true'
-        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: envpilot-cli-${{ github.sha }}
@@ -971,7 +986,6 @@ jobs:
 
       - name: Download VSIX artifact
         if: needs.changes.outputs.run_extension == 'true'
-        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: envpilot-vsix-${{ github.sha }}
@@ -979,7 +993,6 @@ jobs:
 
       - name: Download JetBrains plugin artifact
         if: needs.changes.outputs.run_jetbrains == 'true'
-        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: envpilot-jetbrains-${{ github.sha }}
