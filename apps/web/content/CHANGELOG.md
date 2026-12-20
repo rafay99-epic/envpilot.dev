@@ -15,6 +15,23 @@
 
 <!-- entry -->
 ---
+title: Share one variable across projects from the Add drawer
+version: v1.73.0
+date: 2026-12-21
+types: [feature]
+---
+
+The Add Variable drawer has a new **Projects** row under Environments. Leave it on the current project for a normal variable, or turn on more projects (or **All projects**, which also covers projects you create later) to share one value between them. Edit it once and every project updates.
+
+- If a project you pick already has the key, the drawer tells you. A copy with the same value is simply merged. For a different value you choose **Keep theirs** or **Use this one**.
+- Shared variables show in each project's list with an **N projects** pill. A project can keep its **Own value** for a shared key, and **Use shared value** switches it back.
+- Editing a shared variable lets you save for **all projects** or **only this one**. Deleting lets you remove it from this project only, or from every project.
+- The filter bar gains **Shared** and **Own value**.
+
+This replaces the earlier shared groups, the org settings tab and the duplicate keys banner. Organizations that used shared groups keep their values: an owner runs the `consolidate-shared-variables` migration once from the admin panel. Free organizations can share up to 10 variables; Pro has no limit.
+
+<!-- entry -->
+---
 title: Updated dependencies across the platform
 version: v1.72.3
 date: 2026-12-20
