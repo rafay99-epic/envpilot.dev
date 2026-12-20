@@ -90,7 +90,7 @@ async function sharedLimit(
 /**
  * Shared rows that reach this project, for the variable list pills and the
  * drawers. Includes rows overridden here (`overriddenHere`). Values never
- * appear: the list row carries the vaultRef the normal reveal path uses.
+ * appear, only the vaultRef the normal reveal path re-authorizes.
  */
 export const forProject = query({
   args: { projectId: v.id("projects") },
@@ -179,6 +179,9 @@ export const forProject = query({
         isSensitive: row.isSensitive,
         version: row.version,
         updatedAt: row.updatedAt,
+        // Opaque; the reveal action re-checks access. The web's paginated
+        // list reads own rows only, so this is the shared row's only ref.
+        vaultRef: row.vaultRef,
         reach: reachOf(row.appliesTo),
         reachedProjects: reached.map((p) => ({ _id: p._id, name: p.name })),
         overriddenHere: row.environments.some((env) =>
