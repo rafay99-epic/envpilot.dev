@@ -19,8 +19,8 @@ export interface Variable {
   tagIds?: string[];
   /** Set on a shared row (it lives on the org's shared holder). */
   shared?: SharedRow;
-  /** On a shared row: environments this project's own rows for the key cover. */
-  ownEnvironments?: string[];
+  /** On a shared row: environments of each own row for the key overlapping it. */
+  ownOverlaps?: string[][];
   /** On this project's own value: every shared row it shadows (never empty). */
   overrides?: SharedRow[];
 }
