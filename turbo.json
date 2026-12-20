@@ -41,7 +41,7 @@
         "ENVPILOT_SERVER_URL",
         "VITE_CONVEX_URL"
       ],
-      "outputs": [".next/**", "dist/**"]
+      "outputs": [".next/**", "!.next/cache/**", "dist/**"]
     },
     "lint": {
       "dependsOn": ["^build"]

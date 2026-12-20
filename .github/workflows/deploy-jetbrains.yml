@@ -116,8 +116,12 @@ jobs:
           distribution: zulu
           java-version: 21
 
+      # Read-only: verifyPlugin pulls several full IDEs, and saving them would
+      # crowd the build cache that ci.yml's build-jetbrains relies on.
       - uses: gradle/actions/setup-gradle@v6
         if: steps.guard.outputs.should_publish == 'true'
+        with:
+          cache-read-only: true
 
       # Backend-first ordering is enforced by ci.yml (needs deploy-convex).
       - name: Build and verify plugin
