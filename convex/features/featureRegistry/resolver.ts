@@ -1,3 +1,4 @@
+import { isRetiredFeatureKey } from "../../lib/retiredFeatures";
 import type { DatabaseReader } from "../../_generated/server";
 import { Doc, Id } from "../../_generated/dataModel";
 import {
@@ -209,6 +210,9 @@ export async function resolveFeatureValue(
   tierName: string;
   valueType: "boolean" | "numeric";
 }> {
+  // A retired key gates nothing any more: inert from the deploy that
+  // retires it, before purge-retired-features removes its rows.
+  if (isRetiredFeatureKey(featureKey)) return deniedValue("boolean");
   const gate = context ?? (await resolveOrgGateContext(db, organizationId));
 
   // Load the feature row first: the admin kill switch (isActive false) denies
@@ -258,8 +262,9 @@ export async function resolveFeatureForUser(
   tierName: string;
   valueType: "boolean" | "numeric";
 }> {
-  // Same ordering as resolveFeatureValue: kill switch, then pre-alpha bypass,
-  // then unknown-key denial.
+  // Same ordering as resolveFeatureValue: retired, kill switch, then
+  // pre-alpha bypass, then unknown-key denial.
+  if (isRetiredFeatureKey(featureKey)) return deniedValue("boolean");
   const feature = await db
     .query("featureRegistry")
     .withIndex("by_key", (q) => q.eq("key", featureKey))

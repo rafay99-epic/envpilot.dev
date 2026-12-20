@@ -11,6 +11,7 @@ import {
   getOrgOwnerTier,
 } from "./resolver";
 import { checkBooleanFeature, checkNumericLimit } from "./gates";
+import { isRetiredFeatureKey } from "../../lib/retiredFeatures";
 
 // ==========================================
 // QUERIES (exposed to client)
@@ -32,7 +33,7 @@ export const checkFeature = query({
       .withIndex("by_key", (q) => q.eq("key", args.featureKey))
       .first();
 
-    if (!feature || !feature.isActive) {
+    if (!feature || !feature.isActive || isRetiredFeatureKey(feature.key)) {
       return { allowed: false, value: null, tierName: "unknown" };
     }
 
@@ -83,10 +84,12 @@ export const getResolvedFeatures = query({
 
     const enforced = await isEnforcementEnabledFromDb(ctx.db);
 
-    const allFeatures = await ctx.db
-      .query("featureRegistry")
-      .withIndex("by_active", (q) => q.eq("isActive", true))
-      .collect();
+    const allFeatures = (
+      await ctx.db
+        .query("featureRegistry")
+        .withIndex("by_active", (q) => q.eq("isActive", true))
+        .collect()
+    ).filter((feature) => !isRetiredFeatureKey(feature.key));
 
     if (!enforced) {
       // Return unlimited for everything
@@ -178,10 +181,12 @@ export const getResolvedFeaturesBatch = query({
 
     // Fetch shared data ONCE (instead of per-org)
     const enforced = await isEnforcementEnabledFromDb(ctx.db);
-    const allFeatures = await ctx.db
-      .query("featureRegistry")
-      .withIndex("by_active", (q) => q.eq("isActive", true))
-      .collect();
+    const allFeatures = (
+      await ctx.db
+        .query("featureRegistry")
+        .withIndex("by_active", (q) => q.eq("isActive", true))
+        .collect()
+    ).filter((feature) => !isRetiredFeatureKey(feature.key));
 
     // When enforcement is off, every org gets the same "unlimited" shape
     if (!enforced) {
@@ -431,7 +436,7 @@ export const getPricingData = query({
     // 2. Get all feature registry entries (active only)
     const allFeatures = await ctx.db.query("featureRegistry").collect();
     const activeFeatures = allFeatures
-      .filter((f) => f.isActive)
+      .filter((f) => f.isActive && !isRetiredFeatureKey(f.key))
       .sort((a, b) => a.sortOrder - b.sortOrder);
 
     // 3. Get all tier-feature overrides

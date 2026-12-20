@@ -4,6 +4,7 @@ import { query, mutation, internalMutation } from "../../_generated/server";
 import type { MutationCtx } from "../../_generated/server";
 import { internal } from "../../_generated/api";
 import { SEED_FEATURES, SEED_ROLES } from "../../lib/seedData";
+import { RETIRED_FEATURE_KEYS } from "../../lib/retiredFeatures";
 import { SHARED_COPIES_KEY_PREFIX } from "../shared/consolidate";
 import {
   hasCapability,
@@ -48,7 +49,7 @@ export const listMigrations = query({
       {
         name: "purge-retired-features",
         description:
-          "DELETES registry rows for features whose code no longer exists, plus every tierFeatures override pointing at them. Currently: anomaly_detection and anomaly_detection_limit (removed July 2026) and the five per-group shared-variables keys (workspaces, max_workspaces, max_projects_per_workspace, max_workspaces_per_project, max_variables_per_workspace) replaced by shared_variables_limit. Without this they render in Tiers & Limits as dials that control nothing. Reads RETIRED_FEATURE_KEYS, so retiring another feature is one array entry. Idempotent: a second run finds nothing and reports zero.",
+          "DELETES registry rows for features whose code no longer exists, plus every tierFeatures override pointing at them. Currently: anomaly_detection and anomaly_detection_limit (removed July 2026) and the five per-group shared-variables keys (workspaces, max_workspaces, max_projects_per_workspace, max_workspaces_per_project, max_variables_per_workspace) replaced by shared_variables_limit. Every registry and tier listing already hides them and the resolver treats them as off, so this is pure cleanup. Reads RETIRED_FEATURE_KEYS, so retiring another feature is one array entry. Idempotent: a second run finds nothing and reports zero.",
         category: "Core",
         priority: 2,
         destructive: true,
@@ -144,30 +145,6 @@ export const run = internalMutation({
  * any deployment already seeded. Shipping a changed default needs a one-off
  * force-setting migration alongside it.
  */
-/**
- * Feature keys that no longer have any code behind them.
- *
- * Dropping a key from SEED_FEATURES stops it being re-seeded but does NOT
- * delete the row that is already there — seed-feature-registry upserts, it
- * never prunes. The orphan keeps rendering in the admin Tiers & Limits page
- * as a toggle that gates nothing, which is worse than no toggle at all.
- * `purge-retired-features` deletes these and their tier overrides.
- */
-const RETIRED_FEATURE_KEYS = [
-  // Behavioral anomaly detection: shipped April 2026, deleted July 2026
-  // (commit 8615b7b5). The engine, tables, admin console and crons are all
-  // gone; only these registry rows survived the removal.
-  "anomaly_detection",
-  "anomaly_detection_limit",
-  // Per-group shared variables (PR #187), replaced by one holder per
-  // organization and the single shared_variables_limit.
-  "workspaces",
-  "max_workspaces",
-  "max_projects_per_workspace",
-  "max_workspaces_per_project",
-  "max_variables_per_workspace",
-];
-
 const TIER_CONFIGS: Record<string, Record<string, string>> = {
   free: {
     max_projects: "3",
