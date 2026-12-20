@@ -5,6 +5,7 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
+import { sanitizeConvexError } from "@/lib/error-messages";
 import { isSharedReach, toReachArg, type Reach } from "@/lib/shared-variables";
 
 /** Shared rows that reach this project, its holder id and the tier cap. */
@@ -52,6 +53,12 @@ const NO_CLASHES: Clash[] = [];
 
 type CheckArgs = FunctionArgs<typeof api.features.shared.actions.checkClashes>;
 
+/** A clash preview: settled results, still checking, or a failed check. */
+export type ClashCheck =
+  | { status: "idle" | "checking"; clashes: Clash[] }
+  | { status: "ready"; clashes: Clash[] }
+  | { status: "failed"; clashes: Clash[]; error: string };
+
 /**
  * Projects that already hold their own value for this key, checked 400ms
  * after the inputs settle. `value` (a new variable) or `variableId` (an
@@ -65,11 +72,11 @@ export function useClashes(args: {
   value?: string;
   variableId?: Id<"environmentVariables">;
   enabled: boolean;
-}): Clash[] {
+}): ClashCheck {
   const check = useAction(api.features.shared.actions.checkClashes);
-  const [result, setResult] = useState<{ input: string; clashes: Clash[] }>({
+  const [result, setResult] = useState<{ input: string; check: ClashCheck }>({
     input: "",
-    clashes: NO_CLASHES,
+    check: { status: "idle", clashes: NO_CLASHES },
   });
   const { projectId, key, environments, reach, value, variableId, enabled } =
     args;
@@ -95,11 +102,18 @@ export function useClashes(args: {
     const timer = setTimeout(() => {
       check(parsed)
         .then((clashes) => {
-          if (live) setResult({ input, clashes });
+          if (live) setResult({ input, check: { status: "ready", clashes } });
         })
-        // A failed preview shows no notes; the write re-checks everything.
-        .catch(() => {
-          if (live) setResult({ input, clashes: NO_CLASHES });
+        .catch((error: unknown) => {
+          if (!live) return;
+          setResult({
+            input,
+            check: {
+              status: "failed",
+              clashes: NO_CLASHES,
+              error: sanitizeConvexError(error),
+            },
+          });
         });
     }, 400);
     return () => {
@@ -108,13 +122,17 @@ export function useClashes(args: {
     };
   }, [input, check]);
 
-  return result.input === input ? result.clashes : NO_CLASHES;
+  if (input === "") return { status: "idle", clashes: NO_CLASHES };
+  return result.input === input
+    ? result.check
+    : { status: "checking", clashes: NO_CLASHES };
 }
 
 /**
  * State behind a drawer's Projects row: the picked reach, the clash check it
  * triggers, and which clashing projects the user chose to overwrite.
- * Keeping theirs is the default, so a clash that appears later starts safe.
+ * Keeping theirs is the default. A choice belongs to the reach, key and
+ * environments it was made for; changing any of them starts safe again.
  */
 export function useReachPicker(
   sharing:
@@ -129,19 +147,26 @@ export function useReachPicker(
   form: { key: string; value: string; environments: readonly string[] }
 ) {
   const [reach, setReach] = useState<Reach>(() => sharing?.initialReach ?? []);
-  const [replaced, setReplaced] = useState<ReadonlySet<Id<"projects">>>(
-    () => new Set()
-  );
+  const scope = JSON.stringify([reach, form.key, form.environments]);
+  const [choices, setChoices] = useState<{
+    scope: string;
+    replaced: ReadonlySet<Id<"projects">>;
+  }>({ scope, replaced: new Set() });
+  const replaced: ReadonlySet<Id<"projects">> =
+    choices.scope === scope ? choices.replaced : new Set();
   const shared = isSharedReach(reach);
-  const clashes = useClashes({
+  const checking =
+    sharing?.checkClashes !== undefined && !sharing.disabled && shared;
+  const check = useClashes({
     projectId: sharing?.currentProjectId,
     key: form.key,
     environments: form.environments,
     reach,
     value: form.value,
     variableId: sharing?.checkClashes?.variableId,
-    enabled: sharing?.checkClashes !== undefined && !sharing.disabled && shared,
+    enabled: checking,
   });
+  const clashes = check.clashes;
 
   return {
     reach,
@@ -149,14 +174,22 @@ export function useReachPicker(
     shared,
     count: reach === "all" ? (sharing?.projects.length ?? 0) : reach.length,
     clashes,
+    /** Why a shared save must wait: the preview is pending or failed. */
+    blocked: !checking
+      ? null
+      : check.status === "checking"
+        ? "Checking the other projects. Try again in a moment."
+        : check.status === "failed"
+          ? `Could not check the other projects: ${check.error}`
+          : null,
+    pending: checking && check.status === "checking",
     replaced,
-    setReplace: (projectId: Id<"projects">, replace: boolean) =>
-      setReplaced((prev) => {
-        const next = new Set(prev);
-        if (replace) next.add(projectId);
-        else next.delete(projectId);
-        return next;
-      }),
+    setReplace: (projectId: Id<"projects">, replace: boolean) => {
+      const next = new Set(replaced);
+      if (replace) next.add(projectId);
+      else next.delete(projectId);
+      setChoices({ scope, replaced: next });
+    },
     /** Projects whose different own value stays (the default). */
     keepTheirs: clashes
       .filter(

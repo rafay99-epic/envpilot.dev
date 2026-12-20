@@ -166,6 +166,13 @@ export function VariableForm({
       return;
     }
 
+    // A shared save waits for the clash preview: without it, every other
+    // project's different value would be replaced instead of kept.
+    if (sharing && picker.shared && picker.blocked) {
+      setError(picker.blocked);
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       await onSubmit({
@@ -173,6 +180,10 @@ export function VariableForm({
         environments: selected,
         ...(sharing
           ? { reach: picker.reach, keepTheirs: picker.keepTheirs }
+          : {}),
+        // Dropped with their hidden controls when the value is shared.
+        ...(picker.shared
+          ? { tagIds: undefined, rotationFrequencyDays: undefined }
           : {}),
       });
     } catch (err) {
@@ -260,15 +271,18 @@ export function VariableForm({
         />
       )}
 
-      {/* Tags: rendered when there are tags to pick, or a way to make one */}
-      {availableTags && (availableTags.length > 0 || onCreateTag) && (
-        <TagSelector
-          availableTags={availableTags}
-          selectedTagIds={formData.tagIds ?? []}
-          onChange={(tagIds) => setFormData((prev) => ({ ...prev, tagIds }))}
-          onCreateTag={onCreateTag}
-        />
-      )}
+      {/* Tags and rotation belong to one project's variable; a shared value
+          carries neither, so the controls go away rather than drop picks. */}
+      {!picker.shared &&
+        availableTags &&
+        (availableTags.length > 0 || onCreateTag) && (
+          <TagSelector
+            availableTags={availableTags}
+            selectedTagIds={formData.tagIds ?? []}
+            onChange={(tagIds) => setFormData((prev) => ({ ...prev, tagIds }))}
+            onCreateTag={onCreateTag}
+          />
+        )}
 
       {/* Sensitive toggle */}
       <div>
@@ -292,7 +306,7 @@ export function VariableForm({
       </div>
 
       {/* Rotation schedule (shown when the feature is enabled for this org) */}
-      {showRotation && (
+      {showRotation && !picker.shared && (
         <RotationSchedule
           enabled={rotationEnabled}
           frequencyDays={formData.rotationFrequencyDays}
@@ -320,10 +334,16 @@ export function VariableForm({
           <button
             type="submit"
             data-testid="variable-submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || (picker.shared && picker.pending)}
             className="rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 bg-ink text-ink-inverse hover:bg-ink-muted"
           >
-            {isSubmitting ? "Saving..." : proposing ? "Propose change" : label}
+            {isSubmitting
+              ? "Saving..."
+              : picker.shared && picker.pending
+                ? "Checking projects..."
+                : proposing
+                  ? "Propose change"
+                  : label}
           </button>
         </div>
       </div>
