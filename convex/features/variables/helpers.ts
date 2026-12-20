@@ -424,6 +424,23 @@ function overlappingEnvironments(
   return [...clashes];
 }
 
+/**
+ * Optimistic concurrency for an edit opened on an older version: when the
+ * caller says which version it edited and the row has moved on, refuse
+ * rather than overwrite someone else's change. No expectation, no check.
+ */
+export function assertUnchangedSince(
+  key: string,
+  version: number,
+  expectedVersion: number | undefined
+): void {
+  if (expectedVersion !== undefined && version !== expectedVersion) {
+    throw new ConvexError(
+      `${key} was changed by someone else while you were editing. Reopen it to see the latest.`
+    );
+  }
+}
+
 /** Standard user-facing message for a per-environment key clash. */
 export function environmentConflictMessage(
   key: string,

@@ -3,6 +3,7 @@ import { action, type ActionCtx } from "../../_generated/server";
 import { api, internal } from "../../_generated/api";
 import type { Id } from "../../_generated/dataModel";
 import { computeValueHash } from "../vault/hashes";
+import { assertUnchangedSince } from "../variables/helpers";
 import {
   reachValidator,
   replaceableEnvironments,
@@ -388,9 +389,12 @@ async function updateShared(
     description?: string;
     isSensitive?: boolean;
     reach?: Infer<typeof reachValidator>;
+    expectedVersion?: number;
   },
   rotation: number | undefined
 ): Promise<WriteResult> {
+  // Before any vault write; the mutation (or the filing) re-checks it.
+  assertUnchangedSince(row.key, row.version, args.expectedVersion);
   const reach = args.reach === undefined ? undefined : toReach(args.reach);
   const protectedEnvs: string[] = await ctx.runQuery(
     internal.features.changeRequests.queries.protectedEnvironmentsForWrite,
@@ -432,6 +436,7 @@ async function updateShared(
           vaultRef,
           label: row.key,
           source: "web",
+          expectedVersion: args.expectedVersion,
         }
       );
       return { requested: true, requestId };
@@ -444,6 +449,7 @@ async function updateShared(
       isSensitive: args.isSensitive,
       rotationFrequencyDays: rotation,
       reach: args.reach,
+      expectedVersion: args.expectedVersion,
     });
     return { variableId: args.variableId };
   } catch (error) {
@@ -475,6 +481,12 @@ export const update = action({
     rotationFrequencyDays: v.optional(v.union(v.number(), v.null())),
     /** Scope "all" only: move the row to these projects in the same write. */
     reach: v.optional(reachValidator),
+    /**
+     * The version the drawer opened: the shared row's for "all", the own
+     * row's for "this" (ignored when there is none yet). If the row moved
+     * on, nothing is written.
+     */
+    expectedVersion: v.optional(v.number()),
     scope: v.union(v.literal("all"), v.literal("this")),
   },
   returns: writeResult,
@@ -512,6 +524,7 @@ export const update = action({
           isSensitive: args.isSensitive,
           rotationFrequencyDays: rotation,
           source: "web",
+          expectedVersion: args.expectedVersion,
         }
       );
       return "requested" in result ? result : { variableId: result._id };

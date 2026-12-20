@@ -6,7 +6,10 @@ import {
   assertNoDuplicatePairs,
   mergeOwnAndShared,
 } from "@convex/features/variables/resolve";
-import { findEnvironmentConflicts } from "@convex/features/variables/helpers";
+import {
+  assertUnchangedSince,
+  findEnvironmentConflicts,
+} from "@convex/features/variables/helpers";
 import {
   environmentsLeftForLoser,
   pickSurvivors,
@@ -478,6 +481,19 @@ describe("trashOwnCopies on the direct path (never trashes a copy edited since t
   it("refuses a copy the plan never saw", async () => {
     await expect(trashOwnCopies(ctx, args)).rejects.toThrow(
       /changed in Portal since you checked/
+    );
+  });
+});
+
+describe("assertUnchangedSince (an edit opened on an older version)", () => {
+  it("lets the write through when the version still matches or none was given", () => {
+    expect(() => assertUnchangedSince("API_URL", 3, 3)).not.toThrow();
+    expect(() => assertUnchangedSince("API_URL", 3, undefined)).not.toThrow();
+  });
+
+  it("refuses when someone else wrote in between", () => {
+    expect(() => assertUnchangedSince("API_URL", 4, 3)).toThrow(
+      "API_URL was changed by someone else while you were editing. Reopen it to see the latest."
     );
   });
 });

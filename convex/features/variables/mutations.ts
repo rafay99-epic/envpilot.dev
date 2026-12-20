@@ -51,6 +51,7 @@ import {
   assertWithinEnvironmentScope,
   assertValidVariableFields,
   validateVariableCreateFields,
+  assertUnchangedSince,
   findEnvironmentConflicts,
   findBatchInternalConflicts,
   environmentConflictMessage,
@@ -539,6 +540,8 @@ export async function updateCore(
     override?: boolean;
     /** Shared rows only: the new reach. Absent = unchanged. */
     reach?: Reach;
+    /** The version the editor opened; a newer row refuses the write. */
+    expectedVersion?: number;
   }
 ) {
   const now = Date.now();
@@ -551,6 +554,7 @@ export async function updateCore(
     viaRequestId,
     override,
     reach,
+    expectedVersion,
     ...updates
   } = args;
 
@@ -558,6 +562,7 @@ export async function updateCore(
   if (!variable || variable.deletedAt) {
     throw new Error("Variable not found");
   }
+  assertUnchangedSince(variable.key, variable.version, expectedVersion);
 
   const project = await ctx.db.get(variable.projectId);
   if (!project) {
@@ -903,6 +908,7 @@ const updateArgs = {
   rotationFrequencyDays: v.optional(v.number()),
   tagIds: v.optional(v.array(v.id("variableTags"))),
   override: v.optional(v.boolean()),
+  expectedVersion: v.optional(v.number()),
 };
 
 export const update = mutation({

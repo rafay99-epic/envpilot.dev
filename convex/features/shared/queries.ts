@@ -282,6 +282,9 @@ export const forProject = query({
         reach: reachOf(row.appliesTo),
         reachedProjects: reached.map((p) => ({ _id: p._id, name: p.name })),
         overriddenHere: shadowing.length > 0,
+        // The own row's version for an "Only this project" edit's
+        // expectedVersion: set when exactly one own row overlaps.
+        ownVersion: shadowing.length === 1 ? shadowing[0].version : null,
         // Exactly which of its environments this project's own rows take
         // over, so the list never has to infer it from loaded pages.
         overriddenEnvironments: row.environments.filter((env) =>
@@ -622,6 +625,7 @@ export type SharedRowForProject = {
   description?: string;
   isSensitive: boolean;
   vaultRef: string;
+  version: number;
   /** This project's own row for the key, when it already overrides it. */
   ownVariableId: Id<"environmentVariables"> | null;
   /** May the caller read the shared value through this project? */
@@ -680,6 +684,7 @@ export const _sharedRowFor = internalQuery({
       description: row.description,
       isSensitive: row.isSensitive,
       vaultRef: row.vaultRef,
+      version: row.version,
       ownVariableId: own?._id ?? null,
       rotationFrequencyDays: row.rotationFrequencyDays,
       canReveal:

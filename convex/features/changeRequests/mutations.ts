@@ -30,6 +30,7 @@ import {
   payloadReach,
   payloadTargetVersion,
 } from "./apply";
+import { assertUnchangedSince } from "../variables/helpers";
 import {
   assertCouldWriteDirectly,
   requestEnvironmentScope,
@@ -289,6 +290,8 @@ export type FileChangeRequestArgs = {
   /** Staged secret material. Minted by an action, never client-supplied. */
   vaultRef?: string;
   storageId?: Id<"_storage">;
+  /** The variable version the editor opened; a newer one refuses filing. */
+  expectedVersion?: number;
 };
 
 /**
@@ -349,6 +352,9 @@ export async function fileChangeRequest(
       reach: proposedReach,
     }
   );
+  if (target && "key" in target) {
+    assertUnchangedSince(target.key, target.version, args.expectedVersion);
+  }
 
   // Derived, never declared: the union of what the write starts from and
   // what the payload proposes. A client cannot describe one change and have
@@ -546,6 +552,7 @@ export const createStaged = internalMutation({
     vaultRef: v.optional(v.string()),
     storageId: v.optional(v.id("_storage")),
     requestedBy: v.optional(v.id("users")),
+    expectedVersion: v.optional(v.number()),
   },
   returns: v.id("changeRequests"),
   handler: async (ctx, { requestedBy, ...args }) => {

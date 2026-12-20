@@ -314,6 +314,7 @@ export const _update = internalMutation({
     isSensitive: v.optional(v.boolean()),
     rotationFrequencyDays: v.optional(v.number()),
     reach: v.optional(reachValidator),
+    expectedVersion: v.optional(v.number()),
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {

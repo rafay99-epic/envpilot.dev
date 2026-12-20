@@ -64,6 +64,7 @@ function shared(
     ],
     overriddenHere: overriddenEnvironments.length > 0,
     overriddenEnvironments,
+    ownVersion: null,
     canRevert: true,
     canEdit: true,
     canDelete: true,

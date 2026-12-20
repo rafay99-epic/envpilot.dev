@@ -12,6 +12,7 @@ import { pool, VAULT_POOL_WIDTH } from "../../lib/pool";
 import { vaultCreate, vaultRead } from "../vault/vault";
 import { computeValueHash, recordValueHash } from "../vault/hashes";
 import {
+  assertUnchangedSince,
   assertValidVariableFields,
   isValidVariableKey,
   environmentConflictMessage,
@@ -1062,6 +1063,8 @@ export const updateWithValue = action({
     tagIds: v.optional(v.array(v.id("variableTags"))),
     override: v.optional(v.boolean()),
     source: v.optional(sourceValidator),
+    // The version the editor opened; a newer row refuses the write.
+    expectedVersion: v.optional(v.number()),
   },
   returns: v.union(
     v.object({ _id: v.id("environmentVariables") }),
@@ -1098,6 +1101,8 @@ export const updateWithValue = action({
     if (!variable) {
       throw new Error("Variable not found");
     }
+    // Before any vault write; the mutation (or the filing) re-checks it.
+    assertUnchangedSince(variable.key, variable.version, args.expectedVersion);
     const project = await ctx.runQuery(
       internal.features.projects.queries._getById,
       {
@@ -1165,6 +1170,7 @@ export const updateWithValue = action({
             label: variable.key,
             reason: args.changeReason,
             source: args.source ?? "web",
+            expectedVersion: args.expectedVersion,
           }
         );
         return { requested: true as const, requestId };
@@ -1189,6 +1195,7 @@ export const updateWithValue = action({
         rotationFrequencyDays: args.rotationFrequencyDays,
         tagIds: args.tagIds,
         override: args.override,
+        expectedVersion: args.expectedVersion,
       });
     } catch (mutationError) {
       // The mutation performs write authorization + validation. On rejection
