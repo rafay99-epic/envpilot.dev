@@ -851,6 +851,7 @@ jobs:
     name: GitHub Release
     needs:
       - changes
+      - checks-passed
       - build-cli
       - build-extension
       - e2e
@@ -868,6 +869,8 @@ jobs:
     # Skipped deploys (surface unchanged) must not block the release,
     # so check for failure/cancelled explicitly instead of success().
     # A failed e2e gate DOES block the release — nothing shipped.
+    # So do red checks and a failed artifact build: the deploys after them
+    # report "skipped", not "failure", which the list below would accept.
     # A failed Vercel deploy also blocks: a tagged release must never
     # advertise a revision whose site never reached production.
     #
@@ -883,7 +886,12 @@ jobs:
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.changes.result == 'success' &&
       needs.changes.outputs.any == 'true' &&
+      needs.checks-passed.result == 'success' &&
       (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') &&
+      needs.build-cli.result != 'failure' &&
+      needs.build-cli.result != 'cancelled' &&
+      needs.build-extension.result != 'failure' &&
+      needs.build-extension.result != 'cancelled' &&
       needs.deploy-convex.result != 'failure' &&
       needs.deploy-convex.result != 'cancelled' &&
       needs.deploy-web.result != 'failure' &&
