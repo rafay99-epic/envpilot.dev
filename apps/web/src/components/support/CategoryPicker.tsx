@@ -13,12 +13,7 @@ import { terminal } from "@/components/marketing";
 import { CHOICE_CLASSES } from "./choice-classes";
 
 export type Category =
-  | "bug"
-  | "account"
-  | "billing"
-  | "cli"
-  | "extension"
-  | "other";
+  "bug" | "account" | "billing" | "cli" | "extension" | "other";
 
 const CATEGORIES: { value: Category; label: string; icon: ReactNode }[] = [
   {

@@ -34,8 +34,7 @@ export default function ProjectsPage() {
     isLoading: isAuthLoading,
   } = useAuthContext();
   const activeOrganizationId = organization?.id as
-    | Id<"organizations">
-    | undefined;
+    Id<"organizations"> | undefined;
   const { convexUserId } = useConvexUser(user?.id);
   const { projects, isLoading } = useProjects(
     activeOrganizationId,

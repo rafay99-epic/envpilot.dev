@@ -213,8 +213,7 @@ const ChartTooltipContent = React.forwardRef<
             const key = `${nameKey || item.name || item.dataKey || "value"}`;
             const itemConfig = getPayloadConfigFromPayload(config, item, key);
             const itemPayload = item.payload as
-              | Record<string, unknown>
-              | undefined;
+              Record<string, unknown> | undefined;
             const indicatorColor = color || itemPayload?.fill || item.color;
 
             return (

@@ -561,9 +561,7 @@ export const usageForOrganization = query({
 
     const WINDOWS: Array<{
       action:
-        | "api.secrets_pulled"
-        | "api.request_denied"
-        | "variable.requested";
+        "api.secrets_pulled" | "api.request_denied" | "variable.requested";
       take: number;
       bucket: "pulls" | "denials" | "requestsFiled";
     }> = [

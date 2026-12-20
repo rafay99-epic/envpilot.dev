@@ -328,12 +328,10 @@ async function pullSecretFiles(
 
   const root = process.cwd();
   const statusEntries = await Promise.all(
-    files.map(
-      async (file): Promise<[string, FileStatus]> => [
-        file._id,
-        await statusOf(file, root),
-      ]
-    )
+    files.map(async (file): Promise<[string, FileStatus]> => [
+      file._id,
+      await statusOf(file, root),
+    ])
   );
   const statuses = new Map(statusEntries);
 

@@ -1,11 +1,5 @@
 export type CloakFormat =
-  | "env"
-  | "json"
-  | "yaml"
-  | "toml"
-  | "properties"
-  | "pem"
-  | "opaque";
+  "env" | "json" | "yaml" | "toml" | "properties" | "pem" | "opaque";
 
 export interface CloakRange {
   line: number;

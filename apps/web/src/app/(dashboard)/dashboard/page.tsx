@@ -30,8 +30,7 @@ import DashboardHomeLoading from "./loading";
 export default function DashboardPage() {
   const { user, organization, isLoading: isAuthLoading } = useAuthContext();
   const activeOrganizationId = organization?.id as
-    | Id<"organizations">
-    | undefined;
+    Id<"organizations"> | undefined;
   const { convexUserId } = useConvexUser(user?.id);
   const { stats, isLoading: statsLoading } =
     useDashboardStats(activeOrganizationId);

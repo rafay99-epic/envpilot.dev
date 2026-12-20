@@ -506,19 +506,17 @@ export class ApiService {
       );
       assertCompletePull(result.meta);
 
-      const variables = result.variables.map(
-        (row): EnvironmentVariable => ({
-          _id: row._id,
-          key: row.key,
-          value: row.value,
-          description: row.description ?? null,
-          environments: row.environments,
-          projectId: row.projectId,
-          isSensitive: row.isSensitive,
-          version: row.version,
-          access: row.access,
-        })
-      );
+      const variables = result.variables.map((row): EnvironmentVariable => ({
+        _id: row._id,
+        key: row.key,
+        value: row.value,
+        description: row.description ?? null,
+        environments: row.environments,
+        projectId: row.projectId,
+        isSensitive: row.isSensitive,
+        version: row.version,
+        access: row.access,
+      }));
       if (gen === this.cacheGeneration) {
         const { meta } = result;
         this.roleCache.set(args.projectId, meta.role);

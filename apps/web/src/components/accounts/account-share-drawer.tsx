@@ -153,8 +153,7 @@ function TeamMemberMode({
   onClose: () => void;
 }) {
   const members = useAssignableAccountMembers(accountId, userId) as
-    | AssignableMember[]
-    | undefined;
+    AssignableMember[] | undefined;
   const grants = useAccountGrants(accountId) as AccountGrant[] | undefined;
   const grant = useGrantAccountPermission();
   const revoke = useRevokeAccountPermission();

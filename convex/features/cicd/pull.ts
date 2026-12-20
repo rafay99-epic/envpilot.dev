@@ -299,9 +299,7 @@ export const pullSecrets = action({
       | {
           ok: false;
           denied:
-            | "invalid_token"
-            | "environment_scope"
-            | "tier_gate_public_api";
+            "invalid_token" | "environment_scope" | "tier_gate_public_api";
         } = await ctx.runMutation(internal.features.cicd.pull._authorizePull, {
       tokenHash,
       environment: args.environment,

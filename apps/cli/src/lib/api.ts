@@ -336,21 +336,12 @@ type PushVariableInput = {
 /** Result of a single create/update-with-value action: a direct write, or a
  * filed proposal when the target environment is protected. */
 type ValueWriteResult =
-  | { _id: string }
-  | { requested: true; requestId: string };
+  { _id: string } | { requested: true; requestId: string };
 
 export type ChangeRequestStatus =
-  | "pending"
-  | "applied"
-  | "rejected"
-  | "canceled"
-  | "expired";
+  "pending" | "applied" | "rejected" | "canceled" | "expired";
 export type ChangeRequestKind =
-  | "create"
-  | "update"
-  | "delete"
-  | "restore"
-  | "rollback";
+  "create" | "update" | "delete" | "restore" | "rollback";
 /** Row shape returned by changeRequests/queries:listForProject. */
 export type ChangeRequestRow = {
   _id: string;

@@ -25,21 +25,20 @@ export function remarkMermaid() {
 function walk(node: MdxNode): void {
   if (!Array.isArray(node.children)) return;
   for (const child of node.children) walk(child);
-  node.children = node.children.map(
-    (child): MdxNode =>
-      child.type === "code" && child.lang === "mermaid"
-        ? {
-            type: "mdxJsxFlowElement",
-            name: "MermaidChart",
-            attributes: [
-              {
-                type: "mdxJsxAttribute",
-                name: "chart",
-                value: child.value ?? "",
-              },
-            ],
-            children: [],
-          }
-        : child
+  node.children = node.children.map((child): MdxNode =>
+    child.type === "code" && child.lang === "mermaid"
+      ? {
+          type: "mdxJsxFlowElement",
+          name: "MermaidChart",
+          attributes: [
+            {
+              type: "mdxJsxAttribute",
+              name: "chart",
+              value: child.value ?? "",
+            },
+          ],
+          children: [],
+        }
+      : child
   );
 }

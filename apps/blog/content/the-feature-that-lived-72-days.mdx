@@ -174,9 +174,7 @@ await ctx.scheduler.runAfter(
     userAgent: input.userAgent,
     involvesSensitiveData: input.isSensitive,
     createdAt: Date.now(),
-    details: JSON.stringify({
-      /* ... */
-    }),
+    details: JSON.stringify({/* ... */}),
     projectId: input.projectId,
   }
 );

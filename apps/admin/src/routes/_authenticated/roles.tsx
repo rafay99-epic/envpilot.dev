@@ -128,8 +128,7 @@ const EMPTY_FORM: RoleFormData = {
 
 function RolesPage() {
   const roles = useAdminQuery(api.features.admin.roles.listRoles, {}) as
-    | Role[]
-    | undefined;
+    Role[] | undefined;
   const capabilities = useAdminQuery(
     api.features.admin.roles.listCapabilities,
     {}

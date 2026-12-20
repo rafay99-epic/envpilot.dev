@@ -17,8 +17,7 @@ type Loaded =
   | { status: "ready"; preview: Preview };
 
 type GroupChoice =
-  | { kind: "existing"; workspaceId: Id<"projects"> }
-  | { kind: "new" };
+  { kind: "existing"; workspaceId: Id<"projects"> } | { kind: "new" };
 
 const HINTS = {
   same: "same value, copy will be adopted",

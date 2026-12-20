@@ -117,8 +117,7 @@ function RequestsContent() {
     isLoading: isAuthLoading,
   } = useAuthContext();
   const activeOrganizationId = organization?.id as
-    | Id<"organizations">
-    | undefined;
+    Id<"organizations"> | undefined;
   const { convexUserId } = useConvexUser(user?.id);
 
   // Reviewers are team leads and above (owner / project manager / team lead).

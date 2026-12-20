@@ -91,8 +91,7 @@ export async function loadDashboardAuth(): Promise<DashboardAuthSeed> {
     const cookieStore = await cookies();
     const preferredOrgId = cookieStore.get(ACTIVE_ORG_COOKIE_NAME)?.value;
     const preferredOrgIdTyped = preferredOrgId as
-      | import("@convex/_generated/dataModel").Id<"organizations">
-      | undefined;
+      import("@convex/_generated/dataModel").Id<"organizations"> | undefined;
 
     // Parallel fetch: org list + tier + permissions for the cookie-hinted
     // active org. The tier/permission guesses are used only when the cookie

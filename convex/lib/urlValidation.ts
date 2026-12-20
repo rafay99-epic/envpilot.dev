@@ -17,9 +17,7 @@
 export const MAX_URL_LENGTH = 2048;
 
 export type UrlValidationError =
-  | { kind: "too-long" }
-  | { kind: "bad-scheme" }
-  | { kind: "malformed" };
+  { kind: "too-long" } | { kind: "bad-scheme" } | { kind: "malformed" };
 
 /**
  * `undefined` and `""` are valid: callers use the empty string to CLEAR an

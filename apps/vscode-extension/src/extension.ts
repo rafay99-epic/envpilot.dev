@@ -757,11 +757,9 @@ async function handleLinkProject(item?: ProjectTreeItem): Promise<void> {
   let organizationId: string;
   let organizationName: string;
   let project:
-    | { _id: string; name: string; description: string | null }
-    | undefined;
+    { _id: string; name: string; description: string | null } | undefined;
   let organization:
-    | { _id: string; name: string; tier: "free" | "pro" }
-    | undefined;
+    { _id: string; name: string; tier: "free" | "pro" } | undefined;
 
   if (item?.project) {
     const itemProject = item.project;

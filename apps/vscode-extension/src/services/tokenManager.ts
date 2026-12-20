@@ -64,9 +64,9 @@ export class TokenManager {
         try {
           return await this.rotate(account);
         } catch (err) {
-          if (
-            !(err instanceof WorkosAuthError && err.code === "access_denied")
-          ) {
+          if (!(
+            err instanceof WorkosAuthError && err.code === "access_denied"
+          )) {
             throw new TransientAuthError(
               err instanceof Error ? err.message : String(err)
             );

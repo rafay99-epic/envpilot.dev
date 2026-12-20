@@ -230,12 +230,10 @@ const pullCommand = new Command("pull")
       // calling it in both the conflict filter and the write loop hashed
       // every keystore twice per pull.
       const statusEntries = await Promise.all(
-        files.map(
-          async (file): Promise<[string, FileStatus]> => [
-            file._id,
-            await statusOf(file, root),
-          ]
-        )
+        files.map(async (file): Promise<[string, FileStatus]> => [
+          file._id,
+          await statusOf(file, root),
+        ])
       );
       const statuses = new Map(statusEntries);
 

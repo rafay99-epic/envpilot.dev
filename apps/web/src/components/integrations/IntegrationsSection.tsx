@@ -233,8 +233,7 @@ export function IntegrationsSection({
     { organizationId }
   );
   const projects = useOrganizationProjects(organizationId) as
-    | ProjectOption[]
-    | undefined;
+    ProjectOption[] | undefined;
   const createHook = useAction(api.features.integrations.webhooks.create);
   const updateHook = useMutation(api.features.integrations.webhooks.update);
   const removeHook = useMutation(api.features.integrations.webhooks.remove);

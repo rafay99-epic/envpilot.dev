@@ -65,8 +65,7 @@ export const SHORTCUTS: Record<string, ShortcutDefinition> = {
 } as const;
 
 type ParsedBinding =
-  | { type: "single"; hotkey: string }
-  | { type: "sequence"; keys: string[] };
+  { type: "single"; hotkey: string } | { type: "sequence"; keys: string[] };
 
 export function parseBinding(keys: string): ParsedBinding {
   if (keys.includes(" then ")) {

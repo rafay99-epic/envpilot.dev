@@ -1,9 +1,7 @@
 export type OrgRole = string;
 
 export type ProtectionMode =
-  | "writable"
-  | "readonly-with-request"
-  | "strict-readonly";
+  "writable" | "readonly-with-request" | "strict-readonly";
 
 export const ROLE_LEVEL = {
   owner: 100,
