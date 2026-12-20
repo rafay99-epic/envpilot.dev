@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as core from "@actions/core";
@@ -157,6 +164,93 @@ describe("run (fetch handler)", () => {
 
     const failMessage = vi.mocked(core.setFailed).mock.calls[0]?.[0];
     expect(String(failMessage)).not.toContain("envpk_test_token");
+  });
+  function respondWith(variables: Array<{ key: string; value: string }>) {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          project: { name: "Acme", slug: "acme" },
+          environment: "production",
+          variables,
+        }),
+        { status: 200 }
+      )
+    );
+  }
+
+  it("masks each line of a multiline value as well as the whole value", async () => {
+    // The armour says TEST KEY so the fixture does not trip gitleaks.
+    const pem =
+      "-----BEGIN TEST KEY-----\nMIIEvQIBADANBg\n}\n-----END TEST KEY-----";
+    respondWith([{ key: "SSH_KEY", value: pem }]);
+
+    await run();
+
+    expect(core.setFailed).not.toHaveBeenCalled();
+    expect(core.setSecret).toHaveBeenCalledWith(pem);
+    expect(core.setSecret).toHaveBeenCalledWith("MIIEvQIBADANBg");
+    expect(core.setSecret).toHaveBeenCalledWith("-----BEGIN TEST KEY-----");
+    // A lone brace would mask every brace in the job log.
+    expect(core.setSecret).not.toHaveBeenCalledWith("}");
+  });
+
+  it("still masks a short single-line value", async () => {
+    respondWith([{ key: "PIN", value: "42" }]);
+
+    await run();
+
+    expect(core.setSecret).toHaveBeenCalledWith("42");
+  });
+
+  it("tightens an existing env-file to 0600", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "envpilot-envfile-"));
+    const target = path.join(dir, ".env");
+    writeFileSync(target, "OLD=1\n", { mode: 0o644 });
+    inputs["env-file"] = target;
+    inputs["export-env"] = "false";
+    respondWith([{ key: "DB_URL", value: "postgres://secret" }]);
+
+    try {
+      await run();
+
+      expect(core.setFailed).not.toHaveBeenCalled();
+      expect(readFileSync(target, "utf8")).toBe("DB_URL='postgres://secret'\n");
+      expect(statSync(target).mode & 0o777).toBe(0o600);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to write env-file through a symlink", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "envpilot-envfile-"));
+    const elsewhere = path.join(dir, "elsewhere");
+    writeFileSync(elsewhere, "untouched\n");
+    const target = path.join(dir, ".env");
+    symlinkSync(elsewhere, target);
+    inputs["env-file"] = target;
+    inputs["export-env"] = "false";
+    respondWith([{ key: "DB_URL", value: "postgres://secret" }]);
+
+    try {
+      await run();
+
+      expect(core.setFailed).toHaveBeenCalled();
+      expect(readFileSync(elsewhere, "utf8")).toBe("untouched\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("names the endpoint when a request times out", async () => {
+    const timeout = new Error("The operation was aborted due to timeout");
+    timeout.name = "TimeoutError";
+    vi.mocked(fetch).mockRejectedValue(timeout);
+
+    await run();
+
+    expect(core.setFailed).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/secrets timed out after 120s")
+    );
   });
 });
 

@@ -15,6 +15,18 @@
 
 <!-- entry -->
 ---
+title: The GitHub Action masks multiline secrets line by line
+version: v1.2.1
+date: 2026-12-20
+types: [security, fix]
+---
+
+- A multiline secret such as a PEM key or service-account JSON is now masked line by line. GitHub's log masker matches one line at a time, so a step that printed it showed it in full.
+- `env-file` refuses to write through a symlink and never leaves the secrets at an existing file's looser permissions.
+- Each request times out after 120 seconds with a message naming the endpoint, instead of holding the runner until the job limit.
+
+<!-- entry -->
+---
 title: Agents can manage variables, secret files and shared accounts over MCP
 version: v1.72.0
 date: 2026-11-01
