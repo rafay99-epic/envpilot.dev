@@ -150,7 +150,7 @@ export function VariableEditDialog({
       sharing={
         offerProjects && projectId
           ? {
-              projects: picker ?? [],
+              projects: picker,
               currentProjectId: projectId,
               initialReach: [projectId],
               right: "canWrite",

@@ -13,14 +13,34 @@ import { listNames, toggleReach, type Reach } from "@/lib/shared-variables";
  */
 export function ProjectsField({
   projects,
-  currentProjectId,
-  reach,
-  onChange,
-  canUse,
-  lockCurrent,
-  disabled = false,
   hint,
-}: {
+  ...toggles
+}: Omit<ProjectTogglesProps, "projects" | "labelId"> & {
+  /** Undefined while the picker query loads. */
+  projects: readonly PickerProject[] | undefined;
+  hint: ReactNode;
+}) {
+  const labelId = useId();
+  return (
+    <div>
+      <span id={labelId} className="block text-sm font-medium text-ink-muted">
+        Projects
+      </span>
+      {projects === undefined ? (
+        // The reach already holds its projects; only the toggles wait.
+        <p role="status" className="mt-2 text-sm text-ink-subtle">
+          Loading projects...
+        </p>
+      ) : (
+        <ProjectToggles labelId={labelId} projects={projects} {...toggles} />
+      )}
+      <p className="mt-1.5 text-xs text-ink-subtle">{hint}</p>
+    </div>
+  );
+}
+
+interface ProjectTogglesProps {
+  labelId: string;
   projects: readonly PickerProject[];
   currentProjectId: Id<"projects">;
   reach: Reach;
@@ -30,72 +50,73 @@ export function ProjectsField({
   /** The current project cannot be switched off. */
   lockCurrent: boolean;
   disabled?: boolean;
-  hint: ReactNode;
-}) {
-  const labelId = useId();
+}
+
+function ProjectToggles({
+  labelId,
+  projects,
+  currentProjectId,
+  reach,
+  onChange,
+  canUse,
+  lockCurrent,
+  disabled = false,
+}: ProjectTogglesProps) {
   const allIds = projects.map((project) => project._id);
   const isAll = reach === "all";
   const picked = new Set(isAll ? allIds : reach);
-  const canPickAll = projects.every(canUse);
-  // Still loading: the reach already holds the current project.
-  if (projects.length === 0) return null;
+  const canPickAll = projects.length > 0 && projects.every(canUse);
 
   return (
-    <div>
-      <span id={labelId} className="block text-sm font-medium text-ink-muted">
-        Projects
-      </span>
-      <div
-        role="group"
-        aria-labelledby={labelId}
-        className="mt-2 flex flex-wrap gap-2"
+    <div
+      role="group"
+      aria-labelledby={labelId}
+      className="mt-2 flex flex-wrap gap-2"
+    >
+      {projects.map((project) => {
+        const isCurrent = project._id === currentProjectId;
+        const on = picked.has(project._id);
+        const locked =
+          disabled ||
+          !canUse(project) ||
+          (lockCurrent && isCurrent) ||
+          // Never empty: the last project on stays on.
+          (on && !isAll && reach.length === 1);
+        return (
+          <button
+            key={project._id}
+            type="button"
+            aria-pressed={on}
+            disabled={locked}
+            title={
+              canUse(project)
+                ? undefined
+                : "You cannot change variables in this project."
+            }
+            onClick={() => onChange(toggleReach(reach, project._id, allIds))}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed ${projectToggleClasses(on)} ${canUse(project) ? "" : "opacity-50"}`}
+          >
+            {project.name}
+            {isCurrent && (
+              <span className="font-normal text-ink-subtle"> (this)</span>
+            )}
+          </button>
+        );
+      })}
+      <button
+        type="button"
+        aria-pressed={isAll}
+        disabled={disabled || !canPickAll}
+        title={
+          canPickAll
+            ? "Every project, including ones created later"
+            : "You cannot change variables in every project."
+        }
+        onClick={() => onChange(isAll ? [currentProjectId] : "all")}
+        className={`rounded-lg border border-dashed border-line-strong px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${isAll ? "bg-surface-hover text-ink" : "bg-transparent text-ink-muted hover:bg-surface-hover"}`}
       >
-        {projects.map((project) => {
-          const isCurrent = project._id === currentProjectId;
-          const on = picked.has(project._id);
-          const locked =
-            disabled ||
-            !canUse(project) ||
-            (lockCurrent && isCurrent) ||
-            // Never empty: the last project on stays on.
-            (on && !isAll && reach.length === 1);
-          return (
-            <button
-              key={project._id}
-              type="button"
-              aria-pressed={on}
-              disabled={locked}
-              title={
-                canUse(project)
-                  ? undefined
-                  : "You cannot change variables in this project."
-              }
-              onClick={() => onChange(toggleReach(reach, project._id, allIds))}
-              className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed ${projectToggleClasses(on)} ${canUse(project) ? "" : "opacity-50"}`}
-            >
-              {project.name}
-              {isCurrent && (
-                <span className="font-normal text-ink-subtle"> (this)</span>
-              )}
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          aria-pressed={isAll}
-          disabled={disabled || !canPickAll}
-          title={
-            canPickAll
-              ? "Every project, including ones created later"
-              : "You cannot change variables in every project."
-          }
-          onClick={() => onChange(isAll ? [currentProjectId] : "all")}
-          className={`rounded-lg border border-dashed border-line-strong px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${isAll ? "bg-surface-hover text-ink" : "bg-transparent text-ink-muted hover:bg-surface-hover"}`}
-        >
-          All projects
-        </button>
-      </div>
-      <p className="mt-1.5 text-xs text-ink-subtle">{hint}</p>
+        All projects
+      </button>
     </div>
   );
 }
@@ -220,7 +241,8 @@ export function ClashNotes({
 
 /** What the drawers pass to show the Projects row. */
 export interface SharingConfig {
-  projects: readonly PickerProject[];
+  /** Undefined while the picker query loads. */
+  projects: readonly PickerProject[] | undefined;
   currentProjectId: Id<"projects">;
   initialReach: Reach;
   /** Which right a project toggle needs: create (Add) or update (Edit). */

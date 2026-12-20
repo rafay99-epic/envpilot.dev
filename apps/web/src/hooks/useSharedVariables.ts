@@ -132,15 +132,15 @@ export function useClashes(args: {
 /**
  * State behind a drawer's Projects row: the picked reach, the clash check it
  * triggers, and which clashing projects the user chose to overwrite.
- * Keeping theirs is the default. A choice belongs to the reach, key and
- * environments it was made for; changing any of them starts safe again.
+ * Keeping theirs is the default. A choice belongs to the reach, key, environments and
+ * value it was made for; changing any of them starts safe again.
  */
 export function useReachPicker(
   sharing:
     | {
         currentProjectId: Id<"projects">;
         initialReach: Reach;
-        projects: readonly { _id: Id<"projects"> }[];
+        projects: readonly { _id: Id<"projects"> }[] | undefined;
         disabled?: boolean;
         checkClashes?: { variableId?: Id<"environmentVariables"> };
       }
@@ -148,7 +148,13 @@ export function useReachPicker(
   form: { key: string; value: string; environments: readonly string[] }
 ) {
   const [reach, setReach] = useState<Reach>(() => sharing?.initialReach ?? []);
-  const scope = JSON.stringify([reach, form.key, form.environments]);
+  // Held in memory only, like the form's own state; never logged or sent.
+  const scope = JSON.stringify([
+    reach,
+    form.key,
+    form.environments,
+    form.value,
+  ]);
   const [choices, setChoices] = useState<{
     scope: string;
     replaced: ReadonlySet<Id<"projects">>;
@@ -173,7 +179,7 @@ export function useReachPicker(
     reach,
     setReach,
     shared,
-    count: reach === "all" ? (sharing?.projects.length ?? 0) : reach.length,
+    count: reach === "all" ? (sharing?.projects?.length ?? 0) : reach.length,
     clashes,
     /** Why a shared save must wait: the preview is pending or failed. */
     blocked: !checking

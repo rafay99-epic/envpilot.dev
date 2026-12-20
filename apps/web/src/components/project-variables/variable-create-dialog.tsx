@@ -151,7 +151,7 @@ export function VariableCreateDialog({
       sharing={
         canCreateVariable && projectId
           ? {
-              projects: picker ?? [],
+              projects: picker,
               currentProjectId: projectId,
               initialReach: [projectId],
               right: "canCreate",

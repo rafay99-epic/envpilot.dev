@@ -39,9 +39,10 @@ import type { Variable } from "./types";
 /**
  * Edit, delete and "use shared value" for shared variables, opened from the
  * project's variables list. Every write goes through features/shared, which
- * checks the caller's rights in every project the row reaches. A write a
- * protected environment refuses is offered as a change request against the
- * org's shared holder, like any protected write.
+ * checks the caller's rights in every project the row reaches. Edits and
+ * "Use shared value" come back `{ requested }` when a protected environment
+ * applies, because the server files the change request itself. The delete
+ * mutations refuse instead, so the delete modal offers the request.
  */
 
 type ProposeArgs = { kind: "update" | "delete"; reach?: Reach };
@@ -142,7 +143,9 @@ export function SharedVariableEditDialog({
       throw new Error(problem);
     }
 
-    if (scope === "all" && !fieldsChanged && !reachChanged) return;
+    // Nothing changed: no write. (An unchanged "Only this project" would
+    // otherwise copy the shared value into a new own row unasked.)
+    if (!fieldsChanged && !reachChanged) return;
 
     // One write for the fields and the projects together, or one change
     // request when any project it reaches protects a touched environment.
@@ -201,7 +204,7 @@ export function SharedVariableEditDialog({
       sharing={
         row && projectId
           ? {
-              projects: picker ?? [],
+              projects: picker,
               currentProjectId: projectId,
               initialReach: row.reach,
               right: "canWrite",
