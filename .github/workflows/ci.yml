@@ -974,8 +974,9 @@ jobs:
           } > /tmp/release-body.md
           cat /tmp/release-body.md
 
-      # No continue-on-error: the release gate already required build-cli and
-      # build-extension to succeed, so a missing artifact is a real fault.
+      # No continue-on-error: the release gate already required build-cli,
+      # build-extension and (via checks-passed) build-jetbrains to succeed,
+      # so a missing artifact is a real fault.
       - name: Download CLI artifact
         if: needs.changes.outputs.run_cli == 'true'
         uses: actions/download-artifact@v8
@@ -992,7 +993,6 @@ jobs:
 
       - name: Download JetBrains plugin artifact
         if: needs.changes.outputs.run_jetbrains == 'true'
-        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: envpilot-jetbrains-${{ github.sha }}
