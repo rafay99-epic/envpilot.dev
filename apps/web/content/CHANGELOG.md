@@ -15,6 +15,19 @@
 
 <!-- entry -->
 ---
+title: Four security fixes across MCP, rollback, ownership transfer and Docker
+version: v1.72.1
+date: 2026-12-20
+types: [security, fix]
+---
+
+- An MCP write with a misspelled environment such as `Production` is now refused. Protection matching is exact, so it used to skip the change request and apply directly, landing a variable no reader could see.
+- Rolling a variable back now checks that its key is not already used in the same environment by another variable, the same rule every other write follows.
+- The public lookup that returned a user's profile for any email address is gone. Ownership transfer resolves the address on the server.
+- The Docker image (`1.0.2`) no longer passes its own API key to your application's environment.
+
+<!-- entry -->
+---
 title: Agents can manage variables, secret files and shared accounts over MCP
 version: v1.72.0
 date: 2026-11-01
