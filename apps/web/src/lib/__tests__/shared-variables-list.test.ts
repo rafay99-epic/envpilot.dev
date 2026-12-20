@@ -54,6 +54,7 @@ function shared(id: string, key: string, environments: string[]): SharedRow {
       { _id: B, name: "Crisp" },
     ],
     overriddenHere: false,
+    overriddenEnvironments: [],
     canRevert: true,
     canEdit: true,
     canDelete: true,

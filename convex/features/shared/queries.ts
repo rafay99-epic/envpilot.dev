@@ -272,6 +272,9 @@ export const forProject = query({
         version: row.version,
         updatedAt: row.updatedAt,
         rotationFrequencyDays: row.rotationFrequencyDays ?? null,
+        // Same shape as listWithAccess rows, so tag badges and the tag
+        // filter treat shared rows like the project's own.
+        tagIds: row.tagIds,
         // Only for callers who may reveal it. The web's paginated list reads
         // own rows only, so this is the shared row's only ref.
         ...(canReveal ? { vaultRef: row.vaultRef } : {}),
@@ -279,6 +282,11 @@ export const forProject = query({
         reach: reachOf(row.appliesTo),
         reachedProjects: reached.map((p) => ({ _id: p._id, name: p.name })),
         overriddenHere: shadowing.length > 0,
+        // Exactly which of its environments this project's own rows take
+        // over, so the list never has to infer it from loaded pages.
+        overriddenEnvironments: row.environments.filter((env) =>
+          shadowing.some((own) => own.environments.includes(env))
+        ),
         // Whether "Use shared value" on the own row(s) here would go through.
         canRevert,
         canEdit,
