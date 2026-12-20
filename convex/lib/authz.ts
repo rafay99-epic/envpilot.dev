@@ -590,9 +590,64 @@ export async function assertRowCapability(
     appliesTo
   );
   if (members.length === 0) {
+    // Every project it named is gone. Nobody can act on it through a
+    // project any more, so the owner class may still delete it, which frees
+    // its limit slot and its key.
+    const membership = await getActiveMembership(
+      ctx,
+      project.organizationId,
+      userId
+    );
+    const profile = membership
+      ? await getRoleProfile(ctx, membership.role)
+      : null;
+    if (
+      membership &&
+      profile &&
+      capability === "project.variables.delete" &&
+      bypassesAssignment(profile) &&
+      hasCapability(profile, capability)
+    ) {
+      return {
+        orgRole: normalizeOrgRole(membership.role),
+        assigned: false,
+        profile,
+      };
+    }
     throw new ConvexError("This shared variable no longer reaches a project.");
   }
   return assertAcrossProjects(ctx, userId, members, capability);
+}
+
+/**
+ * The environments a caller may touch on a shared row: the intersection of
+ * their effective scope in every given project (the projects the row
+ * reaches before and after the write). Undefined = unrestricted.
+ */
+export async function sharedEnvironmentScope(
+  ctx: MutationCtx | QueryCtx,
+  userId: Id<"users">,
+  organizationId: Id<"organizations">,
+  projects: readonly Doc<"projects">[]
+): Promise<string[] | undefined> {
+  const membership = await getActiveMembership(ctx, organizationId, userId);
+  if (!membership) return [];
+  const profile = await getRoleProfile(ctx, membership.role);
+  if (bypassesAssignment(profile)) return undefined;
+  let scope: string[] | undefined;
+  for (const project of projects) {
+    const assignment = await ctx.db
+      .query("projectMembers")
+      .withIndex("by_project_and_user", (q) =>
+        q.eq("projectId", project._id).eq("userId", userId)
+      )
+      .first();
+    const own = effectiveEnvironments(profile, assignment?.environments);
+    if (own === undefined) continue;
+    scope =
+      scope === undefined ? [...own] : scope.filter((env) => own.includes(env));
+  }
+  return scope;
 }
 
 /**
@@ -939,13 +994,9 @@ export async function getVariableAccess(
   if (!project || project.deletedAt) return null;
 
   const resolveIn = (projectId: Id<"projects">) =>
-    resolveResourceAccess(ctx, {
-      userId,
-      projectId,
+    getVariableAccessIn(ctx, userId, variable, {
+      _id: projectId,
       organizationId: project.organizationId,
-      resourceEnvironments: variable.environments,
-      blanketWrite: "project.variables.update",
-      getGrant: () => getActiveVariableGrant(ctx, userId, variable._id),
     });
 
   if (!isWorkspace(project)) return resolveIn(variable.projectId);
@@ -961,6 +1012,29 @@ export async function getVariableAccess(
   const levels = await Promise.all(members.map((m) => resolveIn(m._id)));
   if (levels.every((level) => level === "write")) return "write";
   return levels.some((level) => level !== null) ? "read" : null;
+}
+
+/**
+ * Access to a variable as seen through one project: its own project for an
+ * ordinary row, or one project a shared row reaches (the caller checks that
+ * it does). That project's assignment, environment scope and the variable's
+ * grants decide, exactly as for its own rows. This is what reading a shared
+ * value "through" a project means, so the reveal and copy paths use it.
+ */
+export async function getVariableAccessIn(
+  ctx: MutationCtx | QueryCtx,
+  userId: Id<"users">,
+  variable: Doc<"environmentVariables">,
+  project: Pick<Doc<"projects">, "_id" | "organizationId">
+): Promise<"write" | "read" | null> {
+  return resolveResourceAccess(ctx, {
+    userId,
+    projectId: project._id,
+    organizationId: project.organizationId,
+    resourceEnvironments: variable.environments,
+    blanketWrite: "project.variables.update",
+    getGrant: () => getActiveVariableGrant(ctx, userId, variable._id),
+  });
 }
 
 // ─── Account-level access ─────────────────────────────────────────────────────

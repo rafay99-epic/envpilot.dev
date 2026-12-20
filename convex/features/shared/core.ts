@@ -1,18 +1,21 @@
 import { ConvexError } from "convex/values";
 import type { MutationCtx } from "../../_generated/server";
-import type { Id } from "../../_generated/dataModel";
+import type { Doc, Id } from "../../_generated/dataModel";
 import { assertProjectCapability, assertRowCapability } from "../../lib/authz";
 import { auditSharedWrite, createAuditLog } from "../../lib/audit";
 import {
   appliesToOf,
+  findSharedHolder,
   isSharedHolder,
   isWorkspace,
+  reachedProjects,
   type Reach,
 } from "../../lib/projectKind";
 import { assertProtectedWrite } from "../../lib/protection";
 import { revokeSharesForResource } from "../sharing/helpers";
 import { cancelPendingForTarget } from "../changeRequests/mutations";
 import {
+  assertWithinEnvironmentScope,
   environmentConflictMessage,
   findEnvironmentConflicts,
 } from "../variables/helpers";
@@ -55,38 +58,88 @@ export async function trashOwnCopies(
       );
     }
 
-    await ctx.db.patch(id, { deletedAt: now, updatedAt: now });
-    const grants = await ctx.db
-      .query("variablePermissions")
-      .withIndex("by_variable", (q) => q.eq("variableId", id))
-      .collect();
-    for (const grant of grants) {
-      if (!grant.isActive) continue;
-      await ctx.db.patch(grant._id, {
-        isActive: false,
-        revokedAt: now,
-        revokedBy: args.actorId,
-      });
-    }
-    await revokeSharesForResource(ctx, {
-      resourceType: "variable",
-      variableId: id,
-      actorId: args.actorId,
+    await trashRow(ctx, row, project, args.actorId, "replaced by shared", {
+      replacedByShared: true,
     });
-    await cancelPendingForTarget(ctx, id, args.actorId, "replaced by shared");
-    await createAuditLog(ctx, {
-      organizationId: project.organizationId,
-      projectId: project._id,
-      variableId: id,
-      userId: args.actorId,
-      action: "variable.deleted",
-      details: {
-        key: row.key,
-        environments: row.environments,
-        replacedByShared: true,
-      },
-      involvesSensitiveData: row.isSensitive,
-      resourceType: "variable",
+  }
+}
+
+/**
+ * Soft-delete one variable row with the same side effects as removeCore
+ * (grants revoked, share links revoked, pending proposals canceled, audited)
+ * for system paths that have already authorized the write.
+ */
+async function trashRow(
+  ctx: MutationCtx,
+  row: Doc<"environmentVariables">,
+  project: Doc<"projects">,
+  actorId: Id<"users">,
+  reason: string,
+  details: Record<string, unknown>
+): Promise<void> {
+  const now = Date.now();
+  await ctx.db.patch(row._id, { deletedAt: now, updatedAt: now });
+  const grants = await ctx.db
+    .query("variablePermissions")
+    .withIndex("by_variable", (q) => q.eq("variableId", row._id))
+    .collect();
+  for (const grant of grants) {
+    if (!grant.isActive) continue;
+    await ctx.db.patch(grant._id, {
+      isActive: false,
+      revokedAt: now,
+      revokedBy: actorId,
+    });
+  }
+  await revokeSharesForResource(ctx, {
+    resourceType: "variable",
+    variableId: row._id,
+    actorId,
+  });
+  await cancelPendingForTarget(ctx, row._id, actorId, reason);
+  await createAuditLog(ctx, {
+    organizationId: project.organizationId,
+    projectId: project._id,
+    variableId: row._id,
+    userId: actorId,
+    action: "variable.deleted",
+    details: { key: row.key, environments: row.environments, ...details },
+    involvesSensitiveData: row.isSensitive,
+    resourceType: "variable",
+  });
+}
+
+/**
+ * A project left the organization (deleted, or moved to another one): drop
+ * it from every shared row that names it. A row left reaching no live
+ * project goes to the trash, so it stops holding a limit slot and its key.
+ * Rows that reach every project need nothing; that reach is resolved live.
+ */
+export async function pruneProjectFromSharedRows(
+  ctx: MutationCtx,
+  organizationId: Id<"organizations">,
+  projectId: Id<"projects">,
+  actorId: Id<"users">
+): Promise<void> {
+  const holder = await findSharedHolder(ctx.db, organizationId);
+  if (!holder) return;
+  const rows = await ctx.db
+    .query("environmentVariables")
+    .withIndex("by_project_deleted", (q) =>
+      q.eq("projectId", holder._id).eq("deletedAt", undefined)
+    )
+    .collect();
+  for (const row of rows) {
+    if (!row.appliesTo?.includes(projectId)) continue;
+    const live = (await reachedProjects(ctx.db, organizationId, row.appliesTo))
+      .map((project) => project._id)
+      .filter((id) => id !== projectId);
+    if (live.length > 0) {
+      await ctx.db.patch(row._id, { appliesTo: live, updatedAt: Date.now() });
+      continue;
+    }
+    await trashRow(ctx, row, holder, actorId, "no project left", {
+      noProjectLeft: true,
     });
   }
 }
@@ -133,13 +186,15 @@ export async function adoptIntoHolderCore(
       `"${source.name}" must stay in the list: the value it has today is the one being shared.`
     );
   }
-  await assertRowCapability(
+  const auth = await assertRowCapability(
     ctx,
     args.actorId,
     holder,
     appliesTo,
     "project.variables.update"
   );
+  // The intersection of the caller's scope across every reached project.
+  assertWithinEnvironmentScope(auth.environmentScope, survivor.environments);
   await assertProtectedWrite(ctx, {
     project: holder,
     envs: survivor.environments,

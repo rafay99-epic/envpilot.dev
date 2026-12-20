@@ -8,6 +8,8 @@ import {
 } from "../../_generated/server";
 import { del as deleteBlob } from "../files/blobStore";
 import { deleteVaultObject } from "../vault/gc";
+import { isWorkspace } from "../../lib/projectKind";
+import { pruneProjectFromSharedRows } from "../shared/core";
 
 const EXTERNAL_BATCH_SIZE = 8;
 const DATABASE_BATCH_SIZE = 64;
@@ -250,9 +252,18 @@ async function deleteProjectRows(
   }
 
   if (stage === "workspace_links") {
-    // Retired with the workspaceProjects table: reach now lives on each
-    // shared row, and reachedProjects drops deleted ids. Kept as a no-op so
-    // a deletion already parked on this stage moves on.
+    // Shared rows that named this project stop naming it; one left with no
+    // project goes to the trash. One pass: the holder read is bounded by
+    // the shared-variable read cap.
+    const project = await ctx.db.get(projectId);
+    if (project && !isWorkspace(project)) {
+      await pruneProjectFromSharedRows(
+        ctx,
+        project.organizationId,
+        projectId,
+        actorId
+      );
+    }
     return false;
   }
 

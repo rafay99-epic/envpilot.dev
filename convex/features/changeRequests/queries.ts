@@ -15,7 +15,7 @@ import {
   touchedEnvironments,
 } from "../../lib/protection";
 import { reachOf } from "../../lib/projectKind";
-import { assertCouldWriteDirectly } from "./authorize";
+import { assertCouldWriteDirectly, requestEnvironmentScope } from "./authorize";
 import { collectVisibleInOrg, orgRequestScopes } from "./visibility";
 
 /** Read window for every list here; the inbox is a queue, not an archive. */
@@ -497,9 +497,17 @@ export const canProposeVariableChange = internalQuery({
       currentEnvironments,
       args.environments
     );
-    if (!isEnvironmentScopeAllowed(environmentScope, environments)) {
+    const scope = await requestEnvironmentScope(
+      ctx,
+      args.userId,
+      project,
+      target,
+      undefined,
+      environmentScope
+    );
+    if (!isEnvironmentScopeAllowed(scope, environments)) {
       throw new ConvexError(
-        `Your access is limited to these environments: ${(environmentScope ?? []).join(", ")}`
+        `Your access is limited to these environments: ${(scope ?? []).join(", ")}`
       );
     }
     return protectedEnvironmentsFor(

@@ -32,6 +32,7 @@ import {
 } from "./apply";
 import {
   assertCouldWriteDirectly,
+  requestEnvironmentScope,
   requestReaches,
   type ChangeKind,
   type ResourceType,
@@ -364,9 +365,17 @@ async function fileChangeRequest(
     }
   }
 
-  if (!isEnvironmentScopeAllowed(environmentScope, environments)) {
+  const scope = await requestEnvironmentScope(
+    ctx,
+    actor._id,
+    project,
+    target,
+    proposedReach,
+    environmentScope
+  );
+  if (!isEnvironmentScopeAllowed(scope, environments)) {
     throw new ConvexError(
-      `Your access is limited to these environments: ${(environmentScope ?? []).join(", ")}`
+      `Your access is limited to these environments: ${(scope ?? []).join(", ")}`
     );
   }
 

@@ -40,6 +40,7 @@ function shared(id: string, key: string, environments: string[]): SharedRow {
     version: 2,
     updatedAt: 5,
     vaultRef: `ref-${id}`,
+    canReveal: true,
     reach: [A, B],
     reachedProjects: [
       { _id: A, name: "Portal" },

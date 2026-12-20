@@ -155,3 +155,22 @@ export async function reachedProjects(
   }
   return projects;
 }
+
+/** Every live project any of these reaches cover, once each. */
+export async function projectsInReaches(
+  db: DatabaseReader,
+  organizationId: Id<"organizations">,
+  reachList: readonly Reach[]
+): Promise<Doc<"projects">[]> {
+  const byId = new Map<Id<"projects">, Doc<"projects">>();
+  for (const reach of reachList) {
+    for (const project of await reachedProjects(
+      db,
+      organizationId,
+      appliesToOf(reach)
+    )) {
+      byId.set(project._id, project);
+    }
+  }
+  return [...byId.values()];
+}

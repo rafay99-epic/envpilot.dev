@@ -7,10 +7,10 @@ import {
 import type { Doc, Id } from "../../_generated/dataModel";
 import { requireAuthedUser } from "../../lib/identity";
 import {
-  activeProjectsQuery,
   appliesToOf,
   getOrCreateSharedHolder,
   isSharedHolder,
+  reachedProjects,
   reaches,
 } from "../../lib/projectKind";
 import { createCore, removeCore, updateCore } from "../variables/mutations";
@@ -64,7 +64,7 @@ export const setReach = mutation({
 /**
  * Stop one project reading a shared variable. An every-project row becomes
  * the explicit list of the others, so projects created later no longer get
- * it. Removing the last project moves the row to the trash.
+ * it. Removing the last live project moves the row to the trash.
  */
 export const removeFromProject = mutation({
   args: {
@@ -78,11 +78,10 @@ export const removeFromProject = mutation({
     if (!reaches(row.appliesTo, args.projectId)) {
       throw new ConvexError("That project does not use this shared variable.");
     }
-    const current =
-      row.appliesTo ??
-      (await activeProjectsQuery(ctx.db, holder.organizationId).collect()).map(
-        (project) => project._id
-      );
+    // Live projects only: ids of deleted or moved projects drop out here.
+    const current = (
+      await reachedProjects(ctx.db, holder.organizationId, row.appliesTo)
+    ).map((project) => project._id);
     const remaining = current.filter((id) => id !== args.projectId);
     if (remaining.length === 0) {
       await removeCore(ctx, {

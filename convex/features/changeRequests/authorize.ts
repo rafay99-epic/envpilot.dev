@@ -10,12 +10,14 @@ import {
   assertOrgAction,
   assertProjectAction,
   assertRowCapability,
+  sharedEnvironmentScope,
 } from "../../lib/authz";
 import { touchedEnvironments } from "../../lib/protection";
 import {
   appliesToOf,
   isSharedHolder,
   isWorkspace,
+  projectsInReaches,
   reachOf,
   type Reach,
 } from "../../lib/projectKind";
@@ -288,4 +290,36 @@ export function unionReach(reaches: readonly Reach[]): Reach {
   return [
     ...new Set(reaches.flatMap((reach) => (reach === "all" ? [] : reach))),
   ];
+}
+
+/**
+ * The environment scope a request is held to. An ordinary project uses the
+ * requester's scope there (`projectScope`). A request on the shared holder
+ * uses the intersection of their scope in every project the row reaches,
+ * before and after: reading the holder unions scopes across projects, which
+ * would let a scoped role widen a shared row.
+ */
+export async function requestEnvironmentScope(
+  ctx: QueryCtx,
+  actorId: Id<"users">,
+  project: Doc<"projects">,
+  target: ChangeTarget | null,
+  proposedReach: Reach | undefined,
+  projectScope: string[] | undefined
+): Promise<string[] | undefined> {
+  if (!isWorkspace(project)) return projectScope;
+  const holderRow =
+    target && "key" in target && target.projectId === project._id
+      ? target
+      : null;
+  return sharedEnvironmentScope(
+    ctx,
+    actorId,
+    project.organizationId,
+    await projectsInReaches(
+      ctx.db,
+      project.organizationId,
+      requestReaches(holderRow, proposedReach)
+    )
+  );
 }

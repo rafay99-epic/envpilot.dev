@@ -121,6 +121,14 @@ export function SharedVariableEditDialog({
     const reach = data.reach ?? row.reach;
     const reachChanged = scope === "all" && !sameReach(reach, row.reach);
 
+    // An own value without a new one starts from the shared value, which
+    // only someone who may reveal it here can copy.
+    if (scope === "this" && data.value === "" && !row.canReveal) {
+      const message = `Enter a value to give ${projectName} its own.`;
+      toast.error(message);
+      throw new Error(message);
+    }
+
     try {
       if (fieldsChanged || scope === "this") {
         const result = await update({

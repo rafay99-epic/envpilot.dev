@@ -24,6 +24,8 @@ import {
 import {
   appliesToOf,
   isWorkspace,
+  projectsInReaches,
+  reachedProjects,
   reachOf,
   type Reach,
 } from "../../lib/projectKind";
@@ -40,6 +42,7 @@ import {
   normalizeOrgRole,
   getRoleProfile,
   hasCapability,
+  sharedEnvironmentScope,
 } from "../../lib/authz";
 import { revokeSharesForResource } from "../sharing/helpers";
 import {
@@ -583,8 +586,25 @@ export async function updateCore(
   // Environment scope: getVariableAccess already blocks scoped developers
   // from touching out-of-scope variables, but the NEW environments must
   // also stay inside the scope — a scoped developer must not be able to
-  // move a variable into production
-  if (updates.environments !== undefined) {
+  // move a variable into production. A shared row has no assignment of its
+  // own: the editor's scope is the intersection of their scope in every
+  // project it reaches before and after, checked against the environments
+  // it will have.
+  if (isWorkspace(project)) {
+    const reached = await projectsInReaches(ctx.db, project.organizationId, [
+      reachOf(variable.appliesTo),
+      reachOf(newAppliesTo),
+    ]);
+    assertWithinEnvironmentScope(
+      await sharedEnvironmentScope(
+        ctx,
+        updatedBy,
+        project.organizationId,
+        reached
+      ),
+      updates.environments ?? variable.environments
+    );
+  } else if (updates.environments !== undefined) {
     const editorMembership = await ctx.db
       .query("organizationMembers")
       .withIndex("by_org_and_user", (q) =>
@@ -611,7 +631,9 @@ export async function updateCore(
         updates.environments
       );
     }
+  }
 
+  if (updates.environments !== undefined) {
     // Re-validate per-environment key uniqueness: expanding this variable's
     // environments must not collide with a sibling variable of the same key.
     const envClashes = await findEnvironmentConflicts(ctx, {
@@ -1329,8 +1351,22 @@ export async function restoreCore(
     reach: [reachOf(variable.appliesTo)],
   });
 
-  // A restored shared variable occupies a slot again.
+  // A restored shared variable occupies a slot again, and must reach a
+  // project to be worth restoring.
   if (isWorkspace(project)) {
+    if (
+      (
+        await reachedProjects(
+          ctx.db,
+          project.organizationId,
+          variable.appliesTo
+        )
+      ).length === 0
+    ) {
+      throw new ConvexError(
+        "Every project this shared variable reached is gone, so it cannot be restored."
+      );
+    }
     const sharedCheck = await checkSharedLimit(ctx, project);
     if (!sharedCheck.allowed) throw new ConvexError(sharedCheck.reason!);
   }

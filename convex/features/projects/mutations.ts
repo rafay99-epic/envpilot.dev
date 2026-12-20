@@ -7,6 +7,7 @@ import {
   countActiveProjects,
 } from "../featureRegistry/gates";
 import { isWorkspace } from "../../lib/projectKind";
+import { pruneProjectFromSharedRows } from "../shared/core";
 import { requireAuthedUser } from "../../lib/identity";
 import {
   assertOrgAction,
@@ -478,6 +479,13 @@ export const move = mutation({
       organizationId: args.targetOrganizationId,
       updatedAt: now,
     });
+    // Shared rows in the old organization that named it stop naming it.
+    await pruneProjectFromSharedRows(
+      ctx,
+      project.organizationId,
+      args.projectId,
+      actor._id
+    );
 
     const targetOwners = await ctx.db
       .query("organizationMembers")

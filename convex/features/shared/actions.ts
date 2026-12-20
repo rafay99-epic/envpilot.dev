@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { action, type ActionCtx } from "../../_generated/server";
 import { api, internal } from "../../_generated/api";
 import type { Id } from "../../_generated/dataModel";
@@ -332,7 +332,7 @@ export const makeShared = action({
  * row for every project it reaches. `scope: "this"` writes an own value in
  * `viaProjectId` (creating the override, or updating the existing one) and
  * leaves the shared row alone; with no new value it starts from the shared
- * one.
+ * one, which needs the right to reveal it there (`forProject` canReveal).
  */
 export const update = action({
   args: {
@@ -381,6 +381,14 @@ export const update = action({
       return "requested" in result ? result : { variableId: result._id };
     }
 
+    // Starting from the shared value copies a secret into a row the caller
+    // will own, so it needs the right to read that value through this
+    // project, exactly as revealing it would.
+    if (args.value === undefined && !row.canReveal) {
+      throw new ConvexError(
+        "You cannot read the shared value in this project. Enter a new value for it here."
+      );
+    }
     const value =
       args.value ??
       (await ctx.runAction(internal.features.vault.vault.readSecret, {

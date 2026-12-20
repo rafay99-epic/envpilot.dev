@@ -8,6 +8,7 @@ import {
   assertProjectCapability,
   assertRowCapability,
   getVariableAccess,
+  getVariableAccessIn,
   isEnvironmentScopeAllowed,
 } from "../../lib/authz";
 import {
@@ -44,8 +45,6 @@ import {
 
 /** Hard bound on shared rows read per request. A partial list is refused. */
 const SHARED_READ_CAP = 1000;
-/** Own rows read to flag overrides; matches the project list read window. */
-const OWN_READ_CAP = 500;
 
 export const reachValidator = v.union(
   v.object({ all: v.literal(true) }),
@@ -117,15 +116,28 @@ export const forProject = query({
       return { holderId: holder._id, rows: [], limit };
     }
 
-    const own = await ctx.db
-      .query("environmentVariables")
-      .withIndex("by_project_deleted", (q) =>
-        q.eq("projectId", args.projectId).eq("deletedAt", undefined)
-      )
-      .take(OWN_READ_CAP);
-    const ownPairs = new Set(
-      own.flatMap((row) => row.environments.map((env) => `${row.key} ${env}`))
-    );
+    // This project's own environments per shared key, read by key through
+    // the index so the override flags are exact however many own rows the
+    // project has.
+    const ownEnvsByKey = new Map<string, Set<string>>();
+    const ownEnvs = async (key: string) => {
+      let envs = ownEnvsByKey.get(key);
+      if (!envs) {
+        const rows = await ctx.db
+          .query("environmentVariables")
+          .withIndex("by_project_and_key", (q) =>
+            q.eq("projectId", args.projectId).eq("key", key)
+          )
+          .collect();
+        envs = new Set(
+          rows
+            .filter((row) => row.deletedAt === undefined)
+            .flatMap((row) => row.environments)
+        );
+        ownEnvsByKey.set(key, envs);
+      }
+      return envs;
+    };
 
     const projects = await activeProjectsQuery(
       ctx.db,
@@ -192,6 +204,11 @@ export const forProject = query({
         if (!canEdit) break;
         canEdit = await canWriteIn(p, row.environments);
       }
+      // Revealing reads the value through THIS project: its assignment,
+      // scope and the row's grants, the same rule the reveal action applies.
+      const canReveal =
+        (await getVariableAccessIn(ctx, actor._id, row, project)) !== null;
+      const shadowed = await ownEnvs(row.key);
       rows.push({
         variableId: row._id,
         key: row.key,
@@ -200,14 +217,13 @@ export const forProject = query({
         isSensitive: row.isSensitive,
         version: row.version,
         updatedAt: row.updatedAt,
-        // Opaque; the reveal action re-checks access. The web's paginated
-        // list reads own rows only, so this is the shared row's only ref.
-        vaultRef: row.vaultRef,
+        // Only for callers who may reveal it. The web's paginated list reads
+        // own rows only, so this is the shared row's only ref.
+        ...(canReveal ? { vaultRef: row.vaultRef } : {}),
+        canReveal,
         reach: reachOf(row.appliesTo),
         reachedProjects: reached.map((p) => ({ _id: p._id, name: p.name })),
-        overriddenHere: row.environments.some((env) =>
-          ownPairs.has(`${row.key} ${env}`)
-        ),
+        overriddenHere: row.environments.some((env) => shadowed.has(env)),
         canEdit,
         canDelete: await canDeleteRow(row),
       });
@@ -350,6 +366,14 @@ export const _plan = internalQuery({
     const holder = await findSharedHolder(ctx.db, project.organizationId);
 
     if (args.mode === "check") {
+      // Comparing against a source row's value needs read on that row, or
+      // the verdict is an equality oracle for a value the caller cannot see.
+      if (
+        source &&
+        (await getVariableAccess(ctx, actor._id, source, project)) === null
+      ) {
+        throw new ConvexError("Variable not found");
+      }
       await assertProjectAction(
         ctx,
         actor._id,
@@ -464,6 +488,8 @@ export type SharedRowForProject = {
   vaultRef: string;
   /** This project's own row for the key, when it already overrides it. */
   ownVariableId: Id<"environmentVariables"> | null;
+  /** May the caller read the shared value through this project? */
+  canReveal: boolean;
 };
 
 /** A shared row as seen through one project it reaches, for edits. */
@@ -517,6 +543,9 @@ export const _sharedRowFor = internalQuery({
       isSensitive: row.isSensitive,
       vaultRef: row.vaultRef,
       ownVariableId: own?._id ?? null,
+      canReveal:
+        (await getVariableAccessIn(ctx, actor._id, row, resolved.project)) !==
+        null,
     };
   },
 });
