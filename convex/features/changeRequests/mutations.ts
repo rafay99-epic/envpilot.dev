@@ -277,7 +277,7 @@ const changeRequestArgs = {
   source: sourceValidator,
 };
 
-type FileChangeRequestArgs = {
+export type FileChangeRequestArgs = {
   projectId: Id<"projects">;
   resourceType: ResourceType;
   kind: ChangeKind;
@@ -291,7 +291,12 @@ type FileChangeRequestArgs = {
   storageId?: Id<"_storage">;
 };
 
-async function fileChangeRequest(
+/**
+ * File one proposal after checking the requester could make the write
+ * directly. Exported for mutations that turn their own protected write into
+ * a request (shared/mutations.ts revertAllToShared).
+ */
+export async function fileChangeRequest(
   ctx: MutationCtx,
   args: FileChangeRequestArgs,
   actor: Doc<"users">

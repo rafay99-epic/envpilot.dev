@@ -6,6 +6,8 @@ import {
 } from "../../_generated/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import { requireAuthedUser } from "../../lib/identity";
+import { protectedEnvironmentsIn } from "../../lib/protection";
+import { fileChangeRequest } from "../changeRequests/mutations";
 import { internal } from "../../_generated/api";
 import {
   appliesToOf,
@@ -203,16 +205,30 @@ export const revertToShared = mutation({
  * Give one own row back to every shared value it shadows, in ONE mutation:
  * the environments any live shared row of the same key covers in this
  * project leave the own row (it goes to the trash when none are left). All
- * or nothing; a protected environment refuses the whole call with the usual
- * PROTECTED_ENVIRONMENT error, so the client files one request for the row.
+ * or nothing. When the own row touches a protected environment, the server
+ * files the change request itself with exactly that narrowing (an update
+ * with the remaining environments, or a delete), so the client never has to
+ * work it out.
  */
 export const revertAllToShared = mutation({
   args: {
     projectId: v.id("projects"),
     ownVariableId: v.id("environmentVariables"),
   },
-  returns: v.object({ removed: v.boolean(), kept: v.array(v.string()) }),
-  handler: async (ctx, args): Promise<{ removed: boolean; kept: string[] }> => {
+  returns: v.union(
+    v.object({ removed: v.boolean(), kept: v.array(v.string()) }),
+    v.object({
+      requested: v.literal(true),
+      requestId: v.id("changeRequests"),
+    })
+  ),
+  handler: async (
+    ctx,
+    args
+  ): Promise<
+    | { removed: boolean; kept: string[] }
+    | { requested: true; requestId: Id<"changeRequests"> }
+  > => {
     const actor = await requireAuthedUser(ctx);
     const own = await ctx.db.get(args.ownVariableId);
     const project = await ctx.db.get(args.projectId);
@@ -246,6 +262,27 @@ export const revertAllToShared = mutation({
         `No shared ${own.key} reaches this project, so there is nothing to go back to.`
       );
     }
+
+    if (protectedEnvironmentsIn(project, own.environments).length > 0) {
+      const requestId = await fileChangeRequest(
+        ctx,
+        {
+          projectId: project._id,
+          resourceType: "variable",
+          kind: kept.length === 0 ? "delete" : "update",
+          targetId: own._id,
+          payload: JSON.stringify(
+            kept.length === 0 ? {} : { environments: kept }
+          ),
+          label: own.key,
+          reason: "Use the shared value",
+          source: "web",
+        },
+        actor
+      );
+      return { requested: true, requestId };
+    }
+
     if (kept.length === 0) {
       await removeCore(ctx, {
         variableId: args.ownVariableId,
@@ -317,6 +354,31 @@ export const _create = internalMutation({
       },
     });
     return variableId;
+  },
+});
+
+/** The write behind shared.actions.update scope "all", after its vault work. */
+export const _update = internalMutation({
+  args: {
+    variableId: v.id("environmentVariables"),
+    vaultRef: v.optional(v.string()),
+    environments: v.optional(v.array(v.string())),
+    description: v.optional(v.string()),
+    isSensitive: v.optional(v.boolean()),
+    rotationFrequencyDays: v.optional(v.number()),
+    reach: v.optional(reachValidator),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const actor = await requireAuthedUser(ctx);
+    await loadShared(ctx, args.variableId);
+    const { reach, ...fields } = args;
+    await updateCore(ctx, {
+      ...fields,
+      reach: reach === undefined ? undefined : toReach(reach),
+      updatedBy: actor._id,
+    });
+    return null;
   },
 });
 
