@@ -575,6 +575,8 @@ export const _insertCopy = internalMutation({
       changeReason: "Copied when shared variables were consolidated",
       createdAt: now,
     });
+    // The project's change signal, as for the rows the fold converted.
+    await ctx.db.patch(args.projectId, { updatedAt: now });
     return "inserted";
   },
 });
