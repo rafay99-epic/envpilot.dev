@@ -236,6 +236,11 @@ export const _consolidateOrg = internalMutation({
     );
     const now = Date.now();
     const pending = (await readPending(ctx, org._id)).copies;
+    // Rows keep their own updatedAt: it is what pickSurvivors orders on, and
+    // a row folded by an earlier call must not look newer than a legacy row
+    // still waiting in a later group. Clients learn about the change from
+    // the projects instead, which are all marked changed at the end.
+    const touched = new Set<Id<"projects">>();
 
     // A losing row becomes own values in the projects it reached. The first
     // project that can take it gets the row itself, the rest are owed
@@ -259,11 +264,9 @@ export const _consolidateOrg = internalMutation({
           result.skipped.push(`${row.key}@${projectId}`);
         }
       }
+      for (const projectId of reach) touched.add(projectId);
       if (receivers.length === 0) {
-        await ctx.db.patch(row._id, {
-          deletedAt: row.deletedAt ?? now,
-          updatedAt: now,
-        });
+        await ctx.db.patch(row._id, { deletedAt: row.deletedAt ?? now });
         await followRequests(ctx, row._id, "cancel");
         result.trashed++;
         return;
@@ -273,7 +276,6 @@ export const _consolidateOrg = internalMutation({
         projectId: first.projectId,
         environments: first.environments,
         appliesTo: undefined,
-        updatedAt: now,
       });
       await followRequests(
         ctx,
@@ -333,13 +335,12 @@ export const _consolidateOrg = internalMutation({
       }
       // A row that reached nobody was invisible before; it stays in the
       // trash (or goes there) so it never comes back reaching no project.
-      // updatedAt moves so clients notice the change and pull again.
       const unreachable = reach.length === 0;
+      for (const projectId of reach) touched.add(projectId);
       await ctx.db.patch(row._id, {
         projectId: holder._id,
         appliesTo: reach,
         deletedAt: unreachable ? (row.deletedAt ?? now) : row.deletedAt,
-        updatedAt: now,
       });
       if (unreachable && row.deletedAt === undefined) result.trashed++;
       else result.moved++;
@@ -358,6 +359,11 @@ export const _consolidateOrg = internalMutation({
 
     // Recorded before the group goes away, so a failed copy stays retryable.
     await writePending(ctx, org._id, pending);
+
+    // The change signal clients (the IDE poll among them) compare against.
+    for (const projectId of touched) {
+      await ctx.db.patch(projectId, { updatedAt: now });
+    }
 
     for (const membership of memberships) {
       await ctx.db.delete(membership._id);
