@@ -127,8 +127,10 @@ export function VariablesList({
                       <OwnValuePill rows={overrides} projectId={projectId} />
                     ) : undefined
                   }
+                  // The server says whether handing this own row back would
+                  // go through (narrow needs write on it, trash needs delete).
                   onUseShared={
-                    overrides && canDeleteVariable
+                    overrides?.every((row) => row.canRevert)
                       ? () => onUseShared(variable)
                       : undefined
                   }
