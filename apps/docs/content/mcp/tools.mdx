@@ -10,20 +10,20 @@ A [signed-in](/mcp/setup) connection gets nineteen tools. Your role decides what
 
 ## Read tools
 
-| Tool                          | What it does                                                                                                |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `envpilot_list_organizations` | The organizations you belong to, your role, and whether MCP is on their plan                                |
-| `envpilot_list_projects`      | List the projects you can see                                                                               |
-| `envpilot_get_variables`      | Variables for a project + environment, with optional `keys` / `prefix` / `metadata_only`                    |
-| `envpilot_get_variable`       | One variable by exact key                                                                                   |
-| `envpilot_search`             | Search project names/slugs and variable **keys**, never values. Bounded to 20 projects / 100 matches        |
-| `envpilot_search_docs`        | Full-text search over **published** documentation: titles and page bodies. Never returns drafts             |
-| `envpilot_get_doc`            | One published page, or a draft you wrote: its outline, one section, or up to 60,000 characters at a time    |
-| `envpilot_list_files`         | Secret files in a project: path, size, sha256, environments. Never contents                                 |
-| `envpilot_get_file`           | One secret file's contents by path. Text as `utf8`, binary as `base64`                                      |
-| `envpilot_list_accounts`      | Shared accounts in a project: name, website, environments. Never credentials                                |
-| `envpilot_get_account`        | One shared account's username and password by exact name                                                    |
-| `envpilot_list_requests`      | Change requests you filed and their status: pending, applied, rejected (with the reason), canceled, expired |
+| Tool                          | What it does                                                                                                                                                    |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `envpilot_list_organizations` | The organizations you belong to, your role, and whether MCP is on their plan                                                                                    |
+| `envpilot_list_projects`      | List the projects you can see                                                                                                                                   |
+| `envpilot_get_variables`      | Variables for a project + environment, with optional `keys` / `prefix` / `metadata_only`. `inaccessibleKeys` names matching variables you have no grant to read |
+| `envpilot_get_variable`       | One variable by exact key                                                                                                                                       |
+| `envpilot_search`             | Search project names/slugs and variable **keys**, never values. Bounded to 20 projects / 100 matches                                                            |
+| `envpilot_search_docs`        | Full-text search over **published** documentation: titles and page bodies. Never returns drafts                                                                 |
+| `envpilot_get_doc`            | One published page, or a draft you wrote: its outline, one section, or up to 60,000 characters at a time                                                        |
+| `envpilot_list_files`         | Secret files in a project: path, size, sha256, environments. Never contents                                                                                     |
+| `envpilot_get_file`           | One secret file's contents by path. Text as `utf8`, binary as `base64`                                                                                          |
+| `envpilot_list_accounts`      | Shared accounts in a project: name, website, environments. Never credentials                                                                                    |
+| `envpilot_get_account`        | One shared account's username and password by exact name                                                                                                        |
+| `envpilot_list_requests`      | Change requests you filed and their status: pending, applied, rejected (with the reason), canceled, expired                                                     |
 
 ## Write tools
 

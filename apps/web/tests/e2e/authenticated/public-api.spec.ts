@@ -143,10 +143,17 @@ test.describe.serial("Public REST API v1", () => {
     });
     expect(response.status(), await response.text()).toBe(200);
     const body = (await response.json()) as {
-      projects: Array<{ slug: string; variableCount: number }>;
+      // variableCount is OPTIONAL: it is omitted, never zero, for projects
+      // past the per-request read budget in a large organization. A worker
+      // fixture project is nowhere near that, so it must be present here.
+      projects: Array<{ slug: string; variableCount?: number }>;
     };
     const scoped = body.projects.find((p) => p.slug === projectSlug);
     expect(scoped, "the scoped project should be listed").toBeTruthy();
+    expect(
+      scoped!.variableCount,
+      "a small fixture project should always be counted"
+    ).toBeDefined();
     expect(scoped!.variableCount).toBeGreaterThanOrEqual(2);
   });
 
@@ -250,6 +257,39 @@ test.describe.serial("Public REST API v1", () => {
       { headers: { Authorization: `Bearer ${plaintextToken}` } }
     );
     expect(response.status(), await response.text()).toBe(403);
+  });
+
+  test("an unknown environment NAME is rejected, not answered empty", async ({
+    page,
+  }) => {
+    test.skip(!plaintextToken, "no key from the mint test");
+
+    // A misspelled environment used to resolve to zero rows and answer 200.
+    // `format=env` made that a zero-byte dotenv, so the GitHub Action logged
+    // "pulled 0 variables" and the deploy carried on with nothing set.
+    const json = await page.request.get(
+      `/api/v1/projects/${projectSlug}/variables?environment=prod`,
+      { headers: { Authorization: `Bearer ${plaintextToken}` } }
+    );
+    expect(json.status(), await json.text()).toBe(400);
+    const body = (await json.json()) as { error: string; code: string };
+    expect(body.code).toBe("UNKNOWN_ENVIRONMENT");
+    // The message has to name the valid values, or the caller cannot fix it.
+    expect(body.error).toContain("production");
+
+    const dotenv = await page.request.get(
+      `/api/v1/projects/${projectSlug}/variables?environment=prod&format=env`,
+      { headers: { Authorization: `Bearer ${plaintextToken}` } }
+    );
+    expect(
+      dotenv.status(),
+      "format=env must fail too, never return an empty body"
+    ).toBe(400);
+
+    const secrets = await page.request.get("/api/v1/secrets?environment=prod", {
+      headers: { Authorization: `Bearer ${plaintextToken}` },
+    });
+    expect(secrets.status(), await secrets.text()).toBe(400);
   });
 
   test("an unknown project slug 404s (never 403)", async ({ page }) => {

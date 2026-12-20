@@ -101,20 +101,21 @@ curl "https://www.envpilot.dev/api/v1/projects/backend/variables?environment=pro
 
 Every error response — across all v1 endpoints — has the same shape: `{ "error": "<message>", "code": "<CODE>" }`, plus an `x-request-id` header worth logging for support.
 
-| Status | Code                | Meaning                                                                                                 |
-| ------ | ------------------- | ------------------------------------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`  | Missing or malformed query params (e.g. no `environment` and no `metadata_only=true`)                   |
-| 401    | `MISSING_TOKEN`     | No `Authorization: Bearer` header                                                                       |
-| 401    | `INVALID_KEY`       | Key is unknown, revoked, or expired — all three look identical to the caller                            |
-| 403    | `FORBIDDEN_SCOPE`   | Key doesn't include this resource type or environment                                                   |
-| 403    | `FORBIDDEN_SURFACE` | Key isn't enabled for this surface (REST vs. GitHub Action vs. Docker)                                  |
-| 403    | `TIER_GATE`         | Organization's plan no longer includes the public API                                                   |
-| 404    | `NOT_FOUND`         | Project outside the key's scope, or genuinely doesn't exist — see [Understand scope](#understand-scope) |
-| 422    | `OVERFLOW`          | Project exceeds the 1000-row bounded-read cap — see [Bounded reads](#bounded-reads-no-pagination)       |
-| 429    | `RATE_LIMITED`      | Bucket exceeded — see [Rate limits](/limits/rate-limits)                                                |
-| 503    | `DECRYPT_FAILED`    | Vault couldn't decrypt one of the values in this pull                                                   |
-| 503    | `CONFIG_ERROR`      | Server-side misconfiguration, not your key                                                              |
-| 500    | `INTERNAL_ERROR`    | Unrecognized failure                                                                                    |
+| Status | Code                  | Meaning                                                                                                 |
+| ------ | --------------------- | ------------------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`    | Missing or malformed query params (e.g. no `environment` and no `metadata_only=true`)                   |
+| 400    | `UNKNOWN_ENVIRONMENT` | `environment` is not `development`, `staging` or `production`. Matching is exact                        |
+| 401    | `MISSING_TOKEN`       | No `Authorization: Bearer` header                                                                       |
+| 401    | `INVALID_KEY`         | Key is unknown, revoked, or expired — all three look identical to the caller                            |
+| 403    | `FORBIDDEN_SCOPE`     | Key doesn't include this resource type or environment                                                   |
+| 403    | `FORBIDDEN_SURFACE`   | Key isn't enabled for this surface (REST vs. GitHub Action vs. Docker)                                  |
+| 403    | `TIER_GATE`           | Organization's plan no longer includes the public API                                                   |
+| 404    | `NOT_FOUND`           | Project outside the key's scope, or genuinely doesn't exist — see [Understand scope](#understand-scope) |
+| 422    | `OVERFLOW`            | Project exceeds the 1000-row bounded-read cap — see [Bounded reads](#bounded-reads-no-pagination)       |
+| 429    | `RATE_LIMITED`        | Bucket exceeded — see [Rate limits](/limits/rate-limits)                                                |
+| 503    | `DECRYPT_FAILED`      | Vault couldn't decrypt one of the values in this pull                                                   |
+| 503    | `CONFIG_ERROR`        | Server-side misconfiguration, not your key                                                              |
+| 500    | `INTERNAL_ERROR`      | Unrecognized failure                                                                                    |
 
 ```bash
 curl -i "https://www.envpilot.dev/api/v1/projects/backend/variables?environment=production" \

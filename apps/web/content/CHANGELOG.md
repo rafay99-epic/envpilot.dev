@@ -15,6 +15,22 @@
 
 <!-- entry -->
 ---
+title: A pull that cannot be answered correctly now says so
+version: v1.72.2
+date: 2026-12-20
+types: [fix]
+---
+
+- A misspelled environment such as `prod` now returns `400 UNKNOWN_ENVIRONMENT` on every `/api/v1` endpoint. It used to return an empty list, so CI deployed with no variables and a green check.
+- A variable with no stored value aborts the pull instead of exporting an empty string.
+- `envpilot_get_variables` returns `inaccessibleKeys`: variables that match your filters but that you have no grant to read. A short list no longer looks complete.
+- Listing projects in a large organization no longer fails with `Server Error`.
+- `Authorization: bearer ...` works in any casing, `?metadata_only=1` is accepted everywhere, and `?keys=,,,` means no filter instead of no results.
+- Successful pulls now show up in the project audit log, not only refused ones.
+- If the MCP server is misconfigured, its sign-in metadata answers `503` naming what is missing instead of `404`.
+
+<!-- entry -->
+---
 title: Agents can manage variables, secret files and shared accounts over MCP
 version: v1.72.0
 date: 2026-11-01
