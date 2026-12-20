@@ -187,11 +187,19 @@ export async function assertCouldWriteDirectly(
     ) {
       throw new ConvexError("Target variable not found");
     }
+    // The project it is shared from keeps the value it has today, so it must
+    // stay in the list (adoptIntoHolderCore refuses the same at approval).
+    const proposed = appliesToOf(args.reach ?? "all");
+    if (proposed !== undefined && !proposed.includes(source._id)) {
+      throw new ConvexError(
+        `"${source.name}" must stay in the list: the value it has today is the one being shared.`
+      );
+    }
     await assertRowCapability(
       ctx,
       actorId,
       project,
-      appliesToOf(args.reach ?? "all"),
+      proposed,
       "project.variables.update"
     );
     return { target: variable, currentEnvironments: variable.environments };
@@ -296,17 +304,25 @@ export async function assertCouldWriteDirectly(
 }
 
 /**
- * Every reach a request on the shared holder touches: the current reach of
- * the target row (pass it only when that row lives on the holder) and the
- * one the payload proposes. Protection and approval on a shared row are
- * decided across all of them.
+ * Every reach a request on the shared holder touches, so scope and
+ * protection are decided across all of them: the target's current reach
+ * (its project list when it lives on the holder, or the project it is
+ * shared FROM when a share moves an own row in) and the proposed one.
+ * Pure so the rule is testable.
  */
 export function requestReaches(
-  holderRow: { appliesTo?: Id<"projects">[] } | null,
+  target: Pick<Doc<"environmentVariables">, "projectId" | "appliesTo"> | null,
+  holderId: Id<"projects">,
   proposed: Reach | undefined
 ): Reach[] {
   const reaches: Reach[] = [];
-  if (holderRow) reaches.push(reachOf(holderRow.appliesTo));
+  if (target) {
+    reaches.push(
+      target.projectId === holderId
+        ? reachOf(target.appliesTo)
+        : [target.projectId]
+    );
+  }
   if (proposed !== undefined) reaches.push(proposed);
   return reaches.length > 0 ? reaches : ["all"];
 }
@@ -335,10 +351,6 @@ export async function requestEnvironmentScope(
   projectScope: string[] | undefined
 ): Promise<string[] | undefined> {
   if (!isSharedHolder(project)) return projectScope;
-  const holderRow =
-    target && "key" in target && target.projectId === project._id
-      ? target
-      : null;
   return sharedEnvironmentScope(
     ctx,
     actorId,
@@ -346,7 +358,11 @@ export async function requestEnvironmentScope(
     await projectsInReaches(
       ctx.db,
       project.organizationId,
-      requestReaches(holderRow, proposedReach)
+      requestReaches(
+        target && "key" in target ? target : null,
+        project._id,
+        proposedReach
+      )
     )
   );
 }

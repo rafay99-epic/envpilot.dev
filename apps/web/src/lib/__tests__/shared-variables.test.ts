@@ -15,6 +15,7 @@ import {
   pickSurvivors,
 } from "@convex/features/shared/consolidate";
 import { trashOwnCopies } from "@convex/features/shared/core";
+import { requestReaches } from "@convex/features/changeRequests/authorize";
 import {
   clashLines,
   copiesToTrash,
@@ -495,5 +496,30 @@ describe("assertUnchangedSince (an edit opened on an older version)", () => {
     expect(() => assertUnchangedSince("API_URL", 4, 3)).toThrow(
       "API_URL was changed by someone else while you were editing. Reopen it to see the latest."
     );
+  });
+});
+
+describe("requestReaches (what a request on the holder is checked across)", () => {
+  const H = "holder" as Id<"projects">;
+  const SOURCE = "source" as Id<"projects">;
+  const OTHER = "other" as Id<"projects">;
+
+  it("includes the project a share moves the row FROM", () => {
+    expect(
+      requestReaches({ projectId: SOURCE, appliesTo: undefined }, H, [OTHER])
+    ).toEqual([[SOURCE], [OTHER]]);
+  });
+
+  it("uses a holder row's own list, plus the proposed one", () => {
+    expect(
+      requestReaches({ projectId: H, appliesTo: [OTHER] }, H, "all")
+    ).toEqual([[OTHER], "all"]);
+    expect(
+      requestReaches({ projectId: H, appliesTo: undefined }, H, undefined)
+    ).toEqual(["all"]);
+  });
+
+  it("falls back to every project when nothing names a reach", () => {
+    expect(requestReaches(null, H, undefined)).toEqual(["all"]);
   });
 });

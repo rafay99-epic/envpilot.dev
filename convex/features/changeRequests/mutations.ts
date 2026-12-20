@@ -392,15 +392,15 @@ export async function fileChangeRequest(
 
   // A change request exists only to unblock a protected write. Anything
   // else belongs on the direct path, where it is applied immediately.
-  const holderRow =
-    target && "key" in target && target.projectId === project._id
-      ? target
-      : null;
   const protectedEnvs = await protectedEnvironmentsFor(
     ctx,
     project,
     environments,
-    requestReaches(holderRow, proposedReach)
+    requestReaches(
+      target && "key" in target ? target : null,
+      project._id,
+      proposedReach
+    )
   );
   if (protectedEnvs.length === 0) {
     throw new ConvexError(

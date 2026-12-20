@@ -519,15 +519,15 @@ export const canProposeVariableChange = internalQuery({
         `Your access is limited to these environments: ${(scope ?? []).join(", ")}`
       );
     }
-    const holderRow =
-      target && "key" in target && target.projectId === project._id
-        ? target
-        : null;
     return protectedEnvironmentsFor(
       ctx,
       project,
       environments,
-      requestReaches(holderRow, args.reach)
+      requestReaches(
+        target && "key" in target ? target : null,
+        project._id,
+        args.reach
+      )
     );
   },
 });
