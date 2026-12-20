@@ -9,6 +9,7 @@
  */
 export const queryKeys = {
   integrations: {
+    all: ["integrations"] as const,
     providers: () => ["integrations", "providers"] as const,
   },
 

@@ -28,6 +28,7 @@ import { useFeatureGate } from "@/hooks/useFeatureGate";
 import { useOrganizationProjects } from "@/hooks/useProjects";
 import { useNow } from "@/hooks";
 import { sanitizeConvexError } from "@/lib/error-messages";
+import { api as apiClient } from "@/lib/api-client";
 import { queryKeys } from "@/lib/query-keys";
 
 type Provider = "slack" | "discord";
@@ -63,17 +64,16 @@ type ProjectOption = {
   name: string;
 };
 
-/** Which chat providers this deployment can connect. Toasts on failure. */
+/**
+ * Which chat providers this deployment can connect. Toasts on failure.
+ * api-client throws ApiError, which the global QueryCache treats as an
+ * expected, handled failure rather than a bug to report.
+ */
 async function fetchProviders(): Promise<Record<Provider, boolean>> {
   try {
-    const response = await fetch("/api/integrations/providers", {
-      cache: "no-store",
-    });
-    if (!response.ok) throw new Error("Provider lookup failed");
-    const data = (await response.json()) as {
-      slack?: unknown;
-      discord?: unknown;
-    };
+    const data = await apiClient.get<{ slack?: unknown; discord?: unknown }>(
+      "/api/integrations/providers"
+    );
     return { slack: data.slack === true, discord: data.discord === true };
   } catch (error) {
     toast.error("Connection options could not be loaded.");
