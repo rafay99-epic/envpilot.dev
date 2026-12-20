@@ -190,10 +190,11 @@ const MIN_MASKABLE_LINE = 6;
  * The masker matches line by line, so a PEM key or pretty-printed JSON
  * registered only as one multi-line string was printed in full when a later
  * step echoed it. Each line is registered as well as the whole value.
- * Empty values are skipped: setSecret("") masks every line of the log.
+ * Blank values are skipped: setSecret("") masks every line of the log.
  */
 function maskValue(value: string): void {
-  if (value === "") return;
+  // setSecret on blank or whitespace-only text masks every space in the log.
+  if (value.trim() === "") return;
   core.setSecret(value);
   if (!value.includes("\n")) return;
   for (const line of value.split(/\r?\n/)) {

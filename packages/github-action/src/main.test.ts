@@ -194,6 +194,14 @@ describe("run (fetch handler)", () => {
     expect(core.setSecret).not.toHaveBeenCalledWith("}");
   });
 
+  it("does not register a whitespace-only value", async () => {
+    respondWith([{ key: "BLANK", value: "   " }]);
+
+    await run();
+
+    expect(core.setSecret).not.toHaveBeenCalled();
+  });
+
   it("still masks a short single-line value", async () => {
     respondWith([{ key: "PIN", value: "42" }]);
 

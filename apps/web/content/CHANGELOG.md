@@ -23,7 +23,7 @@ types: [security, fix]
 
 - A multiline secret such as a PEM key or service-account JSON is now masked line by line. GitHub's log masker matches one line at a time, so a step that printed it showed it in full.
 - `env-file` refuses to write through a symlink and never leaves the secrets at an existing file's looser permissions.
-- Each request times out after 120 seconds with a message naming the endpoint, instead of holding the runner until the job limit.
+- Each request times out after 120 seconds instead of holding the runner until the job limit.
 
 <!-- entry -->
 ---
