@@ -1,0 +1,177 @@
+import type { FunctionReturnType } from "convex/server";
+import type { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
+
+/**
+ * Client-side rules for shared variables: how a project's own rows and the
+ * shared rows that reach it become one list, and how the Projects toggles
+ * turn into the reach the backend takes.
+ */
+
+export type SharedRow = FunctionReturnType<
+  typeof api.features.shared.queries.forProject
+>["rows"][number];
+
+/** Stored reach: every project (including future ones), or exactly these. */
+export type Reach = "all" | Id<"projects">[];
+
+/** What the shared actions and mutations take. */
+export type ReachArg = { all: true } | { projectIds: Id<"projects">[] };
+
+export function toReachArg(reach: Reach): ReachArg {
+  return reach === "all" ? { all: true } : { projectIds: reach };
+}
+
+/** More than one project (or all) means one value shared by several. */
+export function isSharedReach(reach: Reach): boolean {
+  return reach === "all" || reach.length > 1;
+}
+
+/** Same items, any order. */
+export function sameMembers(
+  a: readonly string[],
+  b: readonly string[]
+): boolean {
+  const set = new Set(a);
+  return a.length === b.length && b.every((item) => set.has(item));
+}
+
+export function sameReach(a: Reach, b: Reach): boolean {
+  if (a === "all" || b === "all") return a === b;
+  return sameMembers(a, b);
+}
+
+/**
+ * Flip one project in or out. Leaving "all" turns it into every listed
+ * project except the one switched off.
+ */
+export function toggleReach(
+  reach: Reach,
+  projectId: Id<"projects">,
+  allIds: readonly Id<"projects">[]
+): Reach {
+  if (reach === "all") return allIds.filter((id) => id !== projectId);
+  return reach.includes(projectId)
+    ? reach.filter((id) => id !== projectId)
+    : [...reach, projectId];
+}
+
+/** The projects a shared row would still reach once `projectId` drops out. */
+export function reachWithout(
+  row: Pick<SharedRow, "reachedProjects">,
+  projectId: Id<"projects">
+): Id<"projects">[] {
+  return row.reachedProjects
+    .map((project) => project._id)
+    .filter((id) => id !== projectId);
+}
+
+/** The fields of a list row this module reads or adds. */
+export interface ListableRow {
+  _id: Id<"environmentVariables">;
+  key: string;
+  description?: string;
+  environments: string[];
+  isSensitive: boolean;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+  vaultRef?: string;
+}
+
+/**
+ * A row of the merged list. `shared` is set on rows that live on the shared
+ * holder; `overrides` on own rows that shadow a shared value here.
+ */
+export type MergedRow<T extends ListableRow> = T & {
+  shared?: SharedRow;
+  overrides?: SharedRow;
+};
+
+/** A shared row in list shape, narrowed to the environments it still serves. */
+export function sharedToListable(
+  row: SharedRow,
+  environments: string[]
+): ListableRow {
+  return {
+    _id: row.variableId,
+    key: row.key,
+    description: row.description,
+    environments,
+    isSensitive: row.isSensitive,
+    version: row.version,
+    createdAt: row.updatedAt,
+    updatedAt: row.updatedAt,
+    vaultRef: row.vaultRef,
+  };
+}
+
+function overlaps(a: readonly string[], b: readonly string[]): boolean {
+  return a.some((env) => b.includes(env));
+}
+
+/**
+ * Own rows plus the shared rows that reach this project, as one list. A
+ * project's own value wins: a shared row keeps only the environments no own
+ * row with its key covers, and drops out when none remain. Shared rows come
+ * first, sorted by key; own rows keep the server's order so pagination stays
+ * stable. `toRow` builds the list shape for a shared row.
+ */
+export function mergeSharedRows<T extends ListableRow>(
+  own: readonly T[],
+  shared: readonly SharedRow[],
+  toRow: (row: SharedRow, environments: string[]) => T
+): MergedRow<T>[] {
+  const covered = new Map<string, Set<string>>();
+  for (const row of own) {
+    const envs = covered.get(row.key) ?? new Set<string>();
+    for (const env of row.environments) envs.add(env);
+    covered.set(row.key, envs);
+  }
+
+  const sharedRows = [...shared]
+    .sort((a, b) => a.key.localeCompare(b.key))
+    .flatMap((row): MergedRow<T>[] => {
+      const taken = covered.get(row.key);
+      const environments = row.environments.filter((env) => !taken?.has(env));
+      return environments.length === 0
+        ? []
+        : [{ ...toRow(row, environments), shared: row }];
+    });
+
+  const ownRows = own.map((row): MergedRow<T> => {
+    const overrides = shared.find(
+      (candidate) =>
+        candidate.key === row.key &&
+        overlaps(candidate.environments, row.environments)
+    );
+    return overrides ? { ...row, overrides } : row;
+  });
+
+  return [...sharedRows, ...ownRows];
+}
+
+/** The filter bar's sharing choice. */
+export type SharingFilter = "shared" | "own" | null;
+
+export function matchesSharingFilter(
+  row: { shared?: SharedRow; overrides?: SharedRow },
+  filter: SharingFilter
+): boolean {
+  if (filter === "shared") return row.shared !== undefined;
+  if (filter === "own") return row.overrides !== undefined;
+  return true;
+}
+
+/** Lowercased key/description match, the same rule the server search uses. */
+export function matchesSearch(
+  row: { key: string; description?: string },
+  term: string
+): boolean {
+  const needle = term.trim().toLowerCase();
+  if (needle === "") return true;
+  return (
+    row.key.toLowerCase().includes(needle) ||
+    (row.description?.toLowerCase().includes(needle) ?? false)
+  );
+}

@@ -3,6 +3,11 @@ export { ExportImportDialogs } from "./export-import-dialogs";
 export { ProjectDetailHeader } from "./project-detail-header";
 export { ProjectNotFound } from "./project-not-found";
 export { ShareDialogs } from "./share-dialogs";
+export {
+  SharedVariableDeleteDialog,
+  SharedVariableEditDialog,
+  UseSharedValueDialog,
+} from "./shared-variable-dialogs";
 export { VariableCreateDialog } from "./variable-create-dialog";
 export { VariableDeleteDialog } from "./variable-delete-dialog";
 export { VariableEditDialog } from "./variable-edit-dialog";

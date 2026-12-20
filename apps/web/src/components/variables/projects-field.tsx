@@ -1,0 +1,210 @@
+"use client";
+
+import { useId, type ReactNode } from "react";
+import type { Id } from "@convex/_generated/dataModel";
+import type { Clash, PickerProject } from "@/hooks";
+import { toggleReach, type Reach } from "@/lib/shared-variables";
+
+/**
+ * The Projects row of the variable drawers. Same toggles as Environments,
+ * neutral when on. One project is a normal variable; more (or All projects)
+ * share one value.
+ */
+export function ProjectsField({
+  projects,
+  currentProjectId,
+  reach,
+  onChange,
+  canUse,
+  lockCurrent,
+  disabled = false,
+  hint,
+}: {
+  projects: readonly PickerProject[];
+  currentProjectId: Id<"projects">;
+  reach: Reach;
+  onChange: (reach: Reach) => void;
+  /** Whether the caller holds the right this drawer's write needs there. */
+  canUse: (project: PickerProject) => boolean;
+  /** The current project cannot be switched off. */
+  lockCurrent: boolean;
+  disabled?: boolean;
+  hint: ReactNode;
+}) {
+  const labelId = useId();
+  const allIds = projects.map((project) => project._id);
+  const isAll = reach === "all";
+  const canPickAll = projects.every(canUse);
+  // Still loading: the reach already holds the current project.
+  if (projects.length === 0) return null;
+
+  return (
+    <div>
+      <span id={labelId} className="block text-sm font-medium text-ink-muted">
+        Projects
+      </span>
+      <div
+        role="group"
+        aria-labelledby={labelId}
+        className="mt-2 flex flex-wrap gap-2"
+      >
+        {projects.map((project) => {
+          const isCurrent = project._id === currentProjectId;
+          const on = isAll || reach.includes(project._id);
+          const locked =
+            disabled ||
+            !canUse(project) ||
+            (lockCurrent && isCurrent) ||
+            // Never empty: the last project on stays on.
+            (on && !isAll && reach.length === 1);
+          return (
+            <button
+              key={project._id}
+              type="button"
+              aria-pressed={on}
+              disabled={locked}
+              title={
+                canUse(project)
+                  ? undefined
+                  : "You cannot change variables in this project."
+              }
+              onClick={() => onChange(toggleReach(reach, project._id, allIds))}
+              className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed ${projectToggleClasses(on)} ${canUse(project) ? "" : "opacity-50"}`}
+            >
+              {project.name}
+              {isCurrent && (
+                <span className="font-normal text-ink-subtle"> (this)</span>
+              )}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          aria-pressed={isAll}
+          disabled={disabled || !canPickAll}
+          title={
+            canPickAll
+              ? "Every project, including ones created later"
+              : "You cannot change variables in every project."
+          }
+          onClick={() => onChange(isAll ? [currentProjectId] : "all")}
+          className={`rounded-lg border border-dashed border-line-strong px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${isAll ? "bg-surface-hover text-ink" : "bg-transparent text-ink-muted hover:bg-surface-hover"}`}
+        >
+          All projects
+        </button>
+      </div>
+      <p className="mt-1.5 text-xs text-ink-subtle">{hint}</p>
+    </div>
+  );
+}
+
+function projectToggleClasses(on: boolean): string {
+  return on
+    ? "ring-1 ring-line-strong bg-surface-hover text-ink"
+    : "bg-surface-raised text-ink-muted hover:bg-surface-hover";
+}
+
+/**
+ * Two-option switch styled like the drawer's Single / Bulk Paste tabs, for
+ * choices that sit inline (a clash note, the edit footer).
+ */
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  label,
+}: {
+  options: ReadonlyArray<{ value: T; label: string; disabled?: boolean }>;
+  value: T;
+  onChange: (value: T) => void;
+  label: string;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="inline-flex shrink-0 gap-1 rounded-lg p-1 bg-surface-raised"
+    >
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={value === option.value}
+          disabled={option.disabled}
+          onClick={() => onChange(option.value)}
+          className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+            value === option.value
+              ? "shadow-sm bg-surface-hover text-ink"
+              : "text-ink-faint hover:text-ink"
+          }`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * One note per project that already has this key with a different value,
+ * each with a Keep theirs / Use this one switch, then one muted line for the
+ * projects whose copy matches and is simply merged.
+ */
+export function ClashNotes({
+  variableKey,
+  clashes,
+  replaced,
+  onReplace,
+}: {
+  variableKey: string;
+  clashes: readonly Clash[];
+  /** Projects whose own value the new shared one replaces. */
+  replaced: ReadonlySet<Id<"projects">>;
+  onReplace: (projectId: Id<"projects">, replace: boolean) => void;
+}) {
+  const different = clashes.filter((clash) => clash.verdict === "different");
+  const same = clashes.filter((clash) => clash.verdict === "same");
+  if (clashes.length === 0) return null;
+
+  return (
+    <div className="space-y-2" data-testid="shared-clashes">
+      {different.map((clash) => (
+        <div
+          key={clash.projectId}
+          className="rounded-lg px-3 py-2.5 text-[13px] bg-warning-soft text-warning"
+        >
+          {clash.name} already has {variableKey} with a different value.
+          <div className="mt-1.5 flex items-center justify-between gap-2.5 text-ink-muted">
+            <span>Keep {clash.name}&apos;s own value?</span>
+            <Segmented
+              label={`${clash.name}'s value`}
+              value={replaced.has(clash.projectId) ? "replace" : "keep"}
+              onChange={(choice) =>
+                onReplace(clash.projectId, choice === "replace")
+              }
+              options={[
+                { value: "keep", label: "Keep theirs" },
+                { value: "replace", label: "Use this one" },
+              ]}
+            />
+          </div>
+        </div>
+      ))}
+      {same.length > 0 && (
+        <p className="text-xs text-ink-subtle">
+          {listNames(same.map((clash) => clash.name))}{" "}
+          {same.length === 1
+            ? "has the same value already, so its copy is simply merged."
+            : "have the same value already, so their copies are simply merged."}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** "A", "A and B", "A, B and C". */
+export function listNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}

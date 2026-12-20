@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import type { Id } from "@convex/_generated/dataModel";
-import { Eye, EyeOff, Copy, Check, Loader2, Share2, Boxes } from "lucide-react";
+import { Eye, EyeOff, Copy, Check, Loader2, Share2, Undo2 } from "lucide-react";
 import { TagBadge } from "./tag-badge";
 import { formatDateTimeShort } from "@/lib/format";
 import { useTimeZone } from "@/hooks/useTimeZone";
@@ -36,9 +36,10 @@ interface VariableListItemProps {
   showCheckbox?: boolean;
   isSelected?: boolean;
   onToggleSelect?: () => void;
-  /** Extra pills beside the key: reach count, duplicate-key hint. */
+  /** Extra pills after the version: shared reach, own value. */
   badge?: ReactNode;
-  onShareAcross?: () => void;
+  /** Own value of a shared key: drop it so the shared value applies again. */
+  onUseShared?: () => void;
   /** Replaces edit and delete with this text when the caller may not write. */
   readOnlyLabel?: string;
 }
@@ -62,7 +63,7 @@ export function VariableListItem({
   isSelected = false,
   onToggleSelect,
   badge,
-  onShareAcross,
+  onUseShared,
   readOnlyLabel,
 }: VariableListItemProps) {
   const [isValueVisible, setIsValueVisible] = useState(false);
@@ -129,7 +130,7 @@ export function VariableListItem({
           onCopy={handleCopy}
           onShare={onShare}
           activeShareCount={activeShareCount}
-          onShareAcross={onShareAcross}
+          onUseShared={onUseShared}
           onViewHistory={onViewHistory}
           onManagePermissions={
             canManagePermissions ? onManagePermissions : undefined
@@ -160,7 +161,7 @@ type RowActionsProps = Pick<
   | "revealedValue"
   | "onShare"
   | "activeShareCount"
-  | "onShareAcross"
+  | "onUseShared"
   | "onViewHistory"
   | "onManagePermissions"
   | "readOnlyLabel"
@@ -184,7 +185,7 @@ function RowActions({
   onCopy,
   onShare,
   activeShareCount,
-  onShareAcross,
+  onUseShared,
   onViewHistory,
   onManagePermissions,
   readOnlyLabel,
@@ -212,14 +213,14 @@ function RowActions({
           )}
         </button>
       )}
-      {onShareAcross && (
+      {onUseShared && (
         <button
-          onClick={onShareAcross}
-          aria-label={`Share ${variable.key} across projects`}
-          title="Share across projects"
+          onClick={onUseShared}
+          aria-label={`Use the shared value of ${variable.key}`}
+          title="Use shared value"
           className="rounded-lg p-2 text-ink-muted hover:bg-surface-hover hover:text-ink-muted"
         >
-          <Boxes className="h-4 w-4" />
+          <Undo2 className="h-4 w-4" />
         </button>
       )}
       {onViewHistory && (
@@ -368,11 +369,10 @@ function RowSummary({
 }) {
   return (
     <div className="min-w-0 flex-1">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <code className="font-mono text-sm font-semibold text-ink">
           {variable.key}
         </code>
-        {badge}
         {variable.isSensitive && (
           <span className="rounded-full px-2 py-0.5 text-xs font-medium bg-warning-soft text-warning">
             Sensitive
@@ -381,6 +381,7 @@ function RowSummary({
         <span className="rounded-full px-2 py-0.5 text-xs font-medium bg-surface-raised text-ink-muted">
           v{variable.version}
         </span>
+        {badge}
         {permissionLevel && (
           <span
             className={`rounded-full px-2 py-0.5 text-xs font-medium ${

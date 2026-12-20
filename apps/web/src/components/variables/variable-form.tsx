@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import type { Id } from "@convex/_generated/dataModel";
 import { ENVIRONMENTS, type Environment } from "@/constants/project";
 import { Eye, EyeOff, RotateCcw } from "lucide-react";
 import { EnvironmentPicker } from "@/components/environments/environment-picker";
@@ -9,7 +10,10 @@ import {
   resolveEnvironments,
 } from "@/components/environments/selection";
 import type { Tag } from "@/hooks/useTags";
+import { useClashes, type PickerProject } from "@/hooks/useSharedVariables";
+import { isSharedReach, type Reach } from "@/lib/shared-variables";
 import { TagSelector } from "./tag-selector";
+import { ClashNotes, ProjectsField } from "./projects-field";
 
 export interface VariableFormData {
   key: string;
@@ -19,6 +23,28 @@ export interface VariableFormData {
   isSensitive: boolean;
   rotationFrequencyDays?: number;
   tagIds?: string[];
+  /** Set when the form shows the Projects row. */
+  reach?: Reach;
+  /** Projects with a different own value that keep it. */
+  keepTheirs?: Id<"projects">[];
+}
+
+/** The Projects row: which projects the variable lives in. */
+export interface SharingConfig {
+  projects: readonly PickerProject[];
+  currentProjectId: Id<"projects">;
+  initialReach: Reach;
+  /** Which right a project toggle needs: create (Add) or update (Edit). */
+  right: "canCreate" | "canWrite";
+  /** The current project cannot be switched off. */
+  lockCurrent: boolean;
+  /** Greys the row out, e.g. while editing only this project's value. */
+  disabled?: boolean;
+  hint: ReactNode;
+  /** Check other projects' own values when the reach grows (create, share). */
+  checkClashes?: { variableId?: Id<"environmentVariables"> };
+  /** Shown under the row while the reach is shared, e.g. the tier cap. */
+  notice?: ReactNode;
 }
 
 interface VariableFormProps {
@@ -34,6 +60,10 @@ interface VariableFormProps {
   protectedEnvironments?: readonly string[];
   /** Environments the caller may write to. Defaults to all of them. */
   allowedEnvironments?: readonly string[];
+  /** Renders the Projects row under Environments. */
+  sharing?: SharingConfig;
+  /** Sits at the start of the actions row, e.g. the All / Only switch. */
+  footerStart?: ReactNode;
 }
 
 const ROTATION_PRESETS = [
@@ -63,6 +93,8 @@ export function VariableForm({
   onCreateTag,
   protectedEnvironments,
   allowedEnvironments = ENVIRONMENTS,
+  sharing,
+  footerStart,
 }: VariableFormProps) {
   const [formData, setFormData] = useState<VariableFormData>(() => ({
     ...defaultFormData,
@@ -87,6 +119,31 @@ export function VariableForm({
     initialData?.environments,
     protectedEnvironments
   );
+
+  const [reach, setReach] = useState<Reach>(() => sharing?.initialReach ?? []);
+  // Projects whose different own value the user chose to replace. Keeping
+  // theirs is the default, so a clash that appears later starts safe.
+  const [replaced, setReplaced] = useState<ReadonlySet<Id<"projects">>>(
+    () => new Set()
+  );
+  const clashes = useClashes({
+    projectId: sharing?.currentProjectId,
+    key: formData.key,
+    environments: selected,
+    reach,
+    value: formData.value,
+    variableId: sharing?.checkClashes?.variableId,
+    enabled:
+      sharing?.checkClashes !== undefined &&
+      !sharing.disabled &&
+      isSharedReach(reach),
+  });
+  const reachCount =
+    reach === "all" ? (sharing?.projects.length ?? 0) : reach.length;
+  const label =
+    sharing && !isEditing && isSharedReach(reach)
+      ? `Create in ${reachCount} projects`
+      : submitLabel;
 
   const handleKeyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value
@@ -142,7 +199,22 @@ export function VariableForm({
 
     setIsSubmitting(true);
     try {
-      await onSubmit({ ...formData, environments: selected });
+      await onSubmit({
+        ...formData,
+        environments: selected,
+        ...(sharing
+          ? {
+              reach,
+              keepTheirs: clashes
+                .filter(
+                  (clash) =>
+                    clash.verdict === "different" &&
+                    !replaced.has(clash.projectId)
+                )
+                .map((clash) => clash.projectId),
+            }
+          : {}),
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "An error occurred");
     }
@@ -220,6 +292,37 @@ export function VariableForm({
         warnOnSpan
       />
 
+      {sharing && (
+        <>
+          <ProjectsField
+            projects={sharing.projects}
+            currentProjectId={sharing.currentProjectId}
+            reach={reach}
+            onChange={setReach}
+            canUse={(project) => project[sharing.right]}
+            lockCurrent={sharing.lockCurrent}
+            disabled={sharing.disabled}
+            hint={sharing.hint}
+          />
+          {isSharedReach(reach) && sharing.notice}
+          {!sharing.disabled && isSharedReach(reach) && (
+            <ClashNotes
+              variableKey={formData.key}
+              clashes={clashes}
+              replaced={replaced}
+              onReplace={(projectId, replace) =>
+                setReplaced((prev) => {
+                  const next = new Set(prev);
+                  if (replace) next.add(projectId);
+                  else next.delete(projectId);
+                  return next;
+                })
+              }
+            />
+          )}
+        </>
+      )}
+
       {/* Tags: rendered when there are tags to pick, or a way to make one */}
       {availableTags && (availableTags.length > 0 || onCreateTag) && (
         <TagSelector
@@ -264,27 +367,28 @@ export function VariableForm({
       )}
 
       {/* Actions */}
-      <div className="flex justify-end gap-3 pt-4">
-        <button
-          type="button"
-          onClick={onCancel}
-          disabled={isSubmitting}
-          className="rounded-lg px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 text-ink-muted hover:bg-surface-hover"
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          data-testid="variable-submit"
-          disabled={isSubmitting}
-          className="rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 bg-ink text-ink-inverse hover:bg-ink-muted"
-        >
-          {isSubmitting
-            ? "Saving..."
-            : proposing
-              ? "Propose change"
-              : submitLabel}
-        </button>
+      <div
+        className={`flex flex-wrap items-center gap-3 pt-4 ${footerStart ? "justify-between" : "justify-end"}`}
+      >
+        {footerStart}
+        <div className="flex gap-3">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={isSubmitting}
+            className="rounded-lg px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 text-ink-muted hover:bg-surface-hover"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            data-testid="variable-submit"
+            disabled={isSubmitting}
+            className="rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 bg-ink text-ink-inverse hover:bg-ink-muted"
+          >
+            {isSubmitting ? "Saving..." : proposing ? "Propose change" : label}
+          </button>
+        </div>
       </div>
     </form>
   );

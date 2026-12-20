@@ -4,8 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import type { PaginationStatus } from "convex/react";
 import type { Id } from "@convex/_generated/dataModel";
-import { SharedBlock } from "@/components/workspaces";
-import { useDuplicateKeys, type SharedRow, type Tag } from "@/hooks";
+import type { Tag } from "@/hooks";
 import { useRevealSecret } from "@/hooks/useRevealSecret";
 import { useVariableSelectionStore } from "@/stores/variable-selection-store";
 import { createLogger } from "@/lib/logger";
@@ -14,8 +13,7 @@ import type { Variable, VariableCapabilities } from "./types";
 
 const log = createLogger("app/dashboard/project-detail");
 
-// Rows shared into this project, then the project's own variables. Owns the
-// reveal cache both halves read from.
+// The variables list plus the reveal cache its rows read from.
 export function VariablesPanelBody({
   projectId,
   projectName,
@@ -32,9 +30,7 @@ export function VariablesPanelBody({
   onDelete,
   onViewHistory,
   onShare,
-  onShareAcross,
-  onEditShared,
-  onDeleteShared,
+  onUseShared,
 }: {
   projectId: Id<"projects"> | undefined;
   projectName: string;
@@ -51,16 +47,10 @@ export function VariablesPanelBody({
   onDelete: (variable: Variable) => void;
   onViewHistory: (variable: Variable) => void;
   onShare: (variable: Variable) => void;
-  onShareAcross: (variable: Variable) => void;
-  onEditShared: (row: SharedRow) => void;
-  onDeleteShared: (row: SharedRow) => void;
+  onUseShared: (variable: Variable) => void;
 }) {
-  const { canManageShares } = capabilities;
   const { selectedIds, toggleSelect } = useVariableSelectionStore();
   const revealSecret = useRevealSecret();
-  const duplicateKeys = useDuplicateKeys(
-    canManageShares ? projectId : undefined
-  );
 
   const [revealedValues, setRevealedValues] = useState<Record<string, string>>(
     {}
@@ -113,39 +103,26 @@ export function VariablesPanelBody({
   };
 
   return (
-    <>
-      <SharedBlock
-        projectId={projectId}
-        projectName={projectName}
-        canManage={canManageShares}
-        revealedValues={revealedValues}
-        revealingIds={revealingIds}
-        onReveal={handleRevealValue}
-        onEdit={onEditShared}
-        onDelete={onDeleteShared}
-      />
-
-      <VariablesList
-        variables={variables}
-        tagsById={tagsById}
-        duplicateKeys={duplicateKeys}
-        selectedIds={selectedIds}
-        revealedValues={revealedValues}
-        revealingIds={revealingIds}
-        isLoading={isLoading}
-        isSearching={isSearching}
-        searchTerm={searchTerm}
-        status={status}
-        onLoadMore={onLoadMore}
-        capabilities={capabilities}
-        onEdit={onEdit}
-        onDelete={onDelete}
-        onViewHistory={onViewHistory}
-        onReveal={handleRevealValue}
-        onShare={onShare}
-        onShareAcross={onShareAcross}
-        onToggleSelect={toggleSelect}
-      />
-    </>
+    <VariablesList
+      variables={variables}
+      projectName={projectName}
+      tagsById={tagsById}
+      selectedIds={selectedIds}
+      revealedValues={revealedValues}
+      revealingIds={revealingIds}
+      isLoading={isLoading}
+      isSearching={isSearching}
+      searchTerm={searchTerm}
+      status={status}
+      onLoadMore={onLoadMore}
+      capabilities={capabilities}
+      onEdit={onEdit}
+      onDelete={onDelete}
+      onViewHistory={onViewHistory}
+      onReveal={handleRevealValue}
+      onShare={onShare}
+      onUseShared={onUseShared}
+      onToggleSelect={toggleSelect}
+    />
   );
 }

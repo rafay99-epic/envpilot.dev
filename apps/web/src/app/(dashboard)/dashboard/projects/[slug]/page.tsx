@@ -4,19 +4,16 @@ import { useState, use } from "react";
 import type { Id } from "@convex/_generated/dataModel";
 import { useAuthContext } from "@/components/auth";
 import { TerminalLoading } from "@/components/dashboard/terminal-ui";
-import {
-  useProjectBySlug,
-  useConvexUser,
-  useOrganizationTags,
-  useSharingStatus,
-  type SharedRow,
-} from "@/hooks";
+import { useProjectBySlug, useConvexUser, useOrganizationTags } from "@/hooks";
 import { useFeatureGate } from "@/hooks/useFeatureGate";
 import {
   ExportImportDialogs,
   ProjectDetailHeader,
   ProjectNotFound,
   ShareDialogs,
+  SharedVariableDeleteDialog,
+  SharedVariableEditDialog,
+  UseSharedValueDialog,
   VariableCreateDialog,
   VariableDeleteDialog,
   VariableEditDialog,
@@ -25,6 +22,7 @@ import {
   VariablesPanel,
   type Variable,
 } from "@/components/project-variables";
+import type { SharingFilter } from "@/lib/shared-variables";
 
 interface ProjectPageProps {
   params: Promise<{ slug: string }>;
@@ -46,9 +44,6 @@ export default function ProjectDetailPage({ params }: ProjectPageProps) {
   const canAddVariable = canCreateVariable || canRequestVariable;
 
   const orgId = organization?.id as Id<"organizations"> | undefined;
-  const { enabled: sharingEnabled } = useSharingStatus(orgId);
-  const canManageShares =
-    sharingEnabled && capabilities["project.workspaces.manage"] === true;
 
   const { allowed: showRotation } = useFeatureGate(orgId, "secret_rotation");
   const { allowed: canShare } = useFeatureGate(orgId, "secret_sharing");
@@ -68,6 +63,7 @@ export default function ProjectDetailPage({ params }: ProjectPageProps) {
   // --- Local UI state ---
   const [selectedEnvironment, setSelectedEnvironment] = useState<string>("all");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [sharingFilter, setSharingFilter] = useState<SharingFilter>(null);
 
   // Modal states
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -79,11 +75,8 @@ export default function ProjectDetailPage({ params }: ProjectPageProps) {
   );
   // Share drawer state
   const [sharingVariable, setSharingVariable] = useState<Variable | null>(null);
-  // Cross-project sharing: the sheet, plus the shared row being edited or
-  // deleted. Shared rows are written through their group, not this project.
-  const [sharingAcross, setSharingAcross] = useState<Variable | null>(null);
-  const [editingShared, setEditingShared] = useState<SharedRow | null>(null);
-  const [deletingShared, setDeletingShared] = useState<SharedRow | null>(null);
+  // An own value of a shared key, about to give way to the shared value.
+  const [rejoining, setRejoining] = useState<Variable | null>(null);
 
   // History modal state
   const [historyVariableId, setHistoryVariableId] = useState<string | null>(
@@ -114,6 +107,8 @@ export default function ProjectDetailPage({ params }: ProjectPageProps) {
       <VariablesFilterBar
         selectedEnvironment={selectedEnvironment}
         onSelectEnvironment={setSelectedEnvironment}
+        sharingFilter={sharingFilter}
+        onSharingFilterChange={setSharingFilter}
         showTags={showTags}
         tags={orgTags}
         selectedTags={selectedTags}
@@ -128,13 +123,13 @@ export default function ProjectDetailPage({ params }: ProjectPageProps) {
         tags={orgTags}
         selectedEnvironment={selectedEnvironment}
         selectedTags={selectedTags}
+        sharingFilter={sharingFilter}
         capabilities={{
           canCreateVariable,
           canAddVariable,
           canUpdateVariable,
           canDeleteVariable,
           canShare,
-          canManageShares,
         }}
         onCreate={() => setShowCreateModal(true)}
         onExport={() => setShowExportDrawer(true)}
@@ -143,35 +138,60 @@ export default function ProjectDetailPage({ params }: ProjectPageProps) {
         onDeleteVariable={setDeletingVariable}
         onViewHistory={handleViewHistory}
         onShareVariable={setSharingVariable}
-        onShareAcross={setSharingAcross}
-        onEditShared={setEditingShared}
-        onDeleteShared={setDeletingShared}
+        onUseShared={setRejoining}
       />
 
       <VariableCreateDialog
         isOpen={showCreateModal}
         onClose={() => setShowCreateModal(false)}
         projectId={projectId}
+        projectName={project.name}
         organizationId={orgId}
         canCreateVariable={canCreateVariable}
       />
 
+      {/* Own and shared rows open different drawers; exactly one gets the row. */}
       <VariableEditDialog
-        variable={editingVariable}
+        variable={editingVariable?.shared ? null : editingVariable}
         onClose={() => setEditingVariable(null)}
         projectId={projectId}
+        projectName={project.name}
         organizationId={orgId}
+        canUpdateVariable={canUpdateVariable}
         convexUserId={convexUserId}
         showRotation={showRotation}
         showTags={showTags}
         tags={orgTags}
       />
 
+      <SharedVariableEditDialog
+        variable={editingVariable?.shared ? editingVariable : null}
+        onClose={() => setEditingVariable(null)}
+        projectId={projectId}
+        projectName={project.name}
+        organizationId={orgId}
+        canCreateVariable={canCreateVariable}
+      />
+
       <VariableDeleteDialog
-        variable={deletingVariable}
+        variable={deletingVariable?.shared ? null : deletingVariable}
         onClose={() => setDeletingVariable(null)}
         projectId={projectId}
         organizationId={orgId}
+      />
+
+      <SharedVariableDeleteDialog
+        variable={deletingVariable?.shared ? deletingVariable : null}
+        onClose={() => setDeletingVariable(null)}
+        projectId={projectId}
+        projectName={project.name}
+      />
+
+      <UseSharedValueDialog
+        variable={rejoining}
+        onClose={() => setRejoining(null)}
+        projectId={projectId}
+        projectName={project.name}
       />
 
       <ExportImportDialogs
@@ -200,19 +220,10 @@ export default function ProjectDetailPage({ params }: ProjectPageProps) {
       />
 
       <ShareDialogs
-        editingShared={editingShared}
-        deletingShared={deletingShared}
-        onCloseShared={() => {
-          setEditingShared(null);
-          setDeletingShared(null);
-        }}
-        sharingAcross={sharingAcross}
-        onCloseSharingAcross={() => setSharingAcross(null)}
         sharingVariable={sharingVariable}
         onCloseSharingVariable={() => setSharingVariable(null)}
         projectId={projectId}
         organizationId={orgId}
-        showRotation={showRotation}
       />
     </div>
   );

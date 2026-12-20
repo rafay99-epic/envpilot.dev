@@ -4,11 +4,26 @@ import type { Dispatch, SetStateAction } from "react";
 import { TagFilter } from "@/components/variables";
 import { ENVIRONMENTS } from "@/constants/project";
 import type { Tag } from "@/hooks";
+import type { SharingFilter } from "@/lib/shared-variables";
 
-// Environment tab group plus the optional tag filter above the list.
+const SHARING_FILTERS = [
+  { value: "shared", label: "Shared" },
+  { value: "own", label: "Own value" },
+] as const;
+
+function filterClasses(selected: boolean): string {
+  return selected
+    ? "bg-accent-soft text-accent ring-1 ring-accent-line"
+    : "bg-surface-raised text-ink-muted hover:bg-surface-hover hover:text-ink";
+}
+
+// Environment tab group, the Shared / Own value filters, and the optional tag
+// filter above the list.
 export function VariablesFilterBar({
   selectedEnvironment,
   onSelectEnvironment,
+  sharingFilter,
+  onSharingFilterChange,
   showTags,
   tags,
   selectedTags,
@@ -16,6 +31,8 @@ export function VariablesFilterBar({
 }: {
   selectedEnvironment: string;
   onSelectEnvironment: (environment: string) => void;
+  sharingFilter: SharingFilter;
+  onSharingFilterChange: (filter: SharingFilter) => void;
   showTags: boolean;
   tags: Tag[];
   selectedTags: string[];
@@ -38,11 +55,7 @@ export function VariablesFilterBar({
       >
         <button
           onClick={() => onSelectEnvironment("all")}
-          className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-            selectedEnvironment === "all"
-              ? "bg-accent-soft text-accent ring-1 ring-accent-line"
-              : "bg-surface-raised text-ink-muted hover:bg-surface-hover hover:text-ink"
-          }`}
+          className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${filterClasses(selectedEnvironment === "all")}`}
         >
           All
         </button>
@@ -50,13 +63,29 @@ export function VariablesFilterBar({
           <button
             key={env}
             onClick={() => onSelectEnvironment(env)}
-            className={`rounded-lg px-3 py-1.5 text-sm font-medium capitalize transition-colors ${
-              selectedEnvironment === env
-                ? "bg-accent-soft text-accent ring-1 ring-accent-line"
-                : "bg-surface-raised text-ink-muted hover:bg-surface-hover hover:text-ink"
-            }`}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium capitalize transition-colors ${filterClasses(selectedEnvironment === env)}`}
           >
             {env}
+          </button>
+        ))}
+      </div>
+      <div
+        role="group"
+        aria-label="Sharing"
+        className="flex gap-2 border-l pl-4 border-line"
+      >
+        {SHARING_FILTERS.map((filter) => (
+          <button
+            key={filter.value}
+            onClick={() =>
+              onSharingFilterChange(
+                sharingFilter === filter.value ? null : filter.value
+              )
+            }
+            aria-pressed={sharingFilter === filter.value}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${filterClasses(sharingFilter === filter.value)}`}
+          >
+            {filter.label}
           </button>
         ))}
       </div>

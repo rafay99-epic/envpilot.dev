@@ -5,7 +5,14 @@ import { usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { BulkJobStatusLine } from "@/components/variables/BulkJobStatusLine";
-import type { SharedRow, Tag } from "@/hooks";
+import { useSharedForProject, type Tag } from "@/hooks";
+import {
+  matchesSearch,
+  matchesSharingFilter,
+  mergeSharedRows,
+  sharedToListable,
+  type SharingFilter,
+} from "@/lib/shared-variables";
 import { BulkActionBar } from "./bulk-action-bar";
 import { VariablesPanelBody } from "./variables-panel-body";
 import { VariablesPanelHeader } from "./variables-panel-header";
@@ -13,7 +20,8 @@ import { VariablesSearchInput } from "./variables-search-input";
 import type { Variable, VariableCapabilities } from "./types";
 
 // Search box, the variables panel itself, and the multi-select bar. Owns the
-// list source (paginated query or server search) and the client-side filters.
+// list source (paginated query or server search, plus the shared rows that
+// reach this project) and the client-side filters.
 export function VariablesPanel({
   projectId,
   projectName,
@@ -22,6 +30,7 @@ export function VariablesPanel({
   tags,
   selectedEnvironment,
   selectedTags,
+  sharingFilter,
   capabilities,
   onCreate,
   onExport,
@@ -30,9 +39,7 @@ export function VariablesPanel({
   onDeleteVariable,
   onViewHistory,
   onShareVariable,
-  onShareAcross,
-  onEditShared,
-  onDeleteShared,
+  onUseShared,
 }: {
   projectId: Id<"projects"> | undefined;
   projectName: string;
@@ -41,6 +48,7 @@ export function VariablesPanel({
   tags: Tag[];
   selectedEnvironment: string;
   selectedTags: string[];
+  sharingFilter: SharingFilter;
   capabilities: VariableCapabilities;
   onCreate: () => void;
   onExport: () => void;
@@ -49,9 +57,7 @@ export function VariablesPanel({
   onDeleteVariable: (variable: Variable) => void;
   onViewHistory: (variable: Variable) => void;
   onShareVariable: (variable: Variable) => void;
-  onShareAcross: (variable: Variable) => void;
-  onEditShared: (row: SharedRow) => void;
-  onDeleteShared: (row: SharedRow) => void;
+  onUseShared: (variable: Variable) => void;
 }) {
   const { canCreateVariable, canAddVariable } = capabilities;
 
@@ -98,6 +104,9 @@ export function VariablesPanel({
       : "skip"
   );
   const isSearchLoading = isSearching && searchData === undefined;
+  const sharedData = useSharedForProject(
+    projectId && convexUserId ? projectId : undefined
+  );
 
   // Search mode swaps the source to server results (already env-filtered by
   // the `environment` arg); the paginated list keeps client-side env filtering.
@@ -105,9 +114,18 @@ export function VariablesPanel({
   const baseVariables = isSearching
     ? ((searchData?.results ?? []) as Variable[])
     : variables;
+  const sharedRows = (sharedData?.rows ?? []).filter(
+    (row) => !isSearching || matchesSearch(row, trimmedSearch)
+  );
+  const merged = mergeSharedRows<Variable>(
+    baseVariables,
+    sharedRows,
+    sharedToListable
+  );
   const selectedTagIds = new Set(selectedTags);
 
-  const filteredVariables = baseVariables.filter((v) => {
+  const filteredVariables = merged.filter((v) => {
+    if (!matchesSharingFilter(v, sharingFilter)) return false;
     // Environment filter
     if (
       selectedEnvironment !== "all" &&
@@ -163,9 +181,7 @@ export function VariablesPanel({
           onDelete={onDeleteVariable}
           onViewHistory={onViewHistory}
           onShare={onShareVariable}
-          onShareAcross={onShareAcross}
-          onEditShared={onEditShared}
-          onDeleteShared={onDeleteShared}
+          onUseShared={onUseShared}
         />
 
         {/* Pinned to the panel's bottom edge, inside its border. Renders null
@@ -179,7 +195,10 @@ export function VariablesPanel({
       <BulkActionBar
         projectId={projectId}
         organizationId={organizationId}
-        visibleVariableIds={filteredVariables.map((v) => v._id)}
+        // Bulk actions act on this project's own rows only.
+        visibleVariableIds={filteredVariables.flatMap((v) =>
+          v.shared ? [] : [v._id]
+        )}
       />
     </>
   );

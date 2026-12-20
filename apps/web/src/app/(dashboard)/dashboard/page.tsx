@@ -16,7 +16,6 @@ import { TerminalButtonLink } from "@/components/dashboard/terminal-ui";
 import { PageHeader } from "@envpilot/ui";
 import { SharedSecretsWidget } from "@/components/dashboard/shared-secrets-widget";
 import {
-  DuplicateKeysBanner,
   ExpiringSecretsPanel,
   GettingStartedPanel,
   RecentActivityPanel,
@@ -95,8 +94,6 @@ export default function DashboardPage() {
           ) : undefined
         }
       />
-
-      <DuplicateKeysBanner organizationId={activeOrganizationId} />
 
       {/* Stats as terminal output */}
       <SystemStatusPanel stats={stats} isLoading={statsLoading} />

@@ -6,19 +6,30 @@ import {
   VariableEditModal,
   type VariableFormData,
 } from "@/components/variables";
-import { useCreateTag, useProtection, type Tag } from "@/hooks";
+import {
+  useCreateTag,
+  useProtection,
+  useSharedActions,
+  useSharedPicker,
+  type Tag,
+} from "@/hooks";
 import { useUpdateVariable } from "@/hooks/queries";
+import { sanitizeConvexError } from "@/lib/error-messages";
 import { createLogger } from "@/lib/logger";
+import { isSharedReach, toReachArg } from "@/lib/shared-variables";
 import type { Variable } from "./types";
 
 const log = createLogger("app/dashboard/project-detail");
 
-// Edit modal for one of this project's own variables.
+// Edit modal for one of this project's own variables. Turning on more
+// projects makes it a shared variable once the edit is saved.
 export function VariableEditDialog({
   variable,
   onClose,
   projectId,
+  projectName,
   organizationId,
+  canUpdateVariable,
   convexUserId,
   showRotation,
   showTags,
@@ -27,7 +38,9 @@ export function VariableEditDialog({
   variable: Variable | null;
   onClose: () => void;
   projectId: Id<"projects"> | undefined;
-  organizationId: string | undefined;
+  projectName: string;
+  organizationId: Id<"organizations"> | undefined;
+  canUpdateVariable: boolean;
   convexUserId: Id<"users"> | undefined;
   showRotation: boolean;
   showTags: boolean;
@@ -36,6 +49,12 @@ export function VariableEditDialog({
   const updateVariable = useUpdateVariable();
   const createTag = useCreateTag();
   const protection = useProtection(projectId);
+  const { makeShared } = useSharedActions();
+  // Own values of a shared key stay own: sharing one would clash with the
+  // shared row it overrides.
+  const offerProjects =
+    variable !== null && canUpdateVariable && !variable.overrides;
+  const picker = useSharedPicker(offerProjects ? organizationId : undefined);
 
   const handleUpdateVariable = async (
     variableId: Id<"environmentVariables">,
@@ -57,11 +76,15 @@ export function VariableEditDialog({
         tagIds: data.tagIds,
       });
 
-      toast.success(
-        result.requested
-          ? "Sent for approval."
-          : "Variable updated successfully."
-      );
+      if (result.requested) {
+        toast.success("Sent for approval.");
+        return;
+      }
+      if (data.reach && isSharedReach(data.reach)) {
+        await shareAfterSave(variableId, data);
+        return;
+      }
+      toast.success("Variable updated successfully.");
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Failed to update variable";
@@ -80,6 +103,27 @@ export function VariableEditDialog({
     }
   };
 
+  const shareAfterSave = async (
+    variableId: Id<"environmentVariables">,
+    data: VariableFormData
+  ) => {
+    try {
+      const result = await makeShared({
+        variableId,
+        reach: toReachArg(data.reach ?? []),
+        keepTheirs: data.keepTheirs ?? [],
+      });
+      toast.success(
+        "requested" in result
+          ? "Saved. Sharing it was sent for approval."
+          : "Saved and shared."
+      );
+    } catch (err) {
+      // The edit itself landed; only the share was refused.
+      toast.error(`Saved, but not shared: ${sanitizeConvexError(err)}`);
+    }
+  };
+
   return (
     <VariableEditModal
       isOpen={!!variable}
@@ -90,6 +134,19 @@ export function VariableEditDialog({
       allowedEnvironments={protection?.allowedEnvironments}
       showRotation={showRotation}
       availableTags={tags}
+      sharing={
+        offerProjects && projectId
+          ? {
+              projects: picker ?? [],
+              currentProjectId: projectId,
+              initialReach: [projectId],
+              right: "canWrite",
+              lockCurrent: true,
+              hint: `Turn on more projects to share this value with them. ${projectName} stays on.`,
+              checkClashes: { variableId: variable._id },
+            }
+          : undefined
+      }
       onCreateTag={
         showTags
           ? async (name, color) => {

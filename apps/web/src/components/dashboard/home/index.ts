@@ -1,4 +1,3 @@
-export { DuplicateKeysBanner } from "./duplicate-keys-banner";
 export { ExpiringSecretsPanel } from "./expiring-secrets-panel";
 export { GettingStartedPanel } from "./getting-started-panel";
 export { RecentActivityPanel } from "./recent-activity-panel";

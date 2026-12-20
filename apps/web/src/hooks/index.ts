@@ -13,17 +13,13 @@ export {
 // Project hooks
 export { useOrganizationProjects, useProjectBySlug } from "./useProjects";
 export {
-  useSharedGroups,
-  useSharedGroupBySlug,
-  useSharedRows,
-  useDuplicateKeys,
-  useDuplicateKeysForOrganization,
-  useShareActions,
-  useSharingStatus,
-  useMergeActions,
-  type SharedRow,
-  type DuplicateGroup,
-} from "./useWorkspaces";
+  useSharedForProject,
+  useSharedPicker,
+  useSharedActions,
+  useClashes,
+  type PickerProject,
+  type Clash,
+} from "./useSharedVariables";
 export { useAutoPageSize } from "./useAutoPageSize";
 export {
   useCreateProject,

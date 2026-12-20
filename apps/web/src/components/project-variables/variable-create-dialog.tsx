@@ -7,8 +7,14 @@ import {
   type VariableFormData,
 } from "@/components/variables";
 import { useCreateVariable } from "@/hooks/queries";
+import {
+  useSharedActions,
+  useSharedForProject,
+  useSharedPicker,
+} from "@/hooks";
 import { sanitizeConvexError, isTierLimitError } from "@/lib/error-messages";
 import { createLogger } from "@/lib/logger";
+import { isSharedReach, toReachArg } from "@/lib/shared-variables";
 
 const log = createLogger("app/dashboard/project-detail");
 
@@ -18,21 +24,38 @@ export function VariableCreateDialog({
   onClose,
   projectId,
   organizationId,
+  projectName,
   canCreateVariable,
 }: {
   isOpen: boolean;
   onClose: () => void;
   projectId: Id<"projects"> | undefined;
-  organizationId: string | undefined;
+  organizationId: Id<"organizations"> | undefined;
+  projectName: string;
   canCreateVariable: boolean;
 }) {
   const createVariable = useCreateVariable(canCreateVariable);
+  const { create: createShared } = useSharedActions();
+  // Picking projects is a direct write; a request-only caller files for this
+  // project alone. Both reads run only while the drawer is open.
+  const offerProjects = isOpen && canCreateVariable;
+  const picker = useSharedPicker(offerProjects ? organizationId : undefined);
+  const sharedLimit = useSharedForProject(
+    offerProjects ? projectId : undefined
+  )?.limit;
+  const atLimit =
+    sharedLimit !== undefined &&
+    sharedLimit.max !== null &&
+    sharedLimit.used >= sharedLimit.max;
 
   const handleCreateVariable = async (
     data: VariableFormData,
     options?: { silent?: boolean }
   ): Promise<{ requested: boolean }> => {
     if (!projectId) return { requested: false };
+    if (data.reach && isSharedReach(data.reach)) {
+      return createSharedVariable(projectId, data);
+    }
     try {
       const result = await createVariable.mutateAsync({
         key: data.key,
@@ -83,6 +106,39 @@ export function VariableCreateDialog({
     }
   };
 
+  const createSharedVariable = async (
+    projectId: Id<"projects">,
+    data: VariableFormData
+  ): Promise<{ requested: boolean }> => {
+    try {
+      const result = await createShared({
+        projectId,
+        key: data.key,
+        value: data.value,
+        environments: data.environments,
+        description: data.description || undefined,
+        isSensitive: data.isSensitive,
+        reach: toReachArg(data.reach ?? [projectId]),
+        keepTheirs: data.keepTheirs ?? [],
+      });
+      const requested = "requested" in result;
+      toast.success(
+        requested ? "Sent for approval." : "Shared variable created."
+      );
+      return { requested };
+    } catch (err) {
+      const message =
+        sanitizeConvexError(err) || "Failed to create shared variable";
+      log.error(
+        "project_shared_variable_create_failed",
+        { projectId, organizationId, key: data.key },
+        err
+      );
+      toast.error(message);
+      throw new Error(message);
+    }
+  };
+
   return (
     <VariableCreateDrawer
       isOpen={isOpen}
@@ -92,6 +148,25 @@ export function VariableCreateDialog({
       projectId={projectId}
       title={canCreateVariable ? "Add Variables" : "Request Variables"}
       submitLabel={canCreateVariable ? "Create Variable" : "Submit Request"}
+      sharing={
+        canCreateVariable && projectId
+          ? {
+              projects: picker ?? [],
+              currentProjectId: projectId,
+              initialReach: [projectId],
+              right: "canCreate",
+              lockCurrent: true,
+              hint: `Leave it on just ${projectName} for a normal variable. Pick more and they share one value: edit once, every project updates.`,
+              checkClashes: {},
+              notice: atLimit ? (
+                <p className="rounded-lg px-3 py-2.5 text-[13px] bg-warning-soft text-warning">
+                  Shared variable limit reached ({sharedLimit.used}/
+                  {sharedLimit.max}). Upgrade your plan to share more.
+                </p>
+              ) : undefined,
+            }
+          : undefined
+      }
     />
   );
 }
