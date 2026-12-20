@@ -308,6 +308,17 @@ export function SharingSection({
           {picker.blocked}
         </p>
       )}
+      {sharing.disabled && picker.edited && (
+        <p className="rounded-lg px-3 py-2.5 text-[13px] bg-warning-soft text-warning">
+          Project changes apply to the shared value, so they are not saved while
+          editing only this project.
+        </p>
+      )}
+      {picker.pending && (
+        <p role="status" className="text-xs text-ink-subtle">
+          Checking the other projects...
+        </p>
+      )}
       {picker.shared && sharing.notice}
       {picker.shared &&
         !sharing.disabled &&

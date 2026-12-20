@@ -15,10 +15,12 @@ export function BulkActionBar({
   projectId,
   organizationId,
   visibleVariableIds,
+  sharedIds,
 }: {
   projectId: Id<"projects"> | undefined;
   organizationId: Id<"organizations"> | undefined;
   visibleVariableIds: string[];
+  sharedIds: ReadonlySet<string>;
 }) {
   const {
     selectedIds,
@@ -33,14 +35,17 @@ export function BulkActionBar({
   } = useVariableSelectionStore();
 
   const bulkDelete = useBulkDeleteVariables();
+  // A selected row that has since become shared is no longer a bulk target
+  // (it lives on the shared holder); the count and the delete skip it.
+  const selected = [...selectedIds].filter((id) => !sharedIds.has(id));
 
   const handleBulkDelete = async () => {
-    if (selectedIds.size === 0 || !projectId) return;
+    if (selected.length === 0 || !projectId) return;
 
     setBulkDeleting(true);
     try {
       const result = await bulkDelete.mutateAsync({
-        variableIds: Array.from(selectedIds),
+        variableIds: selected,
         projectId,
       });
 
@@ -53,7 +58,7 @@ export function BulkActionBar({
         "project_bulk_delete_failed",
         {
           projectId,
-          selectedCount: selectedIds.size,
+          selectedCount: selected.length,
           organizationId,
         },
         err
@@ -77,12 +82,12 @@ export function BulkActionBar({
         onClose={() => setShowBulkDeleteConfirm(false)}
         onConfirm={handleBulkDelete}
         title="delete variables"
-        message={`${selectedIds.size} variable${selectedIds.size !== 1 ? "s" : ""}. Recoverable from trash for 7 days, then the stored secret values are destroyed.`}
+        message={`${selected.length} variable${selected.length !== 1 ? "s" : ""}. Recoverable from trash for 7 days, then the stored secret values are destroyed.`}
         confirmText={isBulkDeleting ? "Deleting..." : "Delete All"}
         variant="danger"
       />
 
-      {isSelectionMode && selectedIds.size > 0 && (
+      {isSelectionMode && selected.length > 0 && (
         <FeatureGate
           organizationId={organizationId}
           featureKey="bulk_delete"
@@ -92,7 +97,7 @@ export function BulkActionBar({
           <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2">
             <div className="flex items-center gap-3 rounded-xl border border-line bg-surface px-5 py-3 shadow-2xl">
               <span className="text-sm font-medium text-ink-muted">
-                {selectedIds.size} variable{selectedIds.size !== 1 ? "s" : ""}{" "}
+                {selected.length} variable{selected.length !== 1 ? "s" : ""}{" "}
                 selected
               </span>
               <button

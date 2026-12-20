@@ -157,6 +157,9 @@ export function VariableForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    // The clash preview is still running: the submit is disabled and the
+    // Projects row says so; an Enter press simply waits too.
+    if (picker.pending) return;
 
     const problem = validationError(
       formData,

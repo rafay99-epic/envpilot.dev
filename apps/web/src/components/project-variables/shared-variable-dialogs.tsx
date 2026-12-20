@@ -145,6 +145,9 @@ export function SharedVariableEditDialog({
 
     // One write for the fields and the projects together, or one change
     // request when any project it reaches protects a touched environment.
+    // Before the write: the row leaving the list because of this save is
+    // not someone else's change.
+    markSaved();
     try {
       const result = await update({
         variableId: row.variableId,
@@ -165,7 +168,6 @@ export function SharedVariableEditDialog({
         expectedVersion: expectedVersion(scope),
         scope,
       });
-      markSaved();
       toast.success(
         "requested" in result
           ? "Sent for approval."
@@ -208,7 +210,10 @@ export function SharedVariableEditDialog({
               right: "canWrite",
               lockCurrent: false,
               disabled: scope === "this",
-              hint: "Turn a project off to stop sharing with it. Turn one on to add it.",
+              hint:
+                scope === "this"
+                  ? "Projects apply to the shared value. Switch to all projects to change them."
+                  : "Turn a project off to stop sharing with it. Turn one on to add it.",
               // Added projects with their own value keep it; the drawer
               // says so before the save instead of counting them in.
               checkClashes: { keepOnly: { since: row.reach } },
@@ -424,7 +429,9 @@ function useSharedDelete(
   row: SharedRow | null,
   projectId: Id<"projects"> | undefined,
   projectName: string,
-  onClose: () => void
+  onClose: () => void,
+  /** Called before the write, so its own effect is not reported as gone. */
+  beforeWrite: () => void
 ) {
   const { remove, removeFromProject } = useSharedActions();
   const proposeOnProtected = useProposeOnProtected(row ? projectId : undefined);
@@ -450,6 +457,7 @@ function useSharedDelete(
     if (!row || !projectId || !ready) return;
     setIsWorking(true);
     const remaining = reachWithout(row, projectId);
+    beforeWrite();
     try {
       if (everywhere) {
         await remove({ variableId: row.variableId });
@@ -501,8 +509,21 @@ export function SharedVariableDeleteDialog({
   projectId: Id<"projects"> | undefined;
   projectName: string;
 }) {
-  const row = variable?.shared ?? null;
-  const state = useSharedDelete(row, projectId, projectName, onClose);
+  // Read live, like the edit drawer: the choices, counts and any proposal
+  // come from the row's current reach, not the list's click-time snapshot.
+  const { row, markSaved } = useLiveSharedRow(
+    variable?.shared ?? null,
+    projectId,
+    projectName,
+    onClose
+  );
+  const state = useSharedDelete(
+    row,
+    projectId,
+    projectName,
+    onClose,
+    markSaved
+  );
   if (!row || !projectId) return null;
 
   const count = row.reachedProjects.length;

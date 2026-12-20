@@ -176,8 +176,11 @@ function clashTarget(
     return { enabled: false, reach, keepOnly };
   }
   if (!checkClashes.keepOnly) {
+    // A new value can only be compared once it is typed; sharing an
+    // existing row compares its stored value (variableId).
+    const comparable = value !== "" || checkClashes.variableId !== undefined;
     return {
-      enabled: isSharedReach(reach),
+      enabled: isSharedReach(reach) && comparable,
       reach,
       keepOnly,
       value,
@@ -203,8 +206,8 @@ function sharedLimitReason(
 }
 
 /**
- * Why a save must wait or stop: the projects moved under the user's pick,
- * or a replacing save's preview is pending or failed.
+ * Why a save must stop: the projects moved under the user's pick, or a
+ * replacing save's preview failed.
  */
 function blockReason(
   check: ClashCheck,
@@ -212,10 +215,9 @@ function blockReason(
   conflictKey: string | null
 ): string | null {
   if (conflictKey !== null) return reachConflictNote(conflictKey);
+  // A pending check is not an error: the submit waits, disabled, with a
+  // neutral hint (see `pending`).
   if (!replacing) return null;
-  if (check.status === "checking") {
-    return "Checking the other projects. Try again in a moment.";
-  }
   if (check.status === "failed") {
     return `Could not check the other projects: ${check.error}`;
   }
@@ -290,6 +292,8 @@ export function useReachPicker(
       ),
     /** The user changed Projects and the row's projects moved meanwhile. */
     conflict,
+    /** The user changed Projects from what the drawer opened with. */
+    edited,
     pending: target.enabled && check.status === "checking",
     replaced,
     setReplace: (projectId: Id<"projects">, replace: boolean) => {

@@ -111,7 +111,7 @@ export function VariablesPanel({
   const baseVariables = isSearching
     ? ((searchData?.results ?? []) as Variable[])
     : variables;
-  const { merged, sharedLoading } = useWithSharedRows(
+  const { merged, sharedLoading, sharedIds } = useWithSharedRows(
     convexUserId ? projectId : undefined,
     baseVariables,
     isSearching ? trimmedSearch : ""
@@ -179,6 +179,7 @@ export function VariablesPanel({
       <BulkActionBar
         projectId={projectId}
         organizationId={organizationId}
+        sharedIds={sharedIds}
         // Bulk actions act on this project's own rows only.
         visibleVariableIds={filteredVariables.flatMap((v) =>
           v.shared ? [] : [v._id]
@@ -214,13 +215,19 @@ function useWithSharedRows(
   projectId: Id<"projects"> | undefined,
   own: Variable[],
   searchTerm: string
-): { merged: Variable[]; sharedLoading: boolean } {
+): {
+  merged: Variable[];
+  sharedLoading: boolean;
+  /** Every shared row's id: never a bulk target, even if once selected. */
+  sharedIds: ReadonlySet<string>;
+} {
   const data = useSharedForProject(projectId);
   const shared = (data?.rows ?? []).filter((row) =>
     matchesSearch(row, searchTerm)
   );
   return {
     merged: mergeSharedRows<Variable>(own, shared, sharedToListable),
+    sharedIds: new Set((data?.rows ?? []).map((row) => row.variableId)),
     sharedLoading: data === undefined,
   };
 }
