@@ -154,6 +154,37 @@ async function freeEnvironments(
   return environments.filter((env) => !taken.has(env));
 }
 
+/**
+ * Pending proposals against a row that left the holder or a group: they
+ * follow it to its own project, or are canceled when it went to the trash.
+ * Covers rows that were already on the holder, which no group sweep sees.
+ */
+async function followRequests(
+  ctx: MutationCtx,
+  variableId: Id<"environmentVariables">,
+  projectId: Id<"projects"> | null
+): Promise<void> {
+  const requests = await ctx.db
+    .query("changeRequests")
+    .withIndex("by_target_status", (q) =>
+      q.eq("targetId", variableId).eq("status", "pending")
+    )
+    .collect();
+  for (const request of requests) {
+    if (request.resourceType !== "variable") continue;
+    if (projectId === null || request.kind === "share") {
+      await cancelPendingRequest(
+        ctx,
+        request,
+        undefined,
+        "shared variables were consolidated"
+      );
+    } else {
+      await ctx.db.patch(request._id, { projectId });
+    }
+  }
+}
+
 export const _consolidateOrg = internalMutation({
   args: { organizationId: v.id("organizations") },
   handler: async (
@@ -219,6 +250,7 @@ export const _consolidateOrg = internalMutation({
       }
       if (receivers.length === 0) {
         await ctx.db.patch(row._id, { deletedAt: row.deletedAt ?? now });
+        await followRequests(ctx, row._id, null);
         result.trashed++;
         return;
       }
@@ -228,6 +260,7 @@ export const _consolidateOrg = internalMutation({
         environments: first.environments,
         appliesTo: undefined,
       });
+      await followRequests(ctx, row._id, first.projectId);
       for (const receiver of rest) {
         pending.push({ sourceVariableId: row._id, ...receiver });
       }
