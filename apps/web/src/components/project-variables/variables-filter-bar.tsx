@@ -24,6 +24,7 @@ export function VariablesFilterBar({
   onSelectEnvironment,
   sharingFilter,
   onSharingFilterChange,
+  showSharing,
   showTags,
   tags,
   selectedTags,
@@ -33,6 +34,8 @@ export function VariablesFilterBar({
   onSelectEnvironment: (environment: string) => void;
   sharingFilter: SharingFilter;
   onSharingFilterChange: (filter: SharingFilter) => void;
+  /** Only once the project has a shared variable (or a filter is active). */
+  showSharing: boolean;
   showTags: boolean;
   tags: Tag[];
   selectedTags: string[];
@@ -69,26 +72,28 @@ export function VariablesFilterBar({
           </button>
         ))}
       </div>
-      <div
-        role="group"
-        aria-label="Sharing"
-        className="flex gap-2 border-l pl-4 border-line"
-      >
-        {SHARING_FILTERS.map((filter) => (
-          <button
-            key={filter.value}
-            onClick={() =>
-              onSharingFilterChange(
-                sharingFilter === filter.value ? null : filter.value
-              )
-            }
-            aria-pressed={sharingFilter === filter.value}
-            className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${filterClasses(sharingFilter === filter.value)}`}
-          >
-            {filter.label}
-          </button>
-        ))}
-      </div>
+      {showSharing && (
+        <div
+          role="group"
+          aria-label="Sharing"
+          className="flex gap-2 border-l pl-4 border-line"
+        >
+          {SHARING_FILTERS.map((filter) => (
+            <button
+              key={filter.value}
+              onClick={() =>
+                onSharingFilterChange(
+                  sharingFilter === filter.value ? null : filter.value
+                )
+              }
+              aria-pressed={sharingFilter === filter.value}
+              className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${filterClasses(sharingFilter === filter.value)}`}
+            >
+              {filter.label}
+            </button>
+          ))}
+        </div>
+      )}
       {showTags && tags.length > 0 && (
         <TagFilter
           tags={tags}

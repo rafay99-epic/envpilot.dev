@@ -269,7 +269,7 @@ export function VariableForm({
 
       {createsShared && (
         <SharedCreateNote
-          offered={showRotation || availableTags !== undefined}
+          offered={showRotation || (availableTags?.length ?? 0) > 0}
           rotationOffered={showRotation}
           data={formData}
         />

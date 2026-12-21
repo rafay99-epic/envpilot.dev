@@ -4,7 +4,12 @@ import { useState, use } from "react";
 import type { Id } from "@convex/_generated/dataModel";
 import { useAuthContext } from "@/components/auth";
 import { TerminalLoading } from "@/components/dashboard/terminal-ui";
-import { useProjectBySlug, useConvexUser, useOrganizationTags } from "@/hooks";
+import {
+  useProjectBySlug,
+  useConvexUser,
+  useOrganizationTags,
+  useSharedForProject,
+} from "@/hooks";
 import { useFeatureGate } from "@/hooks/useFeatureGate";
 import {
   ExportImportDialogs,
@@ -64,6 +69,12 @@ export default function ProjectDetailPage({ params }: ProjectPageProps) {
   const [selectedEnvironment, setSelectedEnvironment] = useState<string>("all");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [sharingFilter, setSharingFilter] = useState<SharingFilter>(null);
+  // The Shared / Own value filters only appear once the project has a
+  // shared variable (or one is active, so it can be cleared).
+  const sharedRows = useSharedForProject(projectId)?.rows;
+  const showSharing =
+    (sharedRows !== undefined && sharedRows.length > 0) ||
+    sharingFilter !== null;
 
   // Modal states
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -109,6 +120,7 @@ export default function ProjectDetailPage({ params }: ProjectPageProps) {
         onSelectEnvironment={setSelectedEnvironment}
         sharingFilter={sharingFilter}
         onSharingFilterChange={setSharingFilter}
+        showSharing={showSharing}
         showTags={showTags}
         tags={orgTags}
         selectedTags={selectedTags}
