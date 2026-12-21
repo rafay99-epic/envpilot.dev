@@ -269,7 +269,7 @@ export function VariableForm({
 
       {createsShared && (
         <SharedCreateNote
-          offered={showRotation || (availableTags?.length ?? 0) > 0}
+          tagsOffered={availableTags !== undefined && availableTags.length > 0}
           rotationOffered={showRotation}
           data={formData}
         />
@@ -361,17 +361,17 @@ function sharedCreateLabel(reach: Reach, count: number): string {
  * picked some, so nothing is dropped unseen.
  */
 function SharedCreateNote({
-  offered,
+  tagsOffered,
   rotationOffered,
   data,
 }: {
-  /** Whether this form shows tags or rotation at all. */
-  offered: boolean;
+  /** Whether this form shows the tag picker. */
+  tagsOffered: boolean;
   /** The org's secret_rotation gate: only then can a schedule be set later. */
   rotationOffered: boolean;
   data: Pick<VariableFormData, "tagIds" | "rotationFrequencyDays">;
 }) {
-  if (!offered) return null;
+  if (!tagsOffered && !rotationOffered) return null;
   const picked =
     (data.tagIds?.length ?? 0) > 0 || (data.rotationFrequencyDays ?? 0) > 0;
   const later = rotationOffered
