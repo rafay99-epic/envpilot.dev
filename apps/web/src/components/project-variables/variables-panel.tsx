@@ -201,7 +201,7 @@ function filterRows(
   const tagIds = new Set(filters.tagIds);
   return rows.filter(
     (row) =>
-      matchesSharingFilter(row, filters.sharing) &&
+      matchesSharingFilter(row, filters.sharing, filters.environment) &&
       (filters.environment === "all" ||
         row.environments.includes(filters.environment)) &&
       (tagIds.size === 0 || (row.tagIds ?? []).some((id) => tagIds.has(id)))

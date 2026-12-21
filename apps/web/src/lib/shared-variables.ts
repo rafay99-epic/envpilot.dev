@@ -377,13 +377,28 @@ export function revertOutcome(
 /** The filter bar's sharing choice. */
 export type SharingFilter = "shared" | "own" | null;
 
+/**
+ * The Shared / Own value filter. With an environment tab selected, an own
+ * value counts only where it actually takes over a shared value in that
+ * environment, not merely because the row has the environment.
+ */
 export function matchesSharingFilter(
-  row: { shared?: SharedRow; overrides?: readonly SharedRow[] },
-  filter: SharingFilter
+  row: {
+    environments?: readonly string[];
+    shared?: SharedRow;
+    overrides?: readonly SharedRow[];
+  },
+  filter: SharingFilter,
+  environment: string = "all"
 ): boolean {
   if (filter === "shared") return row.shared !== undefined;
-  if (filter === "own") return row.overrides !== undefined;
-  return true;
+  if (filter !== "own") return true;
+  if (row.overrides === undefined) return false;
+  if (environment === "all") return true;
+  return (
+    (row.environments?.includes(environment) ?? false) &&
+    row.overrides.some((shared) => shared.environments.includes(environment))
+  );
 }
 
 /** Lowercased key/description match, the same rule the server search uses. */

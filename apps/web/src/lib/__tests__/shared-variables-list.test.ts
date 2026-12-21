@@ -485,3 +485,16 @@ describe("matchesSharingFilter for every row kind", () => {
     }
   });
 });
+
+describe("the Own value filter with an environment selected", () => {
+  const ownValue = {
+    environments: ["development", "production"],
+    overrides: [shared("s1", "K", ["production"])],
+  };
+
+  it("counts the row only where it takes over a shared value", () => {
+    expect(matchesSharingFilter(ownValue, "own", "production")).toBe(true);
+    expect(matchesSharingFilter(ownValue, "own", "development")).toBe(false);
+    expect(matchesSharingFilter(ownValue, "own", "all")).toBe(true);
+  });
+});
