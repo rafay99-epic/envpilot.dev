@@ -93,7 +93,16 @@ function ProjectToggles({
                 ? undefined
                 : "You cannot change variables in this project."
             }
-            onClick={() => onChange(toggleReach(reach, project._id, allIds))}
+            // Leaving "all" expands only to projects this drawer may act on.
+            onClick={() =>
+              onChange(
+                toggleReach(
+                  reach,
+                  project._id,
+                  pickable(projects, canUse, currentProjectId)
+                )
+              )
+            }
             className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed ${projectToggleClasses(on)} ${canUse(project) ? "" : "opacity-50"}`}
           >
             {project.name}

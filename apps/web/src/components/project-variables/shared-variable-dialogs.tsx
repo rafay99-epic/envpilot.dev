@@ -361,7 +361,11 @@ function ScopeSwitch({
       options={[
         {
           value: "all",
-          label: `All ${row.reachedProjects.length} projects`,
+          // "all" also covers projects created later, so no count.
+          label:
+            row.reach === "all"
+              ? "All projects"
+              : `All ${row.reachedProjects.length} projects`,
           disabled: !row.canEdit,
           testId: "shared-scope-all",
         },
