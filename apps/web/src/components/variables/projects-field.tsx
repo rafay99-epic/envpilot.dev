@@ -4,7 +4,12 @@ import { useId, type ReactNode } from "react";
 import type { Id } from "@convex/_generated/dataModel";
 import type { Clash, PickerProject } from "@/hooks";
 import type { ReachPicker } from "@/hooks/useSharedVariables";
-import { listNames, toggleReach, type Reach } from "@/lib/shared-variables";
+import {
+  hiddenReachCount,
+  listNames,
+  toggleReach,
+  type Reach,
+} from "@/lib/shared-variables";
 
 /**
  * The Projects row of the variable drawers. Same toggles as Environments,
@@ -66,6 +71,9 @@ function ProjectToggles({
   const isAll = reach === "all";
   const picked = new Set(isAll ? allIds : reach);
   const canPickAll = projects.length > 0 && projects.every(canUse);
+  // A reach can name projects the caller cannot see. They stay in it
+  // (toggling only touches the clicked project); the count says so.
+  const hidden = hiddenReachCount(reach, allIds);
 
   return (
     <div
@@ -130,6 +138,11 @@ function ProjectToggles({
       >
         All projects
       </button>
+      {hidden > 0 && (
+        <span className="self-center text-xs text-ink-subtle">
+          +{hidden} {hidden === 1 ? "project" : "projects"} you cannot see
+        </span>
+      )}
     </div>
   );
 }

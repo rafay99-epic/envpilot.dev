@@ -7,6 +7,8 @@ import {
   addedProjects,
   canEditOnlyHere,
   expectedVersionFor,
+  hasSplitOwnValues,
+  hiddenReachCount,
   matchesSharingFilter,
   mergeSharedRows,
   nextOpenedVersions,
@@ -496,5 +498,44 @@ describe("the Own value filter with an environment selected", () => {
     expect(matchesSharingFilter(ownValue, "own", "production")).toBe(true);
     expect(matchesSharingFilter(ownValue, "own", "development")).toBe(false);
     expect(matchesSharingFilter(ownValue, "own", "all")).toBe(true);
+  });
+});
+
+describe("a null ownVersion", () => {
+  it("with no own row needs no guard and allows Only this project", () => {
+    const row = { overriddenHere: false, ownVersion: null };
+    expect(hasSplitOwnValues(row, [])).toBe(false);
+    expect(
+      expectedVersionFor({ id: "s1", version: 2, ownVersion: null }, "this")
+    ).toBeUndefined();
+  });
+
+  it("with several own rows refuses Only this project", () => {
+    expect(
+      hasSplitOwnValues({ overriddenHere: true, ownVersion: null }, [])
+    ).toBe(true);
+    expect(
+      hasSplitOwnValues({ overriddenHere: true, ownVersion: 4 }, [
+        ["development"],
+        ["production"],
+      ])
+    ).toBe(true);
+    expect(
+      hasSplitOwnValues({ overriddenHere: true, ownVersion: 4 }, [
+        ["development"],
+      ])
+    ).toBe(false);
+  });
+});
+
+describe("hiddenReachCount", () => {
+  it("counts reach ids the project list does not show", () => {
+    expect(hiddenReachCount([A, B, C], [A])).toBe(2);
+    expect(hiddenReachCount([A], [A, B])).toBe(0);
+    expect(hiddenReachCount("all", [A])).toBe(0);
+  });
+
+  it("toggling a listed project keeps the hidden ones", () => {
+    expect(toggleReach([A, C], A, [A, B])).toEqual([C]);
   });
 });

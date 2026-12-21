@@ -101,6 +101,32 @@ export function pickedReach(
   };
 }
 
+/**
+ * Whether this project splits the key across several own rows for the
+ * shared row's environments. "Only this project" writes one own row, so it
+ * cannot edit a split key, and it has no single own version to guard with:
+ * forProject's `ownVersion` is null both when there is no own row (nothing
+ * to guard) and when there are several (refused here instead).
+ */
+export function hasSplitOwnValues(
+  row: Pick<SharedRow, "overriddenHere" | "ownVersion">,
+  ownOverlaps: readonly string[][]
+): boolean {
+  return (
+    ownOverlaps.length > 1 || (row.overriddenHere && row.ownVersion === null)
+  );
+}
+
+/** Projects in an explicit reach that the caller's project list lacks. */
+export function hiddenReachCount(
+  reach: Reach,
+  listedIds: readonly Id<"projects">[]
+): number {
+  if (reach === "all") return 0;
+  const listed = new Set(listedIds);
+  return reach.filter((id) => !listed.has(id)).length;
+}
+
 /** The versions an edit drawer's form was filled from. */
 export type OpenedVersions = {
   id: string;

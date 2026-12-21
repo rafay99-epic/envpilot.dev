@@ -24,6 +24,7 @@ import {
   otherSharingProjects,
   canEditOnlyHere,
   hasOwnValue,
+  hasSplitOwnValues,
   reachesOnlyOne,
   expectedVersionFor,
   nextOpenedVersions,
@@ -412,8 +413,10 @@ function ownValueProblem(
   data: VariableFormData,
   projectName: string
 ): string | null {
-  if (ownOverlaps.length > 1) {
-    return `${projectName} already has ${ownOverlaps.length} own values for ${row.key} in these environments. Edit those rows directly.`;
+  if (hasSplitOwnValues(row, ownOverlaps)) {
+    const count =
+      ownOverlaps.length > 1 ? String(ownOverlaps.length) : "several";
+    return `${projectName} already has ${count} own values for ${row.key} in these environments. Edit those rows directly.`;
   }
   if (data.value === "" && !row.canReveal && !hasOwnValue(row, ownOverlaps)) {
     return `Enter a value to give ${projectName} its own.`;
