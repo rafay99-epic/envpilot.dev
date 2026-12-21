@@ -363,8 +363,14 @@ function ScopeSwitch({
           value: "all",
           label: `All ${row.reachedProjects.length} projects`,
           disabled: !row.canEdit,
+          testId: "shared-scope-all",
         },
-        { value: "this", label: `Only ${projectName}`, disabled: !canEditHere },
+        {
+          value: "this",
+          label: `Only ${projectName}`,
+          disabled: !canEditHere,
+          testId: "shared-scope-this",
+        },
       ]}
     />
   );
@@ -607,6 +613,7 @@ function DeleteChoices({
           name={name}
           checked={!everywhere}
           onSelect={() => onChange(false)}
+          testId="shared-remove-here"
           title={`Remove from ${projectName} only`}
           detail={
             others.length > 0
@@ -740,6 +747,7 @@ export function UseSharedValueDialog({
           onConfirm={handleConfirm}
           disabled={isWorking}
           tone="default"
+          testId="shared-revert-confirm"
         >
           {isWorking ? "Working..." : "Use shared value"}
         </DialogActions>

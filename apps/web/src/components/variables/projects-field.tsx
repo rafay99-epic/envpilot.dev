@@ -151,7 +151,13 @@ export function Segmented<T extends string>({
   onChange,
   label,
 }: {
-  options: ReadonlyArray<{ value: T; label: string; disabled?: boolean }>;
+  options: ReadonlyArray<{
+    value: T;
+    label: string;
+    disabled?: boolean;
+    /** Stable handle for the e2e suite; labels change with the data. */
+    testId?: string;
+  }>;
   value: T;
   onChange: (value: T) => void;
   label: string;
@@ -169,6 +175,7 @@ export function Segmented<T extends string>({
           role="radio"
           aria-checked={value === option.value}
           disabled={option.disabled}
+          data-testid={option.testId}
           onClick={() => onChange(option.value)}
           className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
             value === option.value

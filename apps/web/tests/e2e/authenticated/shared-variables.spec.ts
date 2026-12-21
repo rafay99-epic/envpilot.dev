@@ -72,6 +72,11 @@ async function openProject(page: Page, slug: string) {
  * deleted from every project, an own row is deleted. No-op when absent.
  */
 async function deleteEverywhere(page: Page, key: string) {
+  // The list loads after the page shell; give a present row time to show.
+  await variableRow(page, key)
+    .first()
+    .waitFor({ state: "visible", timeout: 10_000 })
+    .catch(() => {});
   for (let attempt = 0; attempt < 3; attempt++) {
     const row = variableRow(page, key).first();
     const deleteButton = row.getByTitle("Delete variable");
@@ -121,8 +126,11 @@ test.describe("shared variables", () => {
         name: peer.name,
         exact: true,
       });
+      // The Projects row loads with the picker query; wait for it, since
+      // isVisible() does not.
       const offered = await peerToggle
-        .isVisible({ timeout: 15_000 })
+        .waitFor({ state: "visible", timeout: 15_000 })
+        .then(() => true)
         .catch(() => false);
       if (!offered || (await peerToggle.isDisabled())) {
         await page.keyboard.press("Escape");
@@ -146,9 +154,9 @@ test.describe("shared variables", () => {
       // ── Edit for all projects ──
       await row.getByTitle("Edit variable").click();
       await expect(drawer).toBeVisible({ timeout: 10_000 });
-      await expect(
-        drawer.getByRole("radio", { name: "All 2 projects" })
-      ).toHaveAttribute("aria-checked", "true");
+      const scopeAll = drawer.getByTestId("shared-scope-all");
+      await expect(scopeAll).toHaveText("All 2 projects");
+      await expect(scopeAll).toHaveAttribute("aria-checked", "true");
       await drawer.locator("#value").fill("shared-two");
       await drawer.getByTestId("variable-submit").click();
       await expect(drawer).toBeHidden({ timeout: 20_000 });
@@ -159,7 +167,10 @@ test.describe("shared variables", () => {
       // ── Edit only this project: it gets its own value ──
       await row.getByTitle("Edit variable").click();
       await expect(drawer).toBeVisible({ timeout: 10_000 });
-      await drawer.getByRole("radio", { name: `Only ${projectName}` }).click();
+      const scopeThis = drawer.getByTestId("shared-scope-this");
+      await expect(scopeThis).toHaveText(`Only ${projectName}`);
+      await scopeThis.click();
+      await expect(scopeThis).toHaveAttribute("aria-checked", "true");
       await drawer.locator("#value").fill("mine-only");
       await drawer.getByTestId("variable-submit").click();
       await expect(drawer).toBeHidden({ timeout: 20_000 });
@@ -170,9 +181,7 @@ test.describe("shared variables", () => {
       // ── Use the shared value again ──
       await row.getByTitle("Use shared value").click();
       const rejoin = page.getByRole("dialog");
-      await rejoin
-        .getByRole("button", { name: "Use shared value", exact: true })
-        .click();
+      await rejoin.getByTestId("shared-revert-confirm").click();
       await expect(rejoin).toBeHidden({ timeout: 15_000 });
       await expect(row.getByTestId("shared-pill")).toHaveText("2 projects", {
         timeout: 20_000,
@@ -181,12 +190,10 @@ test.describe("shared variables", () => {
       // ── Delete from this project only (the default choice) ──
       await row.getByTitle("Delete variable").click();
       const confirm = page.getByRole("dialog");
-      await expect(
-        confirm.getByRole("radio", { name: `Remove from ${projectName} only` })
-      ).toBeChecked();
-      await confirm
-        .getByRole("button", { name: `Remove from ${projectName}` })
-        .click();
+      await expect(confirm.getByTestId("shared-remove-here")).toBeChecked();
+      const removeHere = confirm.getByTestId("shared-delete-confirm");
+      await expect(removeHere).toHaveText(`Remove from ${projectName}`);
+      await removeHere.click();
       await expect(confirm).toBeHidden({ timeout: 15_000 });
       await expect(variableRow(page, key)).toHaveCount(0, { timeout: 20_000 });
 
