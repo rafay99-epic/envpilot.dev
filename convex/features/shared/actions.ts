@@ -316,6 +316,8 @@ export const makeShared = action({
     variableId: v.id("environmentVariables"),
     reach: reachValidator,
     replaceTheirs: v.array(v.id("projects")),
+    /** The source row's version the drawer opened; a newer one refuses. */
+    expectedVersion: v.optional(v.number()),
   },
   returns: writeResult,
   handler: async (ctx, args): Promise<WriteResult> => {
@@ -326,6 +328,7 @@ export const makeShared = action({
         variableId: args.variableId,
         reach: args.reach,
         replaceTheirs: args.replaceTheirs,
+        expectedVersion: args.expectedVersion,
       }
     );
     const trashIds = copiesToTrash(
@@ -356,6 +359,7 @@ export const makeShared = action({
           }),
           label: plan.key,
           source: "web",
+          expectedVersion: args.expectedVersion,
         }
       );
       return { requested: true, requestId };
@@ -366,6 +370,7 @@ export const makeShared = action({
       key: plan.key,
       reach: args.reach,
       trash,
+      expectedVersion: args.expectedVersion,
     });
     return { variableId: args.variableId };
   },

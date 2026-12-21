@@ -17,6 +17,7 @@ import { assertProtectedWrite } from "../../lib/protection";
 import { revokeSharesForResource } from "../sharing/helpers";
 import { cancelPendingForTarget } from "../changeRequests/mutations";
 import {
+  assertUnchangedSince,
   assertWithinEnvironmentScope,
   environmentConflictMessage,
   findEnvironmentConflicts,
@@ -238,6 +239,8 @@ export async function adoptIntoHolderCore(
     viaRequestId?: Id<"changeRequests">;
     /** Direct path: each duplicate's updatedAt when the plan read it. */
     planned?: ReadonlyMap<Id<"environmentVariables">, number>;
+    /** The source row's version the editor opened. */
+    expectedVersion?: number;
   }
 ): Promise<null> {
   const holder = await ctx.db.get(args.holderId);
@@ -275,6 +278,9 @@ export async function adoptIntoHolderCore(
   );
   // The intersection of the caller's scope across every reached project.
   assertWithinEnvironmentScope(auth.environmentScope, survivor.environments);
+  // In this transaction, after authorization: the race guard behind the
+  // plan's earlier check.
+  assertUnchangedSince(survivor.key, survivor.version, args.expectedVersion);
   await assertProtectedWrite(ctx, {
     project: holder,
     envs: survivor.environments,

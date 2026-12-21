@@ -37,6 +37,7 @@ import {
   countSharedVariables,
 } from "../featureRegistry/gates";
 import {
+  assertUnchangedSince,
   assertValidVariableFields,
   assertWithinEnvironmentScope,
   environmentConflictMessage,
@@ -403,6 +404,8 @@ export const _plan = internalQuery({
     description: v.optional(v.string()),
     /** Projects whose different own value the caller chose to replace. */
     replaceTheirs: v.optional(v.array(v.id("projects"))),
+    /** Share mode: the source row's version the editor opened. */
+    expectedVersion: v.optional(v.number()),
   },
   handler: async (ctx, args): Promise<SharePlan> => {
     const actor = await requireAuthedUser(ctx);
@@ -481,6 +484,11 @@ export const _plan = internalQuery({
           : "project.variables.update"
       );
       assertWithinEnvironmentScope(auth.environmentScope, environments);
+      // After authorization (the refusal names the key) and before the
+      // action reads or writes any vault object.
+      if (source) {
+        assertUnchangedSince(source.key, source.version, args.expectedVersion);
+      }
 
       const limit = await checkCountedLimit(
         ctx.db,

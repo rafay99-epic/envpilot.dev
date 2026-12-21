@@ -14,7 +14,10 @@ import {
   environmentsLeftForLoser,
   pickSurvivors,
 } from "@convex/features/shared/consolidate";
-import { trashOwnCopies } from "@convex/features/shared/core";
+import {
+  adoptIntoHolderCore,
+  trashOwnCopies,
+} from "@convex/features/shared/core";
 import { requestReaches } from "@convex/features/changeRequests/authorize";
 import {
   clashLines,
@@ -527,5 +530,90 @@ describe("requestReaches (what a request on the holder is checked across)", () =
 
   it("falls back to every project when nothing names a reach", () => {
     expect(requestReaches(null, H, undefined)).toEqual(["all"]);
+  });
+});
+
+describe("adoptIntoHolderCore (making a variable shared) guards the source version", () => {
+  const ORG = "org" as Id<"organizations">;
+  const H = "holder" as Id<"projects">;
+  const P = "pa" as Id<"projects">;
+  const USER = "owner" as Id<"users">;
+  const source = row("src", "API_URL", ["production"], {
+    projectId: P,
+    version: 5,
+  });
+
+  /** Just enough of ctx.db for the checks that run before any write. */
+  function fakeCtx() {
+    const writes: string[] = [];
+    const docs: Record<string, unknown> = {
+      [H]: {
+        _id: H,
+        organizationId: ORG,
+        kind: "workspace",
+        slug: "_shared-variables",
+        name: "Shared variables",
+      },
+      [P]: { _id: P, organizationId: ORG, name: "Portal" },
+      [source._id]: source,
+    };
+    const tables: Record<string, Record<string, unknown>[]> = {
+      organizationMembers: [
+        { organizationId: ORG, userId: USER, role: "owner" },
+      ],
+      roleRegistry: [],
+    };
+    const ctx = {
+      db: {
+        get: async (id: string) => docs[id] ?? null,
+        query: (table: string) => ({
+          withIndex: (
+            _index: string,
+            range?: (q: { eq: (f: string, v: unknown) => unknown }) => unknown
+          ) => {
+            const wanted: Record<string, unknown> = {};
+            const q = {
+              eq: (field: string, value: unknown) => {
+                wanted[field] = value;
+                return q;
+              },
+            };
+            range?.(q);
+            const rows = (tables[table] ?? []).filter((r) =>
+              Object.entries(wanted).every(([f, v]) => r[f] === v)
+            );
+            return {
+              first: async () => rows[0] ?? null,
+              collect: async () => rows,
+              take: async (n: number) => rows.slice(0, n),
+            };
+          },
+        }),
+        patch: async () => void writes.push("patch"),
+        insert: async () => {
+          writes.push("insert");
+          return "new";
+        },
+      },
+    } as unknown as Parameters<typeof adoptIntoHolderCore>[0];
+    return { ctx, writes };
+  }
+
+  it("refuses a source edited since the drawer opened, before writing anything", async () => {
+    const { ctx, writes } = fakeCtx();
+    await expect(
+      adoptIntoHolderCore(ctx, {
+        holderId: H,
+        survivorId: source._id,
+        duplicateIds: [],
+        key: "API_URL",
+        reach: [P],
+        actorId: USER,
+        expectedVersion: 4,
+      })
+    ).rejects.toThrow(
+      "API_URL was changed by someone else while you were editing. Reopen it to see the latest."
+    );
+    expect(writes).toEqual([]);
   });
 });

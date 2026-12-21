@@ -339,11 +339,13 @@ export const _makeShared = internalMutation({
     trash: v.array(
       v.object({ id: v.id("environmentVariables"), updatedAt: v.number() })
     ),
+    expectedVersion: v.optional(v.number()),
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const actor = await requireAuthedUser(ctx);
     return adoptIntoHolderCore(ctx, {
+      expectedVersion: args.expectedVersion,
       holderId: args.holderId,
       survivorId: args.variableId,
       duplicateIds: args.trash.map((copy) => copy.id),
