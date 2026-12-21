@@ -535,6 +535,10 @@ describe("hiddenReachCount", () => {
     expect(hiddenReachCount("all", [A])).toBe(0);
   });
 
+  it("counts a duplicated hidden id once", () => {
+    expect(hiddenReachCount([A, B, B, C, C], [A])).toBe(2);
+  });
+
   it("toggling a listed project keeps the hidden ones", () => {
     expect(toggleReach([A, C], A, [A, B])).toEqual([C]);
   });

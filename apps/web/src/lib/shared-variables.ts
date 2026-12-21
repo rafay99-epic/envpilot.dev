@@ -117,14 +117,14 @@ export function hasSplitOwnValues(
   );
 }
 
-/** Projects in an explicit reach that the caller's project list lacks. */
+/** Distinct projects in an explicit reach that the caller's list lacks. */
 export function hiddenReachCount(
   reach: Reach,
   listedIds: readonly Id<"projects">[]
 ): number {
   if (reach === "all") return 0;
   const listed = new Set(listedIds);
-  return reach.filter((id) => !listed.has(id)).length;
+  return new Set(reach.filter((id) => !listed.has(id))).size;
 }
 
 /** The versions an edit drawer's form was filled from. */
