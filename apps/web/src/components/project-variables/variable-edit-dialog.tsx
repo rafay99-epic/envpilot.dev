@@ -141,6 +141,11 @@ export function VariableEditDialog({
         variableId,
         reach: toReachArg(data.reach ?? []),
         replaceTheirs: data.replaceTheirs ?? [],
+        // The version the drawer opened, or the one this save's own update
+        // just wrote (every update bumps it by one): a row someone else
+        // changed meanwhile is refused instead of shared.
+        expectedVersion:
+          variable === null ? undefined : variable.version + (edited ? 1 : 0),
       });
     } catch (err) {
       const reason = sanitizeConvexError(err);
