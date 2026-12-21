@@ -90,6 +90,10 @@ export function VariableEditDialog({
         changeReason: "Updated via dashboard",
         rotationFrequencyDays: data.rotationFrequencyDays,
         tagIds: data.tagIds,
+        // An edit that also shares carries the opened version, so a
+        // concurrent change refuses the whole save before anything is
+        // written. A plain edit sends none, as before.
+        expectedVersion: sharing ? variable.version : undefined,
       });
 
       if (result.requested) {
@@ -106,8 +110,11 @@ export function VariableEditDialog({
       }
       if (!sharing) toast.success("Variable updated successfully.");
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Failed to update variable";
+      const message = sharing
+        ? sanitizeConvexError(err)
+        : err instanceof Error
+          ? err.message
+          : "Failed to update variable";
       log.error(
         "project_variable_update_failed",
         {
@@ -119,7 +126,7 @@ export function VariableEditDialog({
         err
       );
       toast.error(message);
-      throw err;
+      throw sharing ? new Error(message) : err;
     }
     // After the try/catch: the edit landed, so a refused share is reported
     // as exactly that, never as a failed save.

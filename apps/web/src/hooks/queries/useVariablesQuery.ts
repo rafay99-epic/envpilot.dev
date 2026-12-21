@@ -93,6 +93,8 @@ export function useUpdateVariable(): MutationLike<
     changeReason?: string;
     rotationFrequencyDays?: number;
     tagIds?: string[];
+    /** The version the editor opened; a newer row refuses the write. */
+    expectedVersion?: number;
   },
   { requested: boolean }
 > {
