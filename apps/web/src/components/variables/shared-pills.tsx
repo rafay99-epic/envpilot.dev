@@ -33,7 +33,11 @@ export function SharedPill({
         className="inline-flex cursor-default items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium bg-surface-raised text-ink-muted focus:outline-none focus-visible:ring-1 focus-visible:ring-line-strong"
       >
         <Link2 className="h-3 w-3" aria-hidden="true" />
-        {count} {count === 1 ? "project" : "projects"}
+        {/* An all-projects row also reaches projects created later, so a
+            count of today's projects would undersell it. */}
+        {row.reach === "all"
+          ? "All projects"
+          : `${count} ${count === 1 ? "project" : "projects"}`}
       </button>
       <span
         id={tooltipId}

@@ -460,7 +460,10 @@ function useSharedDelete(
       : { removeHere: false, deleteAll: false };
   const everywhere =
     options.deleteAll && (pickedEverywhere || !options.removeHere);
-  const ready = !everywhere || typed === row?.key;
+  // No choice the caller may take means nothing to confirm (the list never
+  // opens the modal then, but a rights change while it is open can).
+  const allowed = options.removeHere || options.deleteAll;
+  const ready = allowed && (!everywhere || typed === row?.key);
 
   const confirm = async () => {
     if (!row || !projectId || !ready) return;
@@ -558,15 +561,21 @@ export function SharedVariableDeleteDialog({
               ? `Only ${projectName} uses this shared value.`
               : `This value is shared by ${count} projects.`}
         </p>
-        <DeleteChoices
-          row={row}
-          projectId={projectId}
-          projectName={projectName}
-          removeHere={state.options.removeHere}
-          deleteAll={state.options.deleteAll}
-          everywhere={state.everywhere}
-          onChange={state.setEverywhere}
-        />
+        {state.options.removeHere || state.options.deleteAll ? (
+          <DeleteChoices
+            row={row}
+            projectId={projectId}
+            projectName={projectName}
+            removeHere={state.options.removeHere}
+            deleteAll={state.options.deleteAll}
+            everywhere={state.everywhere}
+            onChange={state.setEverywhere}
+          />
+        ) : (
+          <p className="text-sm text-warning">
+            You no longer have permission to remove or delete {row.key}.
+          </p>
+        )}
         {state.everywhere && (
           <KeyConfirmField
             phrase={row.key}
