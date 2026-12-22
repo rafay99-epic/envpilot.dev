@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useMutation } from "convex/react";
+import { useConvexAuth, useQuery, useMutation } from "convex/react";
 import { api as convexApi } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 
@@ -221,14 +221,28 @@ export function useDocShares(docId: Id<"docs"> | undefined) {
  * a yes/no, so it must not pay for resolving every share.
  */
 export function useHasSharedWithMe() {
-  return useQuery(convexApi.features.docs.shares.hasSharedWithMe, {}) as
-    boolean | undefined;
+  return useQuery(
+    convexApi.features.docs.shares.hasSharedWithMe,
+    useAuthReady() ? {} : "skip"
+  ) as boolean | undefined;
 }
 
 /** Pages other people handed to the signed-in reader. */
 export function useSharedWithMe() {
-  return useQuery(convexApi.features.docs.shares.listSharedWithMe, {}) as
-    SharedWithMeEntry[] | undefined;
+  return useQuery(
+    convexApi.features.docs.shares.listSharedWithMe,
+    useAuthReady() ? {} : "skip"
+  ) as SharedWithMeEntry[] | undefined;
+}
+
+/**
+ * Both queries above require a signed-in caller, and the dashboard renders
+ * before the token reaches the Convex socket; firing then throws
+ * "Unauthenticated" (see useConvexUser).
+ */
+function useAuthReady(): boolean {
+  const { isLoading, isAuthenticated } = useConvexAuth();
+  return !isLoading && isAuthenticated;
 }
 
 /**
