@@ -156,6 +156,7 @@ import type * as lib_pool from "../lib/pool.js";
 import type * as lib_projectKind from "../lib/projectKind.js";
 import type * as lib_protection from "../lib/protection.js";
 import type * as lib_rateLimits from "../lib/rateLimits.js";
+import type * as lib_retiredFeatures from "../lib/retiredFeatures.js";
 import type * as lib_roleCompat from "../lib/roleCompat.js";
 import type * as lib_roleProfiles from "../lib/roleProfiles.js";
 import type * as lib_seedData from "../lib/seedData.js";
@@ -318,6 +319,7 @@ declare const fullApi: ApiFromModules<{
   "lib/projectKind": typeof lib_projectKind;
   "lib/protection": typeof lib_protection;
   "lib/rateLimits": typeof lib_rateLimits;
+  "lib/retiredFeatures": typeof lib_retiredFeatures;
   "lib/roleCompat": typeof lib_roleCompat;
   "lib/roleProfiles": typeof lib_roleProfiles;
   "lib/seedData": typeof lib_seedData;
