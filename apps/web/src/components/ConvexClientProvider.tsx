@@ -83,22 +83,23 @@ const convexLogger = {
       /unauthenticated: no verified user identity/i.test(message);
     const isRateLimited = /"kind":\s*"RateLimited"/.test(message);
 
-    // Console severity matches the classification above: the self-healing
-    // token-propagation race is expected auth-handshake behavior, not an
-    // app error — warn, don't error (a genuinely stuck auth still fails
-    // loudly through AuthErrorBoundary and the queries never resolving).
-    if (isTransientAuthRace) {
-      console.warn(...args);
-    } else {
-      console.error(...args);
-    }
-    if (
+    const isExpected =
       isTierLimitError(friendly) ||
       isAuthorizationError(friendly) ||
       isConflictError(friendly) ||
       isTransientAuthRace ||
-      isRateLimited
-    ) {
+      isRateLimited;
+
+    // Console severity matches the classification: an expected condition
+    // (the user is told, e.g. "slug already exists") is a warning, not an
+    // app error, so it does not raise the dev error overlay. A genuinely
+    // stuck auth still fails loudly through AuthErrorBoundary.
+    if (isExpected) {
+      console.warn(...args);
+    } else {
+      console.error(...args);
+    }
+    if (isExpected) {
       if (isFunctionFailure) {
         // Dedupe by message: a re-clicked failing action updates the
         // existing toast instead of stacking.
