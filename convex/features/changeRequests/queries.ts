@@ -23,6 +23,7 @@ import {
 import {
   assertCouldWriteDirectly,
   assertRequestCapability,
+  holderRequestReachesProject,
   requestEnvironmentScope,
   requestProjects,
   requestReaches,
@@ -33,6 +34,8 @@ import { collectVisibleInOrg, orgRequestScopes } from "./visibility";
 const MAX_ROWS = 200;
 /** Bound on reported pending counts (badges, not analytics). */
 const COUNT_CAP = 500;
+/** Shared-holder requests one project's list or badge may scan. */
+const HOLDER_SCAN_CAP = 2000;
 
 const statusValidator = v.union(
   v.literal("pending"),
@@ -156,7 +159,9 @@ function requestProjectIds(ctx: QueryCtx) {
  * Requests filed on the shared holder that reach this project. They belong
  * in its list and its badge as much as its own requests do: otherwise a
  * protected shared edit, "sent for approval", would show up nowhere its
- * requester or approvers look. Bounded like the project's own read.
+ * requester or approvers look. Scans the holder's requests newest first
+ * until `limit` match, so requests for other projects never use up the
+ * window; the scan itself is bounded separately.
  */
 async function holderRequestsReaching(
   ctx: QueryCtx,
@@ -167,19 +172,19 @@ async function holderRequestsReaching(
   if (isWorkspace(project)) return [];
   const holder = await findSharedHolder(ctx.db, project.organizationId);
   if (!holder) return [];
-  const rows = await ctx.db
+  const reaching: Doc<"changeRequests">[] = [];
+  let scanned = 0;
+  for await (const row of ctx.db
     .query("changeRequests")
     .withIndex("by_project_status", (q) =>
       status
         ? q.eq("projectId", holder._id).eq("status", status)
         : q.eq("projectId", holder._id)
     )
-    .order("desc")
-    .take(limit);
-  const reaching: Doc<"changeRequests">[] = [];
-  for (const row of rows) {
-    const reached = await requestProjects(ctx, row, holder);
-    if (reached.some((candidate) => candidate._id === project._id)) {
+    .order("desc")) {
+    if (reaching.length >= limit || scanned >= HOLDER_SCAN_CAP) break;
+    scanned++;
+    if (await holderRequestReachesProject(ctx, row, holder._id, project._id)) {
       reaching.push(row);
     }
   }
@@ -463,6 +468,9 @@ export const getForReview = query({
       request.expectedVersion !== undefined &&
       (current === null || current.version !== request.expectedVersion);
 
+    // On the holder the approve scope is the intersection across the
+    // reached projects, which can be narrower than the read scope: the
+    // buttons must match what `review` accepts.
     const mayApprove = isSharedHolder(project)
       ? await assertRequestCapability(
           ctx,
@@ -471,7 +479,12 @@ export const getForReview = query({
           project,
           "project.protection.approve"
         )
-          .then(() => true)
+          .then((approval) =>
+            isEnvironmentScopeAllowed(
+              approval.environmentScope,
+              request.environments
+            )
+          )
           .catch(() => false)
       : hasCapability(profile, "project.protection.approve");
     const canApprove = mayApprove && request.requestedBy !== actor._id;

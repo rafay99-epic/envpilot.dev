@@ -384,6 +384,32 @@ export async function requestProjects(
   project: Doc<"projects">
 ): Promise<Doc<"projects">[]> {
   if (!isSharedHolder(project)) return [project];
+  return projectsInReaches(
+    ctx.db,
+    project.organizationId,
+    await holderRequestReaches(ctx, request, project._id)
+  );
+}
+
+/**
+ * Whether a request on the shared holder reaches this live project. One
+ * read (the target row), no project listing, so a list can scan many.
+ */
+export async function holderRequestReachesProject(
+  ctx: QueryCtx,
+  request: Pick<Doc<"changeRequests">, "targetId" | "payload" | "resourceType">,
+  holderId: Id<"projects">,
+  projectId: Id<"projects">
+): Promise<boolean> {
+  const reaches = await holderRequestReaches(ctx, request, holderId);
+  return reaches.some((reach) => reach === "all" || reach.includes(projectId));
+}
+
+async function holderRequestReaches(
+  ctx: QueryCtx,
+  request: Pick<Doc<"changeRequests">, "targetId" | "payload" | "resourceType">,
+  holderId: Id<"projects">
+): Promise<Reach[]> {
   const id =
     request.targetId !== undefined
       ? ctx.db.normalizeId("environmentVariables", request.targetId)
@@ -393,11 +419,7 @@ export async function requestProjects(
     request.resourceType === "variable"
       ? payloadReach(ctx, parseVariablePayload(request.payload).reach)
       : undefined;
-  return projectsInReaches(
-    ctx.db,
-    project.organizationId,
-    requestReaches(target, project._id, proposed)
-  );
+  return requestReaches(target, holderId, proposed);
 }
 
 /**
