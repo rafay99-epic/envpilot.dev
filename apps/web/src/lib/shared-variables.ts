@@ -162,6 +162,21 @@ export function expectedVersionFor(
   return scope === "all" ? opened.version : (opened.ownVersion ?? undefined);
 }
 
+/**
+ * Whether an "Only this project" save must find no own row: true when the
+ * drawer opened with none, so an own value a teammate created meanwhile is
+ * refused instead of overwritten. (Several own rows also read as a null
+ * ownVersion, but that case never reaches a save: hasSplitOwnValues blocks
+ * Only this project first.)
+ */
+export function expectOwnAbsentFor(
+  opened: OpenedVersions | null,
+  scope: "all" | "this"
+): boolean | undefined {
+  if (!opened || scope !== "this") return undefined;
+  return opened.ownVersion === null ? true : undefined;
+}
+
 /** The note a drawer shows when its pick would overwrite a moved reach. */
 export function reachConflictNote(key: string): string {
   return `The projects for ${key} changed while you were editing. Reopen to see the current list.`;

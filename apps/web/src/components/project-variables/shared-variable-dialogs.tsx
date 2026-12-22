@@ -27,6 +27,7 @@ import {
   hasSplitOwnValues,
   reachesOnlyOne,
   expectedVersionFor,
+  expectOwnAbsentFor,
   nextOpenedVersions,
   ownValueEnvironments,
   reachWithout,
@@ -105,7 +106,7 @@ export function SharedVariableEditDialog({
   /** The org's secret_rotation gate, as for every other variable. */
   showRotation: boolean;
 }) {
-  const { row, markSaved, expectedVersion } = useLiveSharedRow(
+  const { row, markSaved, expectedVersion, expectOwnAbsent } = useLiveSharedRow(
     variable?.shared ?? null,
     projectId,
     projectName,
@@ -170,6 +171,7 @@ export function SharedVariableEditDialog({
         rotationFrequencyDays: rotation,
         reach: reachChanged ? toReachArg(reach) : undefined,
         expectedVersion: expectedVersion(scope),
+        expectOwnAbsent: expectOwnAbsent(scope),
         scope,
       });
       toast.success(
@@ -263,6 +265,7 @@ function useLiveSharedRow(
   /** True before this drawer's write, false if that write failed. */
   markSaved: (writing: boolean) => void;
   expectedVersion: (scope: "all" | "this") => number | undefined;
+  expectOwnAbsent: (scope: "all" | "this") => boolean | undefined;
 } {
   const data = useSharedForProject(snapshot ? projectId : undefined);
   const live = data?.rows.find(
@@ -297,6 +300,11 @@ function useLiveSharedRow(
       setSavedId(writing ? (snapshot?.variableId ?? null) : null),
     expectedVersion: (scope) =>
       expectedVersionFor(
+        nextOpened?.id === row?.variableId ? nextOpened : null,
+        scope
+      ),
+    expectOwnAbsent: (scope) =>
+      expectOwnAbsentFor(
         nextOpened?.id === row?.variableId ? nextOpened : null,
         scope
       ),

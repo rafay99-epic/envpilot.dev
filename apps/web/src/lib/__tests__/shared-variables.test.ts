@@ -617,3 +617,48 @@ describe("adoptIntoHolderCore (making a variable shared) guards the source versi
     expect(writes).toEqual([]);
   });
 });
+
+describe("trashOwnCopies on approval (keeps a copy written after the plan)", () => {
+  const ORG = "org" as Id<"organizations">;
+  const P = "pa" as Id<"projects">;
+  // Written at 3: after the clash check saw it at 2, before filing at 10.
+  const copy = row("copy", "API_URL", ["production"], {
+    projectId: P,
+    updatedAt: 3,
+  });
+
+  it("keeps it as that project's own value instead of trashing it", async () => {
+    const writes: string[] = [];
+    const ctx = {
+      db: {
+        get: async (id: string) =>
+          id === copy._id
+            ? copy
+            : id === P
+              ? { _id: P, name: "Portal", organizationId: ORG }
+              : null,
+        insert: async (table: string) => {
+          writes.push(`insert:${table}`);
+          return "log";
+        },
+        patch: async () => void writes.push("patch"),
+      },
+      scheduler: { runAfter: async () => "job" },
+    } as unknown as Parameters<typeof trashOwnCopies>[0];
+
+    await trashOwnCopies(ctx, {
+      ids: [copy._id],
+      key: "API_URL",
+      actorId: "user" as Id<"users">,
+      shared: {
+        organizationId: ORG,
+        appliesTo: undefined,
+        environments: ["production"],
+      },
+      planned: new Map([[copy._id, 2]]),
+      approval: { requestId: "req" as Id<"changeRequests">, filedAt: 10 },
+    });
+    // Only the audit row saying it was kept; the copy is never patched.
+    expect(writes).toEqual(["insert:auditLogs"]);
+  });
+});

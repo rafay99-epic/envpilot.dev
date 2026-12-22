@@ -7,6 +7,7 @@ import {
   addedProjects,
   canEditOnlyHere,
   expectedVersionFor,
+  expectOwnAbsentFor,
   hasSplitOwnValues,
   hiddenReachCount,
   matchesSharingFilter,
@@ -463,6 +464,24 @@ describe("the edit drawer's opened versions", () => {
     const reopened = nextOpenedVersions(closed, row(4, null));
     expect(expectedVersionFor(reopened, "all")).toBe(4);
     expect(expectedVersionFor(reopened, "this")).toBeUndefined();
+  });
+});
+
+describe("expectOwnAbsentFor (Only this project opened with no own row)", () => {
+  const opened = (ownVersion: number | null) => ({
+    id: "s1",
+    version: 2,
+    ownVersion,
+  });
+
+  it("asks the server to find no own row when none was open", () => {
+    expect(expectOwnAbsentFor(opened(null), "this")).toBe(true);
+  });
+
+  it("sends nothing for an existing own row, every project, or no drawer", () => {
+    expect(expectOwnAbsentFor(opened(7), "this")).toBeUndefined();
+    expect(expectOwnAbsentFor(opened(null), "all")).toBeUndefined();
+    expect(expectOwnAbsentFor(null, "this")).toBeUndefined();
   });
 });
 

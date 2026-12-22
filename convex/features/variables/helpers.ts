@@ -435,10 +435,13 @@ export function assertUnchangedSince(
   expectedVersion: number | undefined
 ): void {
   if (expectedVersion !== undefined && version !== expectedVersion) {
-    throw new ConvexError(
-      `${key} was changed by someone else while you were editing. Reopen it to see the latest.`
-    );
+    throw new ConvexError(staleEditMessage(key));
   }
+}
+
+/** The one wording every stale-edit refusal uses. */
+export function staleEditMessage(key: string): string {
+  return `${key} was changed by someone else while you were editing. Reopen it to see the latest.`;
 }
 
 /** Standard user-facing message for a per-environment key clash. */

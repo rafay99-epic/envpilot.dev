@@ -3,7 +3,7 @@ import { action, type ActionCtx } from "../../_generated/server";
 import { api, internal } from "../../_generated/api";
 import type { Id } from "../../_generated/dataModel";
 import { computeValueHash } from "../vault/hashes";
-import { assertUnchangedSince } from "../variables/helpers";
+import { assertUnchangedSince, staleEditMessage } from "../variables/helpers";
 import {
   reachValidator,
   replaceableEnvironments,
@@ -277,7 +277,9 @@ export const create = action({
               environments: args.environments,
               isSensitive: args.isSensitive ?? false,
               reach: toReach(args.reach),
-              duplicateIds: trashIds,
+              // With the write time the plan saw, so approval keeps any
+              // copy written after this check.
+              duplicates: trash,
             }),
             vaultRef: vault.id,
             label: args.key,
@@ -355,7 +357,7 @@ export const makeShared = action({
             key: plan.key,
             environments: plan.environments,
             reach: toReach(args.reach),
-            duplicateIds: trashIds,
+            duplicates: trash,
           }),
           label: plan.key,
           source: "web",
@@ -494,6 +496,12 @@ export const update = action({
      * on, nothing is written.
      */
     expectedVersion: v.optional(v.number()),
+    /**
+     * Scope "this", opened with no own row: the save expects there still to
+     * be none, so an own value someone created meanwhile is never
+     * overwritten.
+     */
+    expectOwnAbsent: v.optional(v.boolean()),
     scope: v.union(v.literal("all"), v.literal("this")),
   },
   returns: writeResult,
@@ -518,6 +526,11 @@ export const update = action({
     if (args.scope === "all") return updateShared(ctx, row, args, rotation);
     if (args.reach !== undefined) {
       throw new ConvexError("Only an edit for every project changes the list.");
+    }
+    // Before any vault read or write; _sharedRowFor already required read
+    // access through this project, so naming the key tells nothing new.
+    if (args.expectOwnAbsent === true && row.ownVariableId !== null) {
+      throw new ConvexError(staleEditMessage(row.key));
     }
 
     if (row.ownVariableId !== null) {

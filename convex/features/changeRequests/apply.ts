@@ -45,6 +45,11 @@ export type VariablePayload = {
   rotationFrequencyDays?: number;
   /** Shared rows: own copies a create or share moves to the trash. */
   duplicateIds?: string[];
+  /**
+   * Shared rows: the same copies with the updatedAt the plan saw, so
+   * approval keeps any copy written since. Supersedes duplicateIds.
+   */
+  duplicates?: { id: string; updatedAt: number }[];
   /** Shared rows: the projects reached. "all" = every project. */
   reach?: "all" | string[];
 };
@@ -121,6 +126,47 @@ function asStringArray(value: unknown): string[] | undefined {
   return isStringArray(value) ? value : undefined;
 }
 
+function asDuplicates(
+  value: unknown
+): { id: string; updatedAt: number }[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: { id: string; updatedAt: number }[] = [];
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.id !== "string" ||
+      typeof entry.updatedAt !== "number"
+    ) {
+      return undefined;
+    }
+    out.push({ id: entry.id, updatedAt: entry.updatedAt });
+  }
+  return out;
+}
+
+/**
+ * The copies a shared proposal replaces, with the write time the plan saw
+ * for each when the proposal recorded it (older proposals carry ids only).
+ */
+function plannedDuplicates(
+  ctx: MutationCtx,
+  payload: VariablePayload
+): {
+  ids: Id<"environmentVariables">[];
+  planned: Map<Id<"environmentVariables">, number>;
+} {
+  const planned = new Map<Id<"environmentVariables">, number>();
+  for (const copy of payload.duplicates ?? []) {
+    const id = ctx.db.normalizeId("environmentVariables", copy.id);
+    if (id) planned.set(id, copy.updatedAt);
+  }
+  const ids =
+    payload.duplicates !== undefined
+      ? [...planned.keys()]
+      : (normalizeIds(ctx, "environmentVariables", payload.duplicateIds) ?? []);
+  return { ids, planned };
+}
+
 function asReach(value: unknown): "all" | string[] | undefined {
   return value === "all" ? "all" : asStringArray(value);
 }
@@ -151,6 +197,7 @@ export function parseVariablePayload(raw: string): VariablePayload {
     targetVersion: asNumber(parsed.targetVersion),
     rotationFrequencyDays: asNumber(parsed.rotationFrequencyDays),
     duplicateIds: asStringArray(parsed.duplicateIds),
+    duplicates: asDuplicates(parsed.duplicates),
     reach: asReach(parsed.reach),
   };
 }
@@ -265,10 +312,10 @@ async function applyVariableChange(
         appliesTo,
       });
       if (shared) {
+        const { ids, planned } = plannedDuplicates(ctx, payload);
         await trashOwnCopies(ctx, {
-          ids:
-            normalizeIds(ctx, "environmentVariables", payload.duplicateIds) ??
-            [],
+          ids,
+          planned,
           key: payload.key,
           actorId: author,
           shared: {
@@ -327,11 +374,12 @@ async function applyVariableChange(
       if (!targetId || payload.key === undefined) {
         throw new ConvexError("The target variable no longer exists");
       }
+      const { ids, planned } = plannedDuplicates(ctx, payload);
       await adoptIntoHolderCore(ctx, {
         holderId: request.projectId,
         survivorId: targetId,
-        duplicateIds:
-          normalizeIds(ctx, "environmentVariables", payload.duplicateIds) ?? [],
+        duplicateIds: ids,
+        planned,
         key: payload.key,
         reach: payloadReach(ctx, payload.reach) ?? "all",
         actorId: author,

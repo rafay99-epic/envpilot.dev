@@ -35,7 +35,8 @@ import { checkSharedLimit } from "../variables/mutations";
  * An id outside the organization or not an own row is refused outright: no
  * honest plan produces one. A copy that merely changed since the plan (its
  * project left or dropped out of the reach, its key or environments moved,
- * or it was edited) is, on the approval path (`approval`), kept as that
+ * or it was edited since the plan saw it) is, on the approval path
+ * (`approval`), kept as that
  * project's own value and audited, since project-wins already handles it.
  * On the direct path every copy must still be exactly what the plan saw
  * (`planned`: its last write then); anything else refuses the whole write,
@@ -85,7 +86,12 @@ export async function trashOwnCopies(
       !row.environments.every((env) =>
         args.shared.environments.includes(env)
       ) ||
-      (args.approval !== undefined && row.updatedAt > args.approval.filedAt);
+      (args.approval !== undefined &&
+        // The planned write time when the proposal recorded one (it is
+        // captured at the clash check, before filing); else filing time.
+        (args.planned?.has(id)
+          ? row.updatedAt !== args.planned.get(id)
+          : row.updatedAt > args.approval.filedAt));
     if (stale) {
       if (args.approval === undefined) {
         throw new ConvexError(
