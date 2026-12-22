@@ -304,10 +304,10 @@ function useLiveSharedRow(
 }
 
 /**
- * Which projects an edit of this row changes, remembered per row so opening
- * another one starts from its default: every project when the caller may
- * edit them all, else only this one. A row that reaches only this project
- * has no "other" projects, so every edit is for all of it.
+ * Which projects an edit of this row changes. The pick lasts while the
+ * drawer is open; every opening starts from the default: every project when
+ * the caller may edit them all, else only this one. A row that reaches only
+ * this project has no "other" projects, so every edit is for all of it.
  */
 function useEditScope(
   row: SharedRow | null
@@ -316,6 +316,7 @@ function useEditScope(
     id: string;
     scope: "all" | "this";
   } | null>(null);
+  if (!row && picked !== null) setPicked(null);
   const scope =
     !row || reachesOnlyOne(row)
       ? "all"

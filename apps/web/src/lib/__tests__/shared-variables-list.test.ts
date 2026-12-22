@@ -387,6 +387,10 @@ describe("pickedReach", () => {
     expect(pickedReach([A], [A, B], [A, C]).conflict).toBe(true);
   });
 
+  it("lets a pick through that already equals the moved live row", () => {
+    expect(pickedReach([A], [A, B], [A, B]).conflict).toBe(false);
+  });
+
   it("is no edit when the pick equals the opening reach", () => {
     expect(pickedReach([A], [A, B], [A]).edited).toBe(false);
   });

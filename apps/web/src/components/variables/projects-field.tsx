@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, type ReactNode } from "react";
+import { useId, type KeyboardEvent, type ReactNode } from "react";
 import type { Id } from "@convex/_generated/dataModel";
 import type { Clash, PickerProject } from "@/hooks";
 import type { ReachPicker } from "@/hooks/useSharedVariables";
@@ -184,10 +184,35 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void;
   label: string;
 }) {
+  const enabled = options.filter((option) => !option.disabled);
+  // Radio semantics: one Tab stop (the checked option, else the first
+  // enabled one) and the arrow keys move and select.
+  const tabStop = enabled.some((option) => option.value === value)
+    ? value
+    : enabled[0]?.value;
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step =
+      event.key === "ArrowRight" || event.key === "ArrowDown"
+        ? 1
+        : event.key === "ArrowLeft" || event.key === "ArrowUp"
+          ? -1
+          : 0;
+    if (step === 0 || enabled.length === 0) return;
+    event.preventDefault();
+    const at = enabled.findIndex((option) => option.value === value);
+    const next = enabled[(at + step + enabled.length) % enabled.length];
+    onChange(next.value);
+    event.currentTarget
+      .querySelector<HTMLButtonElement>(
+        `[data-value="${CSS.escape(next.value)}"]`
+      )
+      ?.focus();
+  };
   return (
     <div
       role="radiogroup"
       aria-label={label}
+      onKeyDown={handleKeyDown}
       className="inline-flex shrink-0 gap-1 rounded-lg p-1 bg-surface-raised"
     >
       {options.map((option) => (
@@ -196,7 +221,9 @@ export function Segmented<T extends string>({
           type="button"
           role="radio"
           aria-checked={value === option.value}
+          tabIndex={option.value === tabStop ? 0 : -1}
           disabled={option.disabled}
+          data-value={option.value}
           data-testid={option.testId}
           onClick={() => onChange(option.value)}
           className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${

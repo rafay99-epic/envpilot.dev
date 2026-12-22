@@ -41,6 +41,11 @@ export function BulkActionBar({
   // became shared, or left) is not a target; the count and delete skip it.
   const selected = [...selectedIds].filter((id) => selectableIds.has(id));
   const nothingLeft = selected.length === 0;
+  // Forget those ids too, so a row restored from trash later (same id) is
+  // not silently selected again.
+  useEffect(() => {
+    if (selected.length < selectedIds.size) selectAll(selected);
+  }, [selected, selectedIds.size, selectAll]);
   // The confirmation closes when its last target goes, instead of offering
   // to delete 0 variables.
   useEffect(() => {

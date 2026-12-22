@@ -84,8 +84,9 @@ export function toggleReach(
  * The reach a drawer works with. Until the user touches Projects it follows
  * the live row; once they do, it is their pick. `edited` says the pick
  * differs from what the drawer opened with, and `conflict` that the live
- * row also moved since then, so saving the pick would overwrite a change
- * the user never saw.
+ * row also moved since then to something else, so saving the pick would
+ * overwrite a change the user never saw. A pick equal to the live reach
+ * loses nothing.
  */
 export function pickedReach(
   opened: Reach,
@@ -97,7 +98,7 @@ export function pickedReach(
   return {
     reach: picked,
     edited,
-    conflict: edited && !sameReach(live, opened),
+    conflict: edited && !sameReach(live, opened) && !sameReach(picked, live),
   };
 }
 
