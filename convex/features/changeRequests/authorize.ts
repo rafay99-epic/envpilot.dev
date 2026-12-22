@@ -7,11 +7,15 @@ import {
   requireVariableAccess,
 } from "../../lib/authHelpers";
 import {
+  assertAcrossProjects,
   assertOrgAction,
   assertProjectAction,
+  assertProjectCapability,
   assertRowCapability,
   sharedEnvironmentScope,
 } from "../../lib/authz";
+import type { CapabilityKey } from "../../lib/capabilities";
+import { parseVariablePayload, payloadReach } from "./apply";
 import { touchedEnvironments } from "../../lib/protection";
 import {
   appliesToOf,
@@ -365,4 +369,60 @@ export async function requestEnvironmentScope(
       )
     )
   );
+}
+
+/**
+ * The real projects a request is about. An ordinary request: its own
+ * project. A request on the hidden shared holder: every live project the row
+ * reaches before and after (for a share, the project it comes from too).
+ * Lists, counts, review and approval decide on these, never on the holder,
+ * which nobody is assigned to.
+ */
+export async function requestProjects(
+  ctx: QueryCtx,
+  request: Pick<Doc<"changeRequests">, "targetId" | "payload" | "resourceType">,
+  project: Doc<"projects">
+): Promise<Doc<"projects">[]> {
+  if (!isSharedHolder(project)) return [project];
+  const id =
+    request.targetId !== undefined
+      ? ctx.db.normalizeId("environmentVariables", request.targetId)
+      : null;
+  const target = id ? await ctx.db.get(id) : null;
+  const proposed =
+    request.resourceType === "variable"
+      ? payloadReach(ctx, parseVariablePayload(request.payload).reach)
+      : undefined;
+  return projectsInReaches(
+    ctx.db,
+    project.organizationId,
+    requestReaches(target, project._id, proposed)
+  );
+}
+
+/**
+ * A capability on a request: on its own project for an ordinary one; for
+ * one on the shared holder, through ANY project it reaches for read and in
+ * EVERY project it reaches for anything else (approve, cancel), with the
+ * environment scope intersected across them. A holder request whose
+ * projects are all gone falls back to the holder check (owner class).
+ */
+export async function assertRequestCapability(
+  ctx: QueryCtx,
+  actorId: Id<"users">,
+  request: Pick<Doc<"changeRequests">, "targetId" | "payload" | "resourceType">,
+  project: Doc<"projects">,
+  capability: CapabilityKey
+) {
+  const projects = await requestProjects(ctx, request, project);
+  if (!isSharedHolder(project) || projects.length === 0) {
+    return assertProjectCapability(
+      ctx,
+      actorId,
+      project._id,
+      capability,
+      project
+    );
+  }
+  return assertAcrossProjects(ctx, actorId, projects, capability);
 }

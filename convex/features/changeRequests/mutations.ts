@@ -11,7 +11,6 @@ import { createAuditLog } from "../../lib/audit";
 import { rateLimiter } from "../../lib/rateLimits";
 import {
   assertProjectAction,
-  assertProjectCapability,
   bypassesAssignment,
   getRoleProfile,
   hasCapability,
@@ -32,6 +31,8 @@ import {
 } from "./apply";
 import { assertUnchangedSince } from "../variables/helpers";
 import {
+  assertRequestCapability,
+  requestProjects,
   assertCouldWriteDirectly,
   requestEnvironmentScope,
   requestReaches,
@@ -115,13 +116,15 @@ async function currentTargetVersion(
 }
 
 /**
- * Everyone who may apply a change request on this project: org members
- * holding project.protection.approve who either bypass assignment (owner
- * class) or are assigned to the project.
+ * Everyone who may apply a change request: org members holding
+ * project.protection.approve who either bypass assignment (owner class) or
+ * are assigned to every project the request is about (its own, or every
+ * project a shared row reaches; see requestProjects).
  */
 async function resolveApprovers(
   ctx: MutationCtx,
-  project: Doc<"projects">
+  project: Doc<"projects">,
+  request: Pick<Doc<"changeRequests">, "targetId" | "payload" | "resourceType">
 ): Promise<Array<{ email: string; name?: string }>> {
   // Bounded scans: this runs on every create and once per idle request in
   // the reminder sweep, so an unbounded org read would dominate both.
@@ -132,11 +135,14 @@ async function resolveApprovers(
     )
     .take(MAX_APPROVER_SCAN);
 
-  const assigned = await ctx.db
-    .query("projectMembers")
-    .withIndex("by_project", (q) => q.eq("projectId", project._id))
-    .take(MAX_APPROVER_SCAN);
-  const assignedUserIds = new Set(assigned.map((m) => m.userId.toString()));
+  const assignedPerProject: Set<string>[] = [];
+  for (const reached of await requestProjects(ctx, request, project)) {
+    const assigned = await ctx.db
+      .query("projectMembers")
+      .withIndex("by_project", (q) => q.eq("projectId", reached._id))
+      .take(MAX_APPROVER_SCAN);
+    assignedPerProject.push(new Set(assigned.map((m) => m.userId.toString())));
+  }
 
   const recipients: Array<{ email: string; name?: string }> = [];
   const seenEmails = new Set<string>();
@@ -155,7 +161,8 @@ async function resolveApprovers(
     if (!hasCapability(profile, "project.protection.approve")) continue;
     if (
       !bypassesAssignment(profile) &&
-      !assignedUserIds.has(member.userId.toString())
+      (assignedPerProject.length === 0 ||
+        !assignedPerProject.every((ids) => ids.has(member.userId.toString())))
     ) {
       continue;
     }
@@ -509,7 +516,11 @@ export async function fileChangeRequest(
     },
   });
 
-  const approvers = await resolveApprovers(ctx, project);
+  const approvers = await resolveApprovers(ctx, project, {
+    targetId: args.targetId,
+    payload,
+    resourceType: args.resourceType,
+  });
   if (approvers.length > 0) {
     await ctx.scheduler.runAfter(
       0,
@@ -582,11 +593,19 @@ export const review = mutation({
     if (!request) {
       throw new ConvexError("Change request not found");
     }
+    const project = await ctx.db.get(request.projectId);
+    if (!project) {
+      throw new ConvexError("Project not found");
+    }
 
-    const { environmentScope } = await assertProjectCapability(
+    // On its own project, or for a request on the shared holder in every
+    // project the row reaches before and after (never every project in the
+    // organization), with the environment scope intersected across them.
+    const { environmentScope } = await assertRequestCapability(
       ctx,
       actor._id,
-      request.projectId,
+      request,
+      project,
       "project.protection.approve"
     );
 
@@ -606,11 +625,6 @@ export const review = mutation({
     }
     if (request.requestedBy === actor._id) {
       throw new ConvexError("You cannot approve your own change request");
-    }
-
-    const project = await ctx.db.get(request.projectId);
-    if (!project) {
-      throw new ConvexError("Project not found");
     }
 
     const now = Date.now();
@@ -735,10 +749,15 @@ export const cancel = mutation({
       throw new ConvexError("Change request not found");
     }
     if (request.requestedBy !== actor._id) {
-      await assertProjectCapability(
+      const project = await ctx.db.get(request.projectId);
+      if (!project) {
+        throw new ConvexError("Project not found");
+      }
+      await assertRequestCapability(
         ctx,
         actor._id,
-        request.projectId,
+        request,
+        project,
         "project.protection.approve"
       );
     }
@@ -911,7 +930,7 @@ export const sendIdleReminders = internalMutation({
       const project = await ctx.db.get(request.projectId);
       if (!project || project.deletedAt) continue;
 
-      const approvers = await resolveApprovers(ctx, project);
+      const approvers = await resolveApprovers(ctx, project, request);
       if (approvers.length > 0) {
         await ctx.scheduler.runAfter(
           0,
