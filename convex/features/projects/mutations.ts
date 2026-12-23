@@ -120,7 +120,7 @@ export async function createProjectCore(
 ): Promise<Id<"projects">> {
   {
     const slug = args.slug ?? slugFromName(args.name);
-    if (!slug) {
+    if (!slug && args.slug === undefined) {
       throw new ConvexError(
         "Choose a slug: the name has no letters or digits to make one from."
       );

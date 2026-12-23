@@ -169,7 +169,7 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     category: "Get Started",
     description: "Create a project and link this directory to it.",
     argv: ["projects", "create"],
-    args: "<name> [--organization <id-or-slug>] [--slug <slug>] [--no-link] [--json]",
+    args: "<name> [--organization <id-or-slug>] [--slug <slug>] [--description <text>] [--env <environment>] [--no-link] [--json]",
     examples: [
       ["projects", "create", "My App"],
       ["projects", "create", "My App", "--organization", "acme", "--json"],

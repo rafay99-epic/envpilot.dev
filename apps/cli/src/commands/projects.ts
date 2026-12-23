@@ -155,17 +155,15 @@ async function createProject(
   // The project exists from here on, so a link that fails is reported next to
   // it: failing the whole command would send the caller back to create it again.
   let link: LinkResult = "skipped";
+  let linkError: string | undefined;
   try {
     if (options.link)
       link = linkDirectory(project, organization, environment.data);
   } catch (err) {
     link = "failed";
-    if (!options.json) {
-      warning(
-        `Could not link this directory: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
+    linkError = err instanceof Error ? err.message : String(err);
   }
+  const linkCommand = `envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug}`;
 
   if (options.json) {
     console.log(
@@ -174,7 +172,8 @@ async function createProject(
         name: project.name,
         slug: project.slug,
         organization: organization.slug,
-        linked: link === "linked",
+        link,
+        ...(linkError ? { linkError, linkCommand } : {}),
       })
     );
     return;
@@ -188,14 +187,13 @@ async function createProject(
       `  ${chalk.cyan("envpilot push")}     Upload your local .env to it`
     );
   } else if (link !== "skipped") {
-    if (link === "kept") {
+    if (linkError) warning(`Could not link this directory: ${linkError}`);
+    else {
       info(
         "This directory is already linked to another project, so its link is unchanged."
       );
     }
-    console.log(
-      `  ${chalk.cyan(`envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug}`)}  Link this one`
-    );
+    console.log(`  ${chalk.cyan(linkCommand)}  Link this one`);
   }
 }
 
