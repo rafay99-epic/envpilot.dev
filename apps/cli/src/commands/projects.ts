@@ -100,11 +100,7 @@ function linkDirectory(
   environment: Environment
 ): LinkResult {
   if (hasProjectConfig()) return "kept";
-  // The link goes last, so an error here always means there is none.
   ensureEnvInGitignore();
-  setActiveOrganizationId(organization._id);
-  setActiveProjectId(project._id);
-  setUnifiedRole(orgUnifiedRole(organization));
   writeProjectConfigV2({
     version: 1,
     activeProjectId: project._id,
@@ -118,6 +114,15 @@ function linkDirectory(
       },
     ],
   });
+  // Linked from here on. The active project is only a default for commands run
+  // elsewhere, so failing to save it does not undo the link.
+  try {
+    setActiveOrganizationId(organization._id);
+    setActiveProjectId(project._id);
+    setUnifiedRole(orgUnifiedRole(organization));
+  } catch {
+    // `envpilot switch` sets it again.
+  }
   return "linked";
 }
 
