@@ -1,0 +1,61 @@
+---
+title: Git worktrees
+description: Every new worktree of a linked repo gets its secrets by itself, so agents and parallel branches just run.
+icon: terminal
+---
+
+# Git worktrees
+
+A worktree is a second folder of the same repo, on its own branch. Tools that run several agents at once create one per task.
+
+Git does not copy ignored files into a new worktree, so `.envpilot` and `.env.local` would both be missing. Envpilot fills that gap.
+
+## Set it up
+
+Link the repo once, in your main folder:
+
+```bash
+envpilot init
+```
+
+Linked it with an older version? Run this once, in the main folder:
+
+```bash
+envpilot doctor --fix
+```
+
+That is all. From then on:
+
+```bash
+git worktree add ../my-feature -b my-feature
+# envpilot: .env.local is ready (12 variables from My App).
+```
+
+## What happens
+
+`init` adds a small block to the repo's `post-checkout` git hook. When git fills a new worktree, the hook downloads the secrets of every linked project into it.
+
+- **Production is never downloaded by itself.** Run `envpilot pull -e production` when you need it.
+- An env file that already exists is left alone, and one that git does not ignore is not written.
+- Links such as `apps/web/.env.local` pointing at the root file are recreated.
+- It never blocks git. Offline or signed out, it prints one line and gives up after 10 seconds at most. Run `envpilot pull` in the worktree later.
+- Switching branches does nothing.
+
+## Every command works in a worktree
+
+A worktree without its own `.envpilot` uses the one in your main folder, so `pull`, `push` and `run` work there without setup, even in worktrees you made before.
+
+Changing the link inside a worktree, with `switch` or `init`, saves a copy in that worktree only. `unlink` has to be run in the main folder.
+
+## Hooks you commit
+
+If your hooks live in a committed folder (Husky, for example) or one shared by several repos, Envpilot does not edit it. `envpilot doctor` shows the line to add to your `post-checkout` hook:
+
+```bash
+envpilot hook post-checkout "$@" || true
+```
+
+## Limits
+
+- Packages are not installed. Run `bun install`, or your own setup script.
+- The file is a snapshot. When a secret changes, run `envpilot pull` again, or start your app with [`envpilot run`](/cli/run).

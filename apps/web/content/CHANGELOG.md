@@ -15,6 +15,20 @@
 
 <!-- entry -->
 ---
+title: New git worktrees get their secrets by themselves
+version: v1.25.0
+date: 2026-12-23
+types: [feature]
+---
+
+CLI 1.25.0. If you run several agents or branches at once, each in its own worktree, you no longer set up secrets in every folder.
+
+- Link the repo once with `envpilot init`. Every new worktree then starts with its `.env.local` in place. For a repo you linked before, run `envpilot doctor --fix` once.
+- `pull`, `push` and `run` now work in any worktree, using the link in your main folder.
+- Production secrets are never downloaded by themselves.
+
+<!-- entry -->
+---
 title: Share one variable across projects from the Add drawer
 version: v1.73.0
 date: 2026-12-21

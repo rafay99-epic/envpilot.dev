@@ -79,6 +79,7 @@ export const SECTIONS: DocSection[] = [
       "overview",
       "auth",
       "link",
+      "worktrees",
       "pull-push",
       "run",
       "secrets",

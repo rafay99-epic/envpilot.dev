@@ -32,6 +32,10 @@ import {
   getTrackedEnvFiles,
 } from "../lib/project-config.js";
 import { getEnvPathForEnvironment } from "../lib/env-file.js";
+import {
+  installWorktreeHook,
+  WORKTREE_HOOK_LINE,
+} from "../lib/commit-guard.js";
 import { notAuthenticated, handleError } from "../lib/errors.js";
 import type {
   Organization,
@@ -121,6 +125,7 @@ export const initCommand = new Command("init")
 
       ensureEnvInGitignore();
       warnTrackedFiles();
+      setUpWorktrees();
 
       console.log();
       success("Project initialized!");
@@ -371,6 +376,25 @@ export async function selectOrgProjectEnv(options: {
 function backfillNames(config: ProjectConfigV2): ProjectConfigV2 {
   // No-op if all names are already filled
   return config;
+}
+
+/** Give future git worktrees of this repo their secrets. */
+export function setUpWorktrees(): void {
+  try {
+    const hook = installWorktreeHook();
+    if (hook.state === "installed") {
+      info(
+        "New git worktrees of this repo will get these secrets by themselves."
+      );
+    } else if (hook.state === "manual") {
+      info(
+        `To give new git worktrees their secrets, add this line to ${hook.hookPath}:`
+      );
+      console.log(`  ${chalk.cyan(WORKTREE_HOOK_LINE)}`);
+    }
+  } catch {
+    // A convenience: `envpilot doctor` reports it if it is missing.
+  }
 }
 
 function warnTrackedFiles(): void {

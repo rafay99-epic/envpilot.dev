@@ -71,7 +71,7 @@ type CliVariablesMeta = VariablesMeta & {
  * the cross-org bug where an owner-in-org-A value made a read-only developer's
  * file writable.
  */
-function accessFromMeta(
+export function accessFromMeta(
   meta: CliVariablesMeta | undefined,
   variables: Variable[]
 ): ProjectAccess {

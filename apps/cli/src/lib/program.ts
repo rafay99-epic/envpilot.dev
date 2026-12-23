@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { hookCommand } from "../commands/hook.js";
 import { CLI_VERSION } from "./cli-version.js";
 import { getCommandCatalog } from "./command-catalog.js";
 import { enforceVersion } from "./version-check.js";
@@ -21,6 +22,9 @@ export function createProgram(): Command {
       program.addCommand(command.createCommand());
     }
   }
+
+  // Called by the git hooks we install, not by people.
+  program.addCommand(hookCommand, { hidden: true });
 
   // Enforce the version policy BEFORE any command runs (parseAsync awaits this).
   // Below the server's minimum supported version → hard-block and exit, since

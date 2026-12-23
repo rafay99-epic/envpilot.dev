@@ -34,7 +34,7 @@ import {
   type ProjectAccess,
 } from "../lib/roles.js";
 import { performLogin } from "../lib/auth-flow.js";
-import { selectOrgProjectEnv } from "./init.js";
+import { selectOrgProjectEnv, setUpWorktrees } from "./init.js";
 import { installCommitGuard } from "../lib/commit-guard.js";
 import { handleError } from "../lib/errors.js";
 import type {
@@ -195,6 +195,7 @@ export const syncCommand = new Command("sync")
 
         setActiveOrganizationId(organizationId);
         setActiveProjectId(projectId);
+        setUpWorktrees();
       }
 
       // ── Step 4: Pull variables ─────────────────────────────────────

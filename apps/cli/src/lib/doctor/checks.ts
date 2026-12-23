@@ -25,6 +25,7 @@ import {
 import {
   addToGitignore,
   ensureEnvInGitignore,
+  findLocalConfigDir,
   findProjectConfigDir,
   getActiveProject,
   getTrackedEnvFiles,
@@ -32,6 +33,11 @@ import {
   readProjectConfigV2,
   resolveProject,
 } from "../project-config.js";
+import {
+  installWorktreeHook,
+  WORKTREE_HOOK_LINE,
+  worktreeHookState,
+} from "../commit-guard.js";
 import { sanitizeConvexError } from "../errors.js";
 import type { ProjectEntry } from "../../types/index.js";
 import { ENVIRONMENTS, resolveEnvironment } from "../validators.js";
@@ -444,6 +450,13 @@ function linkGroup(
       detail: `No .envpilot at or above ${ctx.cwd}`,
       fix: "envpilot init",
     });
+  } else if (!findLocalConfigDir(ctx.cwd)) {
+    results.push({
+      id: "link.config",
+      label: ".envpilot found",
+      status: "pass",
+      detail: `${join(ctx.configDir, ".envpilot")} (main checkout of this worktree)`,
+    });
   } else {
     const up = relative(ctx.configDir, ctx.cwd);
     const depth = up === "" ? 0 : up.split(sep).length;
@@ -458,6 +471,7 @@ function linkGroup(
   results.push(projectCheck(ctx, probe));
   results.push(environmentCheck(ctx));
   results.push(envpilotIgnoredCheck(ctx.configDir, options, fixesApplied));
+  results.push(worktreeHookCheck(ctx.configDir, options, fixesApplied));
 
   return { title: "Link", results };
 }
@@ -558,6 +572,46 @@ function envpilotIgnoredCheck(
     label,
     status: "warn",
     detail: ".envpilot records project and org ids and should stay out of git",
+    fix: "envpilot doctor --fix",
+  };
+}
+
+function worktreeHookCheck(
+  configDir: string | null,
+  options: DoctorOptions,
+  fixesApplied: string[]
+): CheckResult {
+  const id = "link.worktrees";
+  const label = "New git worktrees get secrets";
+  if (!configDir) return skip(id, label, "no .envpilot");
+  const before = worktreeHookState(configDir);
+  if (before.state === "no-repo") {
+    return skip(id, label, "not a git repository");
+  }
+  if (before.state === "manual") {
+    return {
+      id,
+      label,
+      status: "warn",
+      detail: `${before.hookPath} is shared or committed, so Envpilot does not edit it`,
+      fix: `add this line to it: ${WORKTREE_HOOK_LINE}`,
+    };
+  }
+  if (options.fix) {
+    const after = installWorktreeHook(configDir);
+    if (after.state === "installed") {
+      if (before.state === "missing") {
+        fixesApplied.push(`added the worktree hook to ${after.hookPath}`);
+      }
+      return { id, label, status: "pass" };
+    }
+  }
+  if (before.state === "installed") return { id, label, status: "pass" };
+  return {
+    id,
+    label,
+    status: "warn",
+    detail: "each new worktree of this repo starts without its env file",
     fix: "envpilot doctor --fix",
   };
 }

@@ -8,7 +8,13 @@ import {
 } from "node:fs";
 import { execSync } from "node:child_process";
 import { homedir } from "node:os";
-import { join, dirname, parse as parsePath } from "node:path";
+import {
+  join,
+  dirname,
+  parse as parsePath,
+  relative,
+  resolve,
+} from "node:path";
 import {
   projectConfigSchema,
   projectConfigV2Schema,
@@ -16,6 +22,7 @@ import {
   type ProjectConfigV2,
   type ProjectEntry,
 } from "../types/index.js";
+import { findRepoRoot, mainCheckoutOf } from "./worktree.js";
 
 // Project config file name
 const CONFIG_FILE_NAME = ".envpilot";
@@ -55,6 +62,37 @@ function atomicWriteFileSync(filePath: string, content: string): void {
  *
  * Returns the DIRECTORY holding the config, or null when there is none.
  */
+export function findProjectConfigDir(
+  directory: string = process.cwd()
+): string | null {
+  return findLocalConfigDir(directory) ?? findMainCheckoutConfigDir(directory);
+}
+
+/**
+ * The link of the main checkout, for a git worktree that has none of its own.
+ * `.envpilot` is gitignored, so git never puts it in a new worktree. Reads
+ * only: commands that change a link write a copy in the worktree instead (see
+ * `writableConfigPath`), so one worktree never re-links the others.
+ */
+export function findMainCheckoutConfigDir(
+  directory: string = process.cwd()
+): string | null {
+  const worktreeRoot = findRepoRoot(directory);
+  const mainRoot = worktreeRoot && mainCheckoutOf(worktreeRoot);
+  if (!worktreeRoot || !mainRoot) return null;
+  // The same place in the main checkout, so apps/web finds apps/web's link.
+  return walkUpToRepoRoot(
+    join(mainRoot, relative(worktreeRoot, resolve(directory)))
+  );
+}
+
+/** The nearest `.envpilot` inside this checkout. */
+export function findLocalConfigDir(
+  directory: string = process.cwd()
+): string | null {
+  return walkUpToRepoRoot(directory);
+}
+
 function isConfigFile(path: string): boolean {
   // Must be a FILE. The VS Code extension keeps its session state in a
   // DIRECTORY called ~/.envpilot, and an existsSync check happily matches it,
@@ -62,9 +100,7 @@ function isConfigFile(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
-export function findProjectConfigDir(
-  directory: string = process.cwd()
-): string | null {
+function walkUpToRepoRoot(directory: string): string | null {
   const { root } = parsePath(directory);
   const home = homedir();
   let current = directory;
@@ -93,8 +129,17 @@ export function getProjectConfigPath(
   return join(findProjectConfigDir(directory) ?? directory, CONFIG_FILE_NAME);
 }
 
+/** Where a change to the link is saved: always inside this checkout. */
+function writableConfigPath(directory: string): string {
+  const dir =
+    findLocalConfigDir(directory) ??
+    (findMainCheckoutConfigDir(directory) ? findRepoRoot(directory) : null) ??
+    directory;
+  return join(dir, CONFIG_FILE_NAME);
+}
+
 /**
- * Check if a project config file exists at or above `directory`.
+ * Check if a project config file applies to `directory`.
  */
 export function hasProjectConfig(directory: string = process.cwd()): boolean {
   return findProjectConfigDir(directory) !== null;
@@ -172,7 +217,7 @@ export function writeProjectConfigV2(
   config: ProjectConfigV2,
   directory: string = process.cwd()
 ): void {
-  const configPath = getProjectConfigPath(directory);
+  const configPath = writableConfigPath(directory);
   atomicWriteFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
 }
 
@@ -326,13 +371,14 @@ export function updateProjectConfig(
 }
 
 /**
- * Delete the project config file
+ * Delete this checkout's project config file, never the main checkout's.
  */
 export function deleteProjectConfig(
   directory: string = process.cwd()
 ): boolean {
-  const configPath = getProjectConfigPath(directory);
-  if (!existsSync(configPath)) return false;
+  const configDir = findLocalConfigDir(directory);
+  if (!configDir) return false;
+  const configPath = join(configDir, CONFIG_FILE_NAME);
   unlinkSync(configPath);
   return true;
 }

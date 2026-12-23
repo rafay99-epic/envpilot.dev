@@ -35,6 +35,8 @@ Run `envpilot man <command>` for the same information offline.
 | `envpilot requests`           | Browse      | List variable requests, or approve/reject/cancel them without leaving the terminal.                                                                |
 | `envpilot secrets`            | Sync        | Change one secret without pull/edit/push. Two-step by default: key first, value prompted MASKED (never in shell history). Aliases: `envpilot var`. |
 | `envpilot run`                | Sync        | Inject project secrets into a child process without writing a .env file (envpilot run -- bun dev).                                                 |
+| `envpilot doctor`             | Get Started | Check that this machine, this repo and this project can actually deliver secrets to your app, and name the broken link when they cannot.           |
+| `envpilot export`             | Sync        | Print secrets for eval or redirection (eval "$(envpilot export)").                                                                                 |
 | `envpilot list`               | Browse      | List organizations, projects, variables, or linked projects from the terminal.                                                                     |
 | `envpilot list organizations` | Browse      | List organizations available to the current user. Aliases: `envpilot list orgs`.                                                                   |
 | `envpilot list projects`      | Browse      | Browse projects in the active organization.                                                                                                        |
@@ -219,21 +221,62 @@ envpilot secrets rm OLD_FLAG --env staging --yes
 
 Inject project secrets into a child process without writing a .env file (envpilot run -- bun dev).
 
-**Arguments** — `[--env <environment>] [--project <name-or-id>] [--keep-existing] [--print] -- <command> [args...]`
+**Arguments** — `[--env <environment>] [--project <name-or-id>] [--require <keys>] [--preserve-env <keys>] [--no-heal] [--mount <path>] [--print] -- <command> [args...]`
 
 ```bash
 envpilot run -- bun dev
 envpilot run --env production -- node server.js
 envpilot run --project api -- pnpm test
 envpilot run --print
-envpilot run --keep-existing -- bun dev
+envpilot run --require DATABASE_URL,API_KEY -- bun dev
+envpilot run --preserve-env PORT,DEBUG -- bun dev
+envpilot run --mount .env -- docker compose up
 ```
 
 - Use `--` to separate envpilot flags from the command to execute.
-- Secrets override existing shell vars by default; pass --keep-existing to flip.
-- On Windows, the command is run through the shell so .cmd / .bat files resolve.
-- Signals (SIGINT, SIGTERM, SIGHUP, SIGQUIT) are forwarded to the child process.
+- Refuses to start when a variable failed to decrypt, the server capped its read, or a --require key is missing. Pass --allow-partial to override.
+- Secrets override existing shell vars by default; --preserve-env \<keys> pins individual keys to your shell value.
+- A NODE_OPTIONS shim re-delivers secrets to Node children, so wrappers that filter the environment (Turborepo strict mode, for one) cannot silently drop them. Disable with --no-heal.
+- The command is spawned WITHOUT a shell so arguments pass through verbatim; cross-spawn resolves .cmd/.exe on Windows. Pass --shell to opt into shell semantics.
+- SIGTERM and SIGHUP are forwarded to the child. SIGINT and SIGQUIT are not, because the terminal already delivers them to the whole foreground process group.
 - Use --print to inspect what would be injected without executing anything.
+
+### `envpilot doctor`
+
+Check that this machine, this repo and this project can actually deliver secrets to your app, and name the broken link when they cannot.
+
+**Arguments** — `[--project <name-or-id>] [--env <environment>] [--json] [--fix]`
+
+```bash
+envpilot doctor
+envpilot doctor --env production
+envpilot doctor --json
+envpilot doctor --fix
+```
+
+- Checks identity, project link, server reachability, the resolved secret set, delivery, and hygiene.
+- The delivery group statically scans turbo.json, docker-compose.yml, package.json scripts and Procfile for wrappers that filter the environment. That is the only way to catch a wrapper nested several levels below the command you typed.
+- Runs the delivery and hygiene groups even when signed out, so it is useful before login.
+- Exits 1 when any check fails, so it works as a CI gate. --json emits the same tree as structured data.
+- --fix only applies repairs to files the CLI owns (.gitignore, the run cache). It never edits turbo.json, docker-compose.yml or package.json.
+- Never prints secret values, only key names and counts.
+
+### `envpilot export`
+
+Print secrets for eval or redirection (eval "$(envpilot export)").
+
+**Arguments** — `[--env <environment>] [--project <name-or-id>] [--format <format>]`
+
+```bash
+envpilot export
+envpilot export --format env
+envpilot export --env production --format json
+```
+
+- eval "$(envpilot export)" loads secrets into your CURRENT shell, which survives every wrapper because your shell is the process holding them.
+- Secrets then live in your shell for the whole session and are inherited by everything you start from it. Right for CI and one-off shells, wrong as a daily default; prefer `envpilot run`.
+- stdout carries only the payload. Warnings go to stderr so eval stays clean.
+- Refuses to emit an incomplete set unless --allow-partial is passed.
 
 ### `envpilot list`
 

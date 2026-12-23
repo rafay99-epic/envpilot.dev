@@ -5,10 +5,11 @@ import {
   mkdirSync,
   chmodSync,
   unlinkSync,
+  realpathSync,
   renameSync,
   statSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { execSync } from "node:child_process";
 
 /**
@@ -132,6 +133,40 @@ function getHooksDir(repoRoot: string): string {
 }
 
 /**
+ * Put our marked block in a hook file, keeping whatever else is there. Running
+ * it again replaces the block instead of adding a second one.
+ */
+function upsertHookBlock(
+  hookPath: string,
+  { start, end, block }: { start: string; end: string; block: string }
+): "installed" | "updated" {
+  mkdirSync(dirname(hookPath), { recursive: true });
+  let existing = "";
+  try {
+    existing = readFileSync(hookPath, "utf-8");
+  } catch {
+    // File doesn't exist
+  }
+
+  const startIdx = existing.indexOf(start);
+  const endIdx = existing.indexOf(end);
+  if (startIdx !== -1 && endIdx !== -1) {
+    const updated =
+      existing.substring(0, startIdx) +
+      block +
+      existing.substring(endIdx + end.length);
+    atomicWriteFileSync(hookPath, updated, 0o755);
+    return "updated";
+  }
+
+  const content = existing.trim()
+    ? existing.trimEnd() + "\n\n" + block + "\n"
+    : "#!/bin/sh\n\n" + block + "\n";
+  atomicWriteFileSync(hookPath, content, 0o755);
+  return "installed";
+}
+
+/**
  * Install the Envpilot pre-commit guard hook.
  */
 export function installCommitGuard(repoRoot?: string): {
@@ -149,53 +184,16 @@ export function installCommitGuard(repoRoot?: string): {
   }
 
   try {
-    const hooksDir = getHooksDir(root);
-    const hookPath = join(hooksDir, "pre-commit");
-
-    // Ensure hooks directory exists
-    mkdirSync(hooksDir, { recursive: true });
-
-    let existingContent = "";
-    try {
-      existingContent = readFileSync(hookPath, "utf-8");
-    } catch {
-      // File doesn't exist
-    }
-
-    // Check if our guard is already installed
-    if (existingContent.includes(HOOK_START_MARKER)) {
-      // Update existing guard block
-      const startIdx = existingContent.indexOf(HOOK_START_MARKER);
-      const endIdx =
-        existingContent.indexOf(HOOK_END_MARKER) + HOOK_END_MARKER.length;
-      const updated =
-        existingContent.substring(0, startIdx) +
-        HOOK_BLOCK +
-        existingContent.substring(endIdx);
-      atomicWriteFileSync(hookPath, updated, 0o755);
-      return {
-        installed: true,
-        hookPath,
-        message: "Pre-commit hook updated",
-      };
-    }
-
-    // Install new hook
-    let newContent: string;
-    if (existingContent.trim()) {
-      // Append to existing hook
-      newContent = existingContent.trimEnd() + "\n\n" + HOOK_BLOCK + "\n";
-    } else {
-      // Create new hook
-      newContent = "#!/bin/sh\n\n" + HOOK_BLOCK + "\n";
-    }
-
-    atomicWriteFileSync(hookPath, newContent, 0o755);
-
+    const hookPath = join(getHooksDir(root), "pre-commit");
+    const change = upsertHookBlock(hookPath, {
+      start: HOOK_START_MARKER,
+      end: HOOK_END_MARKER,
+      block: HOOK_BLOCK,
+    });
     return {
       installed: true,
       hookPath,
-      message: "Pre-commit hook installed",
+      message: `Pre-commit hook ${change}`,
     };
   } catch (err) {
     return {
@@ -204,4 +202,80 @@ export function installCommitGuard(repoRoot?: string): {
       message: `Failed to install hook: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
+}
+
+// ── Worktree hook ───────────────────────────────────────────────────────────
+
+const WORKTREE_START_MARKER = "# ENVPILOT_WORKTREE_START";
+const WORKTREE_END_MARKER = "# ENVPILOT_WORKTREE_END";
+
+/** The line for a hook file we must not edit ourselves. */
+export const WORKTREE_HOOK_LINE = 'envpilot hook post-checkout "$@" || true';
+
+const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+
+/**
+ * Apps opened from the Dock hand git a PATH with neither node nor envpilot, so
+ * the block carries both full paths. PATH is the fallback, for when an upgrade
+ * has moved them.
+ */
+function worktreeBlock(node: string, cli: string): string {
+  return `${WORKTREE_START_MARKER} - Do not remove. Installed by Envpilot CLI.
+# Downloads secrets into a new git worktree. Never blocks the checkout.
+if [ "$3" = "1" ]; then
+  case "$1" in
+    *[!0]*) ;;
+    *)
+      if [ -x ${shellQuote(node)} ] && [ -f ${shellQuote(cli)} ]; then
+        ${shellQuote(node)} ${shellQuote(cli)} hook post-checkout "$@" || true
+      elif command -v envpilot >/dev/null 2>&1; then
+        ${WORKTREE_HOOK_LINE}
+      fi
+      ;;
+  esac
+fi
+${WORKTREE_END_MARKER}`;
+}
+
+export type WorktreeHookState =
+  | { state: "installed" | "missing"; hookPath: string }
+  /** The hooks folder is committed or shared with other repos: not ours. */
+  | { state: "manual"; hookPath: string }
+  | { state: "no-repo" };
+
+/** Whether new worktrees of this repo get their secrets. */
+export function worktreeHookState(directory?: string): WorktreeHookState {
+  const root = findGitRoot(directory);
+  if (!root) return { state: "no-repo" };
+  const hooksDir = getHooksDir(root);
+  const hookPath = join(hooksDir, "post-checkout");
+  let content = "";
+  try {
+    content = readFileSync(hookPath, "utf-8");
+  } catch {
+    // Not there yet
+  }
+  if (
+    content.includes(WORKTREE_START_MARKER) ||
+    content.includes("envpilot hook post-checkout")
+  ) {
+    return { state: "installed", hookPath };
+  }
+  const ours = !relative(resolveGitDir(root), hooksDir).startsWith("..");
+  const isShell = !content.startsWith("#!") || /^#!.*sh\b/.test(content);
+  return { state: ours && isShell ? "missing" : "manual", hookPath };
+}
+
+/** Install or refresh the worktree hook, unless the hooks folder is not ours. */
+export function installWorktreeHook(directory?: string): WorktreeHookState {
+  const current = worktreeHookState(directory);
+  if (current.state === "no-repo" || current.state === "manual") return current;
+  const cli = process.argv[1];
+  if (!cli) return current;
+  upsertHookBlock(current.hookPath, {
+    start: WORKTREE_START_MARKER,
+    end: WORKTREE_END_MARKER,
+    block: worktreeBlock(process.execPath, realpathSync(cli)),
+  });
+  return { state: "installed", hookPath: current.hookPath };
 }
