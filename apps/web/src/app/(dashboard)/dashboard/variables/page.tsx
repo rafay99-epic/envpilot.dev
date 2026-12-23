@@ -83,7 +83,12 @@ export default function VariablesPage() {
   const tags = showTags ? allTags : [];
   const tagsById = new Map(tags.map((tag) => [tag._id, tag]));
 
-  const [filters, setFilters] = useState(NO_FILTERS);
+  const [picked, setFilters] = useState(NO_FILTERS);
+  const filteredProject = projects.find(
+    (project) => project._id === picked.projectId
+  );
+  // A picked project that was deleted meanwhile no longer filters anything.
+  const filters = filteredProject ? picked : { ...picked, projectId: "all" };
   const [action, setAction] = useState<OrgVariableAction | null>(null);
   const [isChoosing, setIsChoosing] = useState(false);
   const [addingTo, setAddingTo] = useState<Id<"projects"> | null>(null);
@@ -100,9 +105,6 @@ export default function VariablesPage() {
   const environments = [
     ...new Set(variables.flatMap((variable) => variable.environments)),
   ].sort();
-  const filteredProject = projects.find(
-    (project) => project._id === filters.projectId
-  );
   const createIn = projects.find((project) => project._id === addingTo);
 
   const startAdding = () => {

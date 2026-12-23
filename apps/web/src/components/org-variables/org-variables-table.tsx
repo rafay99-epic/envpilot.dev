@@ -121,10 +121,12 @@ function VariableRow({
 }) {
   const [isValueVisible, setIsValueVisible] = useState(false);
   const [copied, setCopied] = useState(false);
+  // An empty value is a value: only null means not revealed yet.
+  const isShown = isValueVisible && revealedValue !== null;
   const timeZone = useTimeZone();
 
   const handleToggleReveal = () => {
-    if (!revealedValue && !isRevealing) {
+    if (revealedValue === null && !isRevealing) {
       onReveal();
       setIsValueVisible(true);
     } else {
@@ -133,7 +135,7 @@ function VariableRow({
   };
 
   const handleCopy = async () => {
-    if (!revealedValue) return;
+    if (revealedValue === null) return;
     try {
       await navigator.clipboard.writeText(`${variable.key}=${revealedValue}`);
       setCopied(true);
@@ -163,10 +165,10 @@ function VariableRow({
             {variable.description}
           </p>
         )}
-        {isValueVisible && revealedValue && (
+        {isShown && (
           <div className="mt-1 rounded bg-surface-raised px-2 py-1">
             <code className="break-all font-mono text-xs text-accent">
-              {revealedValue}
+              {revealedValue || "(empty)"}
             </code>
           </div>
         )}
@@ -186,16 +188,12 @@ function VariableRow({
             onClick={handleToggleReveal}
             disabled={isRevealing}
             className="rounded-lg p-1.5 text-ink-subtle hover:bg-surface-hover hover:text-accent disabled:opacity-50"
-            aria-label={
-              isValueVisible && revealedValue ? "Hide value" : "Reveal value"
-            }
-            title={
-              isValueVisible && revealedValue ? "Hide value" : "Reveal value"
-            }
+            aria-label={isShown ? "Hide value" : "Reveal value"}
+            title={isShown ? "Hide value" : "Reveal value"}
           >
             {isRevealing ? (
               <Loader2 className="h-4 w-4 animate-spin" />
-            ) : isValueVisible && revealedValue ? (
+            ) : isShown ? (
               <EyeOff className="h-4 w-4" />
             ) : (
               <Eye className="h-4 w-4" />
@@ -203,7 +201,7 @@ function VariableRow({
           </button>
           <button
             onClick={handleCopy}
-            disabled={!revealedValue}
+            disabled={revealedValue === null}
             className="rounded-lg p-1.5 text-ink-subtle hover:bg-surface-hover hover:text-accent disabled:opacity-30"
             aria-label="Copy key=value"
             title={copied ? "Copied!" : "Copy key=value"}
