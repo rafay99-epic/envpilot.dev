@@ -41,13 +41,14 @@ export function BulkActionBar({
 
   const bulkDelete = useBulkDeleteVariables();
   // A selected row that is no longer one of this project's own rows (it
-  // became shared, or left) is not a target; the count and delete skip it.
-  const selected = listLoading
-    ? [...selectedIds]
-    : [...selectedIds].filter((id) => selectableIds.has(id));
+  // became shared, or left, or belongs to the project just navigated away
+  // from) is not a target; the count and delete skip it. While the rows
+  // load, nothing is checked yet, so nothing is a target.
+  const selected = [...selectedIds].filter((id) => selectableIds.has(id));
   const nothingLeft = selected.length === 0;
   // Forget those ids too, so a row restored from trash later (same id) is
-  // not silently selected again.
+  // not silently selected again. Not while loading: an empty list that is
+  // only loading must not wipe the selection.
   useEffect(() => {
     if (listLoading) return;
     const kept = [...selectedIds].filter((id) => selectableIds.has(id));
