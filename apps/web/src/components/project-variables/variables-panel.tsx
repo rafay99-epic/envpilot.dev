@@ -112,11 +112,9 @@ export function VariablesPanel({
     ? ((searchData?.results ?? []) as Variable[])
     : variables;
   // Bulk targets are the own rows on screen now: search results while a
-  // search is active, else the loaded pages. Unknown while they load, so a
-  // selection is not dropped for an empty list that is only loading.
-  const selectableIds = (isSearching ? isSearchLoading : isLoadingVariables)
-    ? undefined
-    : ownRowIds(baseVariables);
+  // search is active, else the loaded pages.
+  const selectableIds = ownRowIds(baseVariables);
+  const listLoading = isSearching ? isSearchLoading : isLoadingVariables;
   const { merged, sharedLoading } = useWithSharedRows(
     convexUserId ? projectId : undefined,
     baseVariables,
@@ -130,8 +128,7 @@ export function VariablesPanel({
   // The Shared and Own value filters read forProject; until it lands an
   // empty result would look like the project has none.
   const showListLoading =
-    (isSearching ? isSearchLoading : isLoadingVariables) ||
-    (sharingFilter !== null && sharedLoading);
+    listLoading || (sharingFilter !== null && sharedLoading);
 
   return (
     <>
@@ -186,6 +183,7 @@ export function VariablesPanel({
         projectId={projectId}
         organizationId={organizationId}
         selectableIds={selectableIds}
+        listLoading={listLoading}
         // Bulk actions act on this project's own rows only.
         visibleVariableIds={filteredVariables.flatMap((v) =>
           v.shared ? [] : [v._id]

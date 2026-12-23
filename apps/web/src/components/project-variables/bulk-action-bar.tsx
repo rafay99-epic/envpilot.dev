@@ -17,15 +17,15 @@ export function BulkActionBar({
   organizationId,
   visibleVariableIds,
   selectableIds,
+  listLoading,
 }: {
   projectId: Id<"projects"> | undefined;
   organizationId: Id<"organizations"> | undefined;
   visibleVariableIds: string[];
-  /**
-   * This project's own rows the page knows of; nothing else is a target.
-   * Undefined while the list loads: the selection is kept as it is.
-   */
-  selectableIds: ReadonlySet<string> | undefined;
+  /** This project's own rows the page knows of; nothing else is a target. */
+  selectableIds: ReadonlySet<string>;
+  /** The rows are still loading: the selection is kept as it is. */
+  listLoading: boolean;
 }) {
   const {
     selectedIds,
@@ -42,15 +42,17 @@ export function BulkActionBar({
   const bulkDelete = useBulkDeleteVariables();
   // A selected row that is no longer one of this project's own rows (it
   // became shared, or left) is not a target; the count and delete skip it.
-  const selected = selectableIds
-    ? [...selectedIds].filter((id) => selectableIds.has(id))
-    : [...selectedIds];
+  const selected = listLoading
+    ? [...selectedIds]
+    : [...selectedIds].filter((id) => selectableIds.has(id));
   const nothingLeft = selected.length === 0;
   // Forget those ids too, so a row restored from trash later (same id) is
   // not silently selected again.
   useEffect(() => {
-    if (selected.length < selectedIds.size) selectAll(selected);
-  }, [selected, selectedIds.size, selectAll]);
+    if (listLoading) return;
+    const kept = [...selectedIds].filter((id) => selectableIds.has(id));
+    if (kept.length < selectedIds.size) selectAll(kept);
+  }, [listLoading, selectedIds, selectableIds, selectAll]);
   // The confirmation closes when its last target goes, instead of offering
   // to delete 0 variables.
   useEffect(() => {
