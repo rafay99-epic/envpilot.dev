@@ -139,7 +139,7 @@ export async function createCore(
 
   const project = batch?.project ?? (await ctx.db.get(args.projectId));
   if (!project || project.deletedAt) {
-    throw new Error("Project not found");
+    throw new ConvexError("Project not found");
   }
 
   // A shared row reaches projects through `appliesTo`; anything else must
@@ -569,12 +569,12 @@ export async function updateCore(
 
   const variable = await ctx.db.get(variableId);
   if (!variable || variable.deletedAt) {
-    throw new Error("Variable not found");
+    throw new ConvexError("Variable not found");
   }
 
   const project = await ctx.db.get(variable.projectId);
   if (!project) {
-    throw new Error("Project not found");
+    throw new ConvexError("Project not found");
   }
 
   // Authorization: effective write access — owner, assigned PM/team lead,
@@ -701,7 +701,9 @@ export async function updateCore(
   // Validate rotation frequency bounds
   if (rotationFrequencyDays !== undefined) {
     if (rotationFrequencyDays < 0 || rotationFrequencyDays > 3650) {
-      throw new Error("Rotation frequency must be between 0 and 3650 days");
+      throw new ConvexError(
+        "Rotation frequency must be between 0 and 3650 days"
+      );
     }
   }
 
@@ -717,7 +719,7 @@ export async function updateCore(
       gate
     );
     if (!rotationCheck.allowed) {
-      throw new Error(
+      throw new ConvexError(
         "Secret rotation requires a higher tier. Upgrade to enable rotation schedules."
       );
     }
@@ -741,7 +743,7 @@ export async function updateCore(
         gate
       );
       if (!limitCheck.allowed) {
-        throw new Error(
+        throw new ConvexError(
           `Rotation-enabled variable limit reached (${limitCheck.current}/${limitCheck.limit}). Upgrade your tier for more.`
         );
       }
@@ -753,16 +755,16 @@ export async function updateCore(
 
   if (tagIds !== undefined) {
     if (tagIds.length > 10) {
-      throw new Error("A variable can have at most 10 tags");
+      throw new ConvexError("A variable can have at most 10 tags");
     }
 
     for (const tId of tagIds) {
       const tag = await ctx.db.get(tId);
       if (!tag || tag.deletedAt) {
-        throw new Error(`Tag not found: ${tId}`);
+        throw new ConvexError(`Tag not found: ${tId}`);
       }
       if (tag.organizationId !== project.organizationId) {
-        throw new Error("Tag does not belong to this organization");
+        throw new ConvexError("Tag does not belong to this organization");
       }
     }
   }
@@ -951,12 +953,12 @@ export async function removeCore(
 
   const variable = await ctx.db.get(args.variableId);
   if (!variable) {
-    throw new Error("Variable not found");
+    throw new ConvexError("Variable not found");
   }
 
   const project = await ctx.db.get(variable.projectId);
   if (!project) {
-    throw new Error("Project not found");
+    throw new ConvexError("Project not found");
   }
 
   // Authorization: owner, or assigned PM / team lead. A shared row needs
@@ -1205,10 +1207,10 @@ export const bulkDelete = mutation({
     const now = Date.now();
 
     if (args.variableIds.length === 0) {
-      throw new Error("No variables specified");
+      throw new ConvexError("No variables specified");
     }
     if (args.variableIds.length > MAX_BULK_IMPORT_SIZE) {
-      throw new Error(
+      throw new ConvexError(
         `Cannot bulk delete more than ${MAX_BULK_IMPORT_SIZE} variables at once`
       );
     }
@@ -1216,12 +1218,12 @@ export const bulkDelete = mutation({
     // Look up the first variable to determine project/org for authorization
     const firstVariable = await ctx.db.get(args.variableIds[0]);
     if (!firstVariable || firstVariable.deletedAt) {
-      throw new Error("Variable not found");
+      throw new ConvexError("Variable not found");
     }
 
     const project = await ctx.db.get(firstVariable.projectId);
     if (!project) {
-      throw new Error("Project not found");
+      throw new ConvexError("Project not found");
     }
     // Shared rows each carry their own reach, so they are removed one at a
     // time through features/shared, never in a project batch.
@@ -1245,7 +1247,9 @@ export const bulkDelete = mutation({
       "bulk_delete"
     );
     if (!bulkDeleteCheck.allowed) {
-      throw new Error("Bulk delete is not available on your current tier.");
+      throw new ConvexError(
+        "Bulk delete is not available on your current tier."
+      );
     }
 
     let deletedCount = 0;
@@ -1257,7 +1261,7 @@ export const bulkDelete = mutation({
 
       // Ensure all variables belong to the same project
       if (variable.projectId !== firstVariable.projectId) {
-        throw new Error("All variables must belong to the same project");
+        throw new ConvexError("All variables must belong to the same project");
       }
       assertWithinEnvironmentScope(environmentScope, variable.environments);
 
@@ -1358,25 +1362,25 @@ export async function restoreCore(
 
   const variable = await ctx.db.get(args.variableId);
   if (!variable) {
-    throw new Error("Variable not found");
+    throw new ConvexError("Variable not found");
   }
 
   if (!variable.deletedAt) {
-    throw new Error("Variable is not deleted");
+    throw new ConvexError("Variable is not deleted");
   }
 
   // Past the retention window the variable is purge-eligible: its vault
   // objects may be destroyed at any moment, so restoring would race the
   // GC and could resurrect a variable whose values no longer exist.
   if (variable.deletedAt < now - PURGE_RETENTION_DAYS * 24 * 60 * 60 * 1000) {
-    throw new Error(
+    throw new ConvexError(
       `Variable can no longer be restored — the ${PURGE_RETENTION_DAYS}-day retention window has passed and it is scheduled for permanent deletion.`
     );
   }
 
   const project = await ctx.db.get(variable.projectId);
   if (!project) {
-    throw new Error("Project not found");
+    throw new ConvexError("Project not found");
   }
 
   // Authorization: owner, or assigned PM / team lead. A shared row needs
@@ -1698,12 +1702,12 @@ export const logAccess = mutation({
     const actor = await requireAuthedUser(ctx);
     const variable = await ctx.db.get(args.variableId);
     if (!variable) {
-      throw new Error("Variable not found");
+      throw new ConvexError("Variable not found");
     }
 
     const project = await ctx.db.get(variable.projectId);
     if (!project) {
-      throw new Error("Project not found");
+      throw new ConvexError("Project not found");
     }
 
     // Authorization: anyone with effective access to this variable

@@ -252,7 +252,7 @@ export const pullValues = action({
       }
     );
     if (!project) {
-      throw new Error("Project not found");
+      throw new ConvexError("Project not found");
     }
 
     const membership = await ctx.runQuery(
@@ -262,7 +262,7 @@ export const pullValues = action({
       }
     );
     if (!membership) {
-      throw new Error("You are not a member of this organization");
+      throw new ConvexError("You are not a member of this organization");
     }
 
     const { variables: rows, truncatedAt } = await ctx.runQuery(
@@ -436,7 +436,7 @@ export const createWithValue = action({
       }
     );
     if (!project) {
-      throw new Error("Project not found");
+      throw new ConvexError("Project not found");
     }
 
     const membership = await ctx.runQuery(
@@ -446,7 +446,7 @@ export const createWithValue = action({
       }
     );
     if (!membership) {
-      throw new Error("You are not a member of this organization");
+      throw new ConvexError("You are not a member of this organization");
     }
 
     const legacy = await ctx.runQuery(
@@ -457,11 +457,11 @@ export const createWithValue = action({
     );
     if (!legacy.assigned) {
       if (legacy.grantOnly) {
-        throw new Error(
+        throw new ConvexError(
           "You have Viewer access to this project. Variable creation is not allowed."
         );
       }
-      throw new Error(
+      throw new ConvexError(
         "You are not assigned to this project. Variable creation is not allowed."
       );
     }
@@ -630,7 +630,7 @@ export const pushBulk = action({
       }
     );
     if (!project) {
-      throw new Error("Project not found");
+      throw new ConvexError("Project not found");
     }
 
     const membership = await ctx.runQuery(
@@ -640,7 +640,7 @@ export const pushBulk = action({
       }
     );
     if (!membership) {
-      throw new Error("You are not a member of this organization");
+      throw new ConvexError("You are not a member of this organization");
     }
 
     const legacy = await ctx.runQuery(
@@ -651,11 +651,11 @@ export const pushBulk = action({
     );
     if (!legacy.assigned) {
       if (legacy.grantOnly) {
-        throw new Error(
+        throw new ConvexError(
           "You have Viewer access to this project. Push is not allowed."
         );
       }
-      throw new Error(
+      throw new ConvexError(
         "You are not assigned to this project. Push is not allowed."
       );
     }
@@ -1098,7 +1098,7 @@ export const updateWithValue = action({
       }
     );
     if (!variable) {
-      throw new Error("Variable not found");
+      throw new ConvexError("Variable not found");
     }
     // A stale edit is refused before anything is minted, and only after the
     // caller is authorized (the refusal names the key).
@@ -1115,7 +1115,7 @@ export const updateWithValue = action({
       }
     );
     if (!project) {
-      throw new Error("Project not found");
+      throw new ConvexError("Project not found");
     }
 
     const protectedEnvs: string[] = await ctx.runQuery(
@@ -1336,7 +1336,7 @@ export const importValues = action({
       }
     );
     if (!project) {
-      throw new Error("Project not found");
+      throw new ConvexError("Project not found");
     }
 
     const membership = await ctx.runQuery(
@@ -1346,7 +1346,7 @@ export const importValues = action({
       }
     );
     if (!membership) {
-      throw new Error("You are not a member of this organization");
+      throw new ConvexError("You are not a member of this organization");
     }
 
     // Route by capability, not level: blanket-write roles import directly;

@@ -139,7 +139,7 @@ export const create = mutation({
     }
 
     if (args.environments && args.environments.length === 0) {
-      throw new Error(
+      throw new ConvexError(
         "Environment scope cannot be empty — omit it to allow all environments"
       );
     }
@@ -156,7 +156,9 @@ export const create = mutation({
     // Validate expiration days
     const expiresInDays = args.expiresInDays ?? 7;
     if (expiresInDays < 1 || expiresInDays > 30) {
-      throw new Error("Invitation expiration must be between 1 and 30 days");
+      throw new ConvexError(
+        "Invitation expiration must be between 1 and 30 days"
+      );
     }
     const expiresAt = now + expiresInDays * 24 * 60 * 60 * 1000;
 
@@ -172,7 +174,7 @@ export const create = mutation({
       totalMembers
     );
     if (!memberCheck.allowed) {
-      throw new Error(memberCheck.reason!);
+      throw new ConvexError(memberCheck.reason!);
     }
 
     // Check pending invitation limit separately
@@ -192,7 +194,7 @@ export const create = mutation({
       pendingInvites.length
     );
     if (!inviteCheck.allowed) {
-      throw new Error(inviteCheck.reason!);
+      throw new ConvexError(inviteCheck.reason!);
     }
 
     const existingUser = await ctx.db
@@ -211,7 +213,7 @@ export const create = mutation({
         .first();
 
       if (existingMembership) {
-        throw new Error("User is already a member");
+        throw new ConvexError("User is already a member");
       }
     }
 
@@ -229,7 +231,7 @@ export const create = mutation({
       );
 
     if (existingInvitation && existingInvitation.expiresAt > now) {
-      throw new Error("An invitation is already pending");
+      throw new ConvexError("An invitation is already pending");
     }
 
     const token = generateToken();
@@ -276,11 +278,11 @@ export const accept = mutation({
       .first();
 
     if (!invitation) {
-      throw new Error("Invitation not found");
+      throw new ConvexError("Invitation not found");
     }
 
     if (invitation.status !== "pending") {
-      throw new Error(`Invitation has already been ${invitation.status}`);
+      throw new ConvexError(`Invitation has already been ${invitation.status}`);
     }
 
     if (invitation.expiresAt < now) {
@@ -288,7 +290,7 @@ export const accept = mutation({
         status: "expired",
         respondedAt: now,
       });
-      throw new Error("Invitation has expired");
+      throw new ConvexError("Invitation has expired");
     }
 
     // The accepting user's email must match the invited email — an invitation
@@ -313,7 +315,7 @@ export const accept = mutation({
       .first();
 
     if (existingMembership) {
-      throw new Error("Already a member");
+      throw new ConvexError("Already a member");
     }
 
     const invitedRole = normalizeOrgRole(invitation.role);
@@ -411,11 +413,11 @@ export const decline = mutation({
       .first();
 
     if (!invitation) {
-      throw new Error("Invitation not found");
+      throw new ConvexError("Invitation not found");
     }
 
     if (invitation.status !== "pending") {
-      throw new Error(`Invitation has already been ${invitation.status}`);
+      throw new ConvexError(`Invitation has already been ${invitation.status}`);
     }
 
     await ctx.db.patch(invitation._id, {
@@ -448,7 +450,7 @@ export const cancel = mutation({
 
     const invitation = await ctx.db.get(args.invitationId);
     if (!invitation) {
-      throw new Error("Invitation not found");
+      throw new ConvexError("Invitation not found");
     }
 
     // Authorization: only admins and team_leads can cancel invitations
@@ -460,7 +462,7 @@ export const cancel = mutation({
     );
 
     if (invitation.status !== "pending") {
-      throw new Error("Can only cancel pending invitations");
+      throw new ConvexError("Can only cancel pending invitations");
     }
 
     await ctx.db.delete(args.invitationId);
@@ -491,7 +493,7 @@ export const resend = mutation({
 
     const invitation = await ctx.db.get(args.invitationId);
     if (!invitation) {
-      throw new Error("Invitation not found");
+      throw new ConvexError("Invitation not found");
     }
 
     // Authorization: owners, project managers, and team leads can resend
@@ -511,7 +513,7 @@ export const resend = mutation({
     const expiresAt = now + expiresInDays * 24 * 60 * 60 * 1000;
 
     if (invitation.status !== "pending") {
-      throw new Error("Can only resend pending invitations");
+      throw new ConvexError("Can only resend pending invitations");
     }
 
     const newToken = generateToken();

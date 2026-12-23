@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { mutation, query, type MutationCtx } from "../../_generated/server";
 import type { Id } from "../../_generated/dataModel";
 import { requireAuthedUser } from "../../lib/identity";
@@ -125,7 +125,7 @@ export const getMemberSessions = query({
       .first();
 
     if (!targetMembership) {
-      throw new Error("User is not a member of this organization");
+      throw new ConvexError("User is not a member of this organization");
     }
 
     // Get active CLI device-sessions. cliTokens now backs both surfaces; the
@@ -211,14 +211,14 @@ export const revokeMemberCliToken = mutation({
 
     const token = await ctx.db.get(args.tokenId);
     if (!token || !token.isActive) {
-      throw new Error("Token not found or already revoked");
+      throw new ConvexError("Token not found or already revoked");
     }
 
     // When a token carries an organizationId (newer tokens), reject one that
     // belongs to a different org outright. Legacy tokens leave it unset and
     // fall back to the membership check below.
     if (token.organizationId && token.organizationId !== args.organizationId) {
-      throw new Error("Token does not belong to this organization");
+      throw new ConvexError("Token does not belong to this organization");
     }
 
     // cliTokens created before organizationId existed are not org-scoped — a
@@ -233,7 +233,9 @@ export const revokeMemberCliToken = mutation({
       .first();
 
     if (!targetMembership) {
-      throw new Error("Token does not belong to a member of this organization");
+      throw new ConvexError(
+        "Token does not belong to a member of this organization"
+      );
     }
 
     // Hierarchy: cannot revoke sessions of someone at or above your own level
@@ -297,13 +299,13 @@ export const revokeMemberExtensionSession = mutation({
 
     const access = await ctx.db.get(args.projectAccessId);
     if (!access || !access.isActive) {
-      throw new Error("Extension session not found or already revoked");
+      throw new ConvexError("Extension session not found or already revoked");
     }
 
     // Verify the project belongs to this org
     const project = await ctx.db.get(access.projectId);
     if (!project || project.organizationId !== args.organizationId) {
-      throw new Error("Project does not belong to this organization");
+      throw new ConvexError("Project does not belong to this organization");
     }
 
     // Hierarchy: cannot revoke sessions of someone at or above your own level
@@ -316,7 +318,7 @@ export const revokeMemberExtensionSession = mutation({
       .first();
 
     if (!targetMembership) {
-      throw new Error(
+      throw new ConvexError(
         "Session does not belong to a member of this organization"
       );
     }
@@ -401,7 +403,7 @@ export const revokeAllMemberSessions = mutation({
       .first();
 
     if (!targetMembership) {
-      throw new Error("User is not a member of this organization");
+      throw new ConvexError("User is not a member of this organization");
     }
 
     // Hierarchy: cannot revoke sessions of someone at or above your own level

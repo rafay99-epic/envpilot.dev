@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { query } from "../../_generated/server";
 import { requireAuthedUser } from "../../lib/identity";
 import { getVariableAccess, getActiveMembership } from "../../lib/authz";
@@ -30,11 +30,11 @@ export const listByVariable = query({
     // Authorization: require variable access (read or write).
     const variable = await ctx.db.get(args.variableId);
     if (!variable || variable.deletedAt) {
-      throw new Error("Variable not found");
+      throw new ConvexError("Variable not found");
     }
     const access = await getVariableAccess(ctx, actor._id, variable);
     if (!access) {
-      throw new Error("You do not have access to this variable");
+      throw new ConvexError("You do not have access to this variable");
     }
 
     const shares = await ctx.db
