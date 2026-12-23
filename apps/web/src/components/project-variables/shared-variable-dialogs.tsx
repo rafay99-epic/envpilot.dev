@@ -22,6 +22,7 @@ import {
 import {
   listNames,
   otherSharingProjects,
+  shadowedRows,
   canEditOnlyHere,
   hasOwnValue,
   hasSplitOwnValues,
@@ -284,11 +285,14 @@ function useLiveSharedRow(
   // The versions the form was filled from, captured when a row opens and
   // dropped when the drawer closes: the save sends the matching one so the
   // server refuses it if someone else changed the row meanwhile.
+  // Read from the live row only: the list's click-time copy may be older.
   const [opened, setOpened] = useState<OpenedVersions | null>(null);
-  const nextOpened = nextOpenedVersions(opened, row);
+  const nextOpened = nextOpenedVersions(opened, live ?? null);
   if (nextOpened !== opened) setOpened(nextOpened);
   // Set while this drawer's own write is in flight or done, so the row
   // leaving the list because of it is not reported as someone else's change.
+  // It never outlives the save: a successful save closes the drawer
+  // (VariableEditModal calls onClose after onSave), which clears it below.
   const [savedId, setSavedId] = useState<string | null>(null);
   if (!row && savedId !== null) setSavedId(null);
   const goneKey =
@@ -649,11 +653,8 @@ function DeleteChoices({
           onSelect={() => onChange(false)}
           testId="shared-remove-here"
           title={`Remove from ${projectName} only`}
-          detail={
-            others.length > 0
-              ? `${others.join(", ")} ${others.length === 1 ? "keeps" : "keep"} it.`
-              : "The other projects it reaches keep it."
-          }
+          // Offered only when another project keeps it (sharedDeleteOptions).
+          detail={`${others.join(", ")} ${others.length === 1 ? "keeps" : "keep"} it.`}
         />
       )}
       {deleteAll && (
@@ -725,7 +726,12 @@ export function UseSharedValueDialog({
   projectId: Id<"projects"> | undefined;
   projectName: string;
 }) {
-  const rows = variable?.overrides ?? [];
+  // Live, so the preview matches what the revert will do now.
+  const live = useSharedForProject(variable ? projectId : undefined)?.rows;
+  const rows =
+    variable && live
+      ? shadowedRows(variable, live)
+      : (variable?.overrides ?? []);
   const { revertAllToShared } = useSharedActions();
   const [isWorking, setIsWorking] = useState(false);
 

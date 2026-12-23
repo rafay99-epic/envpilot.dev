@@ -572,13 +572,25 @@ export const update = action({
         environments: args.environments ?? row.environments,
         description: args.description ?? row.description,
         isSensitive: args.isSensitive ?? row.isSensitive,
-        // A new own value starts on the shared schedule unless this edit set
-        // one. `rotation` is 0 when the edit cleared it: no schedule.
-        rotationFrequencyDays:
-          (rotation ?? row.rotationFrequencyDays) || undefined,
+        rotationFrequencyDays: newOwnRotation(
+          rotation,
+          row.rotationFrequencyDays
+        ),
         source: "web",
       }
     );
     return "requested" in result ? result : { variableId: result._id };
   },
 });
+
+/**
+ * The schedule a new own value starts on: the shared one when the edit left
+ * rotation alone (undefined), none when it cleared it (0), else the one set.
+ */
+function newOwnRotation(
+  rotation: number | undefined,
+  shared: number | null | undefined
+): number | undefined {
+  const days = rotation === undefined ? shared : rotation;
+  return days !== null && days !== undefined && days > 0 ? days : undefined;
+}

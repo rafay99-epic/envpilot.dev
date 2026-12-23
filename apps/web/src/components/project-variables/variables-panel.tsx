@@ -226,7 +226,8 @@ function useWithSharedRows(
   );
   return {
     merged: mergeSharedRows<Variable>(own, shared, sharedToListable),
-    sharedLoading: data === undefined,
+    // Skipped (no project yet) is not loading: nothing is coming.
+    sharedLoading: projectId !== undefined && data === undefined,
   };
 }
 

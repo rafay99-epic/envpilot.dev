@@ -274,13 +274,26 @@ export function sharedToListable(
  */
 export function otherSharingProjects(
   rows: readonly Pick<SharedRow, "reachedProjects">[],
-  projectId: Id<"projects"> | undefined
+  projectId: Id<"projects">
 ): number {
   const ids = new Set(
     rows.flatMap((row) => row.reachedProjects.map((project) => project._id))
   );
-  if (projectId) ids.delete(projectId);
+  ids.delete(projectId);
   return ids.size;
+}
+
+/** The shared rows an own row shadows: same key, an environment in common. */
+export function shadowedRows(
+  own: { key: string; environments: readonly string[] },
+  shared: readonly SharedRow[]
+): SharedRow[] {
+  const envs = new Set(own.environments);
+  return shared.filter(
+    (candidate) =>
+      candidate.key === own.key &&
+      candidate.environments.some((env) => envs.has(env))
+  );
 }
 
 /**
@@ -365,12 +378,7 @@ export function mergeSharedRows<T extends ListableRow>(
     });
 
   const ownRows = own.map((row): MergedRow<T> => {
-    const envs = new Set(row.environments);
-    const overrides = shared.filter(
-      (candidate) =>
-        candidate.key === row.key &&
-        candidate.environments.some((env) => envs.has(env))
-    );
+    const overrides = shadowedRows(row, shared);
     return overrides.length > 0 ? { ...row, overrides } : row;
   });
 

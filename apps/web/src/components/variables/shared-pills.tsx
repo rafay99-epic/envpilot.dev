@@ -68,7 +68,7 @@ export function OwnValuePill({
   rows: readonly SharedRow[];
   projectId: Id<"projects"> | undefined;
 }) {
-  const others = otherSharingProjects(rows, projectId);
+  const others = projectId ? otherSharingProjects(rows, projectId) : 0;
   return (
     <>
       <span className="rounded-full px-2 py-0.5 text-xs font-medium bg-info-soft text-info">
