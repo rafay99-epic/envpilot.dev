@@ -9,6 +9,7 @@ import { Doc, Id } from "../../../_generated/dataModel";
 import { isCronPaused } from "../../billing/tierLimits";
 import { checkBooleanFeature } from "../../featureRegistry/gates";
 import { createAuditLog } from "../../../lib/audit";
+import { requireAuthedUser } from "../../../lib/identity";
 import {
   assertCanManageUserAsync,
   assertProjectAction,
@@ -117,11 +118,13 @@ export const grant = mutation({
     accountId: v.id("projectAccounts"),
     userId: v.id("users"),
     permission: v.union(v.literal("read"), v.literal("write")),
-    grantedBy: v.id("users"),
+    /** Ignored: the caller comes from the session. Older clients send it. */
+    grantedBy: v.optional(v.id("users")),
     expiresAt: v.optional(v.number()),
   },
   returns: v.id("accountPermissions"),
   handler: async (ctx, args) => {
+    const actor = await requireAuthedUser(ctx);
     const now = Date.now();
 
     const account = await ctx.db.get(args.accountId);
@@ -133,7 +136,7 @@ export const grant = mutation({
     // assigned to the account's project
     const { orgRole, organizationId } = await authorizeAccountGrantManager(
       ctx,
-      args.grantedBy,
+      actor._id,
       account.projectId
     );
 
@@ -172,7 +175,7 @@ export const grant = mutation({
       accountId: args.accountId,
       userId: args.userId,
       permission: args.permission,
-      grantedBy: args.grantedBy,
+      grantedBy: actor._id,
       grantedAt: now,
       expiresAt: args.expiresAt,
       isActive: true,
@@ -183,7 +186,7 @@ export const grant = mutation({
     await createAuditLog(ctx, {
       organizationId,
       projectId: account.projectId,
-      userId: args.grantedBy,
+      userId: actor._id,
       action: "account.permission_granted",
       details: {
         accountId: args.accountId,
@@ -206,10 +209,12 @@ export const update = mutation({
     permissionId: v.id("accountPermissions"),
     permission: v.optional(v.union(v.literal("read"), v.literal("write"))),
     expiresAt: v.optional(v.number()),
-    updatedBy: v.id("users"),
+    /** Ignored: the caller comes from the session. Older clients send it. */
+    updatedBy: v.optional(v.id("users")),
   },
   returns: v.id("accountPermissions"),
   handler: async (ctx, args) => {
+    const actor = await requireAuthedUser(ctx);
     const existingPerm = await ctx.db.get(args.permissionId);
     if (!existingPerm) {
       throw new Error("Permission not found");
@@ -228,7 +233,7 @@ export const update = mutation({
     // assigned to the account's project
     const { orgRole, organizationId } = await authorizeAccountGrantManager(
       ctx,
-      args.updatedBy,
+      actor._id,
       account.projectId
     );
 
@@ -264,7 +269,7 @@ export const update = mutation({
     await createAuditLog(ctx, {
       organizationId,
       projectId: account.projectId,
-      userId: args.updatedBy,
+      userId: actor._id,
       action: "account.permission_updated",
       details: {
         accountId: existingPerm.accountId,
@@ -286,10 +291,12 @@ export const revoke = mutation({
   args: {
     accountId: v.id("projectAccounts"),
     userId: v.id("users"),
-    revokedBy: v.id("users"),
+    /** Ignored: the caller comes from the session. Older clients send it. */
+    revokedBy: v.optional(v.id("users")),
   },
   returns: v.id("accountPermissions"),
   handler: async (ctx, args) => {
+    const actor = await requireAuthedUser(ctx);
     const now = Date.now();
 
     const account = await ctx.db.get(args.accountId);
@@ -301,7 +308,7 @@ export const revoke = mutation({
     // assigned to the account's project
     const { orgRole, organizationId } = await authorizeAccountGrantManager(
       ctx,
-      args.revokedBy,
+      actor._id,
       account.projectId
     );
 
@@ -323,7 +330,7 @@ export const revoke = mutation({
     await ctx.db.patch(permission._id, {
       isActive: false,
       revokedAt: now,
-      revokedBy: args.revokedBy,
+      revokedBy: actor._id,
     });
 
     const targetUser = await ctx.db.get(args.userId);
@@ -331,7 +338,7 @@ export const revoke = mutation({
     await createAuditLog(ctx, {
       organizationId,
       projectId: account.projectId,
-      userId: args.revokedBy,
+      userId: actor._id,
       action: "account.permission_revoked",
       details: {
         accountId: args.accountId,

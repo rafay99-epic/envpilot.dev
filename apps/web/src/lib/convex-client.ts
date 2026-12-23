@@ -26,8 +26,8 @@ export const convex = new ConvexHttpClient(process.env.NEXT_PUBLIC_CONVEX_URL!);
  * another's request. Instead, bind a fresh client to the caller's token:
  *
  *   const { user, accessToken } = await withAuth();
- *   await getOrCreateConvexUser(convex, user); // users row must exist FIRST
  *   const authed = createAuthedConvexClient(accessToken!);
+ *   await getOrCreateConvexUser(authed, user.id); // users row must exist FIRST
  *   await authed.query(api.someModule.someFn, args);
  *
  * The `token` is the WorkOS AuthKit access token (JWT) from `withAuth()`;

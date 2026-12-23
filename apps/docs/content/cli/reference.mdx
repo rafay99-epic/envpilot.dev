@@ -29,6 +29,8 @@ Run `envpilot man <command>` for the same information offline.
 | `envpilot man`                | Get Started | Show the CLI manual page with commands, workflows, and security guidance.                                                                          |
 | `envpilot login`              | Get Started | Authenticate the CLI against the Envpilot web app.                                                                                                 |
 | `envpilot init`               | Get Started | Link the current directory to a project and choose a default environment.                                                                          |
+| `envpilot projects create`    | Get Started | Create a project and link this directory to it.                                                                                                    |
+| `envpilot projects`           | Project     | Create projects.                                                                                                                                   |
 | `envpilot pull`               | Sync        | Download project variables into a local file or export format.                                                                                     |
 | `envpilot push`               | Sync        | Upload local variables back to Envpilot, writing only the keys you have access to.                                                                 |
 | `envpilot request`            | Sync        | Submit a request to create a new environment variable for review (developers only).                                                                |
@@ -132,6 +134,30 @@ envpilot init --add
 
 - Creates or updates the local `.envpilot` file.
 - Supports linking multiple projects with `--add`.
+
+### `envpilot projects create`
+
+Create a project and link this directory to it.
+
+**Arguments** — `<name> [--organization <id-or-slug>] [--slug <slug>] [--description <text>] [--env <environment>] [--no-link] [--json]`
+
+```bash
+envpilot projects create "My App"
+envpilot projects create "My App" --organization acme --json
+```
+
+- Links the directory unless it is already linked, or with `--no-link`.
+- With `--json` it never prompts, so agents and scripts can use it.
+
+### `envpilot projects`
+
+Create projects.
+
+```bash
+envpilot projects create "My App"
+```
+
+- `envpilot list projects` lists the ones you have.
 
 ### `envpilot pull`
 
@@ -257,7 +283,7 @@ envpilot doctor --fix
 - Checks identity, project link, server reachability, the resolved secret set, delivery, and hygiene.
 - The delivery group statically scans turbo.json, docker-compose.yml, package.json scripts and Procfile for wrappers that filter the environment. That is the only way to catch a wrapper nested several levels below the command you typed.
 - Runs the delivery and hygiene groups even when signed out, so it is useful before login.
-- Exits 1 when any check fails, so it works as a CI gate. --json emits the same tree as structured data.
+- Exits 1 when any check fails and 2 when you are not signed in, so it works as a CI gate. --json emits the same tree as structured data.
 - --fix only applies repairs to files the CLI owns (.gitignore, the run cache). It never edits turbo.json, docker-compose.yml or package.json.
 - Never prints secret values, only key names and counts.
 

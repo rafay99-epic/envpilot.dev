@@ -6,6 +6,7 @@ import { resolveFeatureForUser } from "../featureRegistry/resolver";
 import { getDefaultTierName } from "../billing/tierLimits";
 import { rateLimiter } from "../../lib/rateLimits";
 import { writeTombstone } from "./tombstones";
+import { displayName, notifyMemberUpdate } from "./notifications";
 import { ConvexError } from "convex/values";
 import {
   assertOrgAction,
@@ -626,6 +627,12 @@ export const removeMember = mutation({
       },
     });
 
+    await notifyMemberUpdate(ctx, {
+      organizationId: args.organizationId,
+      subjectUserId: args.userId,
+      updateType: "removed",
+    });
+
     return membership._id;
   },
 });
@@ -749,6 +756,13 @@ export const updateMemberRole = mutation({
       createdAt: now,
     });
 
+    await notifyMemberUpdate(ctx, {
+      organizationId: args.organizationId,
+      subjectUserId: args.userId,
+      updateType: "role_changed",
+      role: args.newRole,
+    });
+
     return membership._id;
   },
 });
@@ -852,6 +866,27 @@ export const transferOwnership = mutation({
       }),
       createdAt: now,
     });
+
+    await ctx.scheduler.runAfter(
+      0,
+      internal.features.emails.emails.sendOrgTransferEmail,
+      {
+        to: targetUser.email,
+        organizationName: org.name,
+        previousOwnerName: displayName(actor, "The previous owner"),
+        orgSlug: org.slug,
+      }
+    );
+    await ctx.scheduler.runAfter(
+      0,
+      internal.features.emails.emails.sendOrgTransferConfirmationEmail,
+      {
+        to: actor.email,
+        organizationName: org.name,
+        newOwnerEmail: targetUser.email,
+        orgSlug: org.slug,
+      }
+    );
 
     return { ok: true as const, organizationId: args.organizationId };
   },

@@ -315,6 +315,15 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     capacity: 10,
   },
 
+  // Invitation emails, first send and resends, per organization. Above
+  // invitationCreate so a full burst of invites can all be mailed.
+  invitationEmail: {
+    kind: "token bucket",
+    rate: 20,
+    period: 60_000,
+    capacity: 20,
+  },
+
   // Manual proof-of-life sends: prevents create/remove or Send Test loops from
   // turning an organization into a channel-spam source.
   webhookTest: {

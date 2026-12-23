@@ -43,6 +43,7 @@ export async function GET(request: Request) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { searchParams } = new URL(request.url);
     const organizationId = searchParams.get("organizationId");
@@ -55,19 +56,14 @@ export async function GET(request: Request) {
     }
 
     // Get Convex user
-    const convexUser = await convex.query(
-      api.features.users.users.getByWorkosId,
-      {
-        workosId: user.id,
-      }
-    );
+    const convexUser = await authed.query(api.features.users.users.me, {});
 
     if (!convexUser) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
     // Verify user is a member of the organization
-    const membership = await createAuthedConvexClient(accessToken!).query(
+    const membership = await authed.query(
       api.features.organizations.queries.getMembership,
       {
         organizationId: organizationId as Id<"organizations">,
@@ -82,7 +78,7 @@ export async function GET(request: Request) {
     }
 
     // Get organization
-    const organization = await convex.query(
+    const organization = await authed.query(
       api.features.organizations.queries.getById,
       {
         organizationId: organizationId as Id<"organizations">,
@@ -98,7 +94,6 @@ export async function GET(request: Request) {
 
     // Org-owner billing state, membership-gated inside Convex — the owner is
     // resolved server-side from organization.createdBy, never client-supplied.
-    const authed = createAuthedConvexClient(accessToken!);
 
     const userTierInfo = await authed.query(
       api.features.featureRegistry.queries.getOrgOwnerTierInfo,

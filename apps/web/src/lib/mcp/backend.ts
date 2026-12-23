@@ -171,6 +171,14 @@ export function mcpBackend(token: string) {
         ...args,
       }),
 
+    createProject: (
+      args: Org & { name: string; slug?: string; description?: string }
+    ) =>
+      convex.action(api.features.api.oauthResources.createProject, {
+        token,
+        ...args,
+      }),
+
     listOrganizations: () =>
       convex.action(api.features.api.oauthResources.listOrganizations, {
         token,

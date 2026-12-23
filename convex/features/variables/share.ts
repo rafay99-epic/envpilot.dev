@@ -132,7 +132,7 @@ export const verifyOtpAndReveal = action({
     mode: "one_time" | "time_limited";
   }> => {
     const result = await ctx.runMutation(
-      api.features.sharing.mutations.verifyOtp,
+      internal.features.sharing.mutations.verifyOtp,
       {
         token: args.token,
         email: args.email,
@@ -157,7 +157,7 @@ export const verifyOtpAndReveal = action({
       if (result.mode === "one_time") {
         try {
           await ctx.runMutation(
-            api.features.sharing.mutations.restoreBurnedShare,
+            internal.features.sharing.mutations._restoreBurnedShare,
             {
               token: args.token,
             }

@@ -113,12 +113,11 @@ export default function ProjectAccountsPage({ params }: AccountsPageProps) {
   const revealCredentials = async (
     account: Account
   ): Promise<AccountVaultPayload | null> => {
-    if (!account.vaultRef || !organization?.id || !convexUserId) return null;
+    if (!account.vaultRef || !organization?.id) return null;
     return revealAccount({
       accountId: account._id,
       vaultRef: account.vaultRef,
       organizationId: organization.id,
-      userId: convexUserId,
     });
   };
 
@@ -497,7 +496,6 @@ export default function ProjectAccountsPage({ params }: AccountsPageProps) {
             account={sharingAccount}
             organizationId={orgId}
             projectId={projectId}
-            userId={convexUserId}
             initialTab={shareInitialTab}
             onRevealCredentials={() => revealCredentials(sharingAccount)}
           />

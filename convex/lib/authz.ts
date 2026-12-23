@@ -18,6 +18,7 @@ import {
 export { effectiveEnvironments } from "./roleProfiles";
 import type { OrgAction, ProjectAction } from "./capabilities";
 import { isSharedHolder, reachedProjects } from "./projectKind";
+import { getAuthedUser } from "./identity";
 
 // ─── Unified role model ───────────────────────────────────────────────────────
 //
@@ -390,6 +391,19 @@ export async function getActiveMembership(
     .first();
   if (!membership || isSuspendedMembership(membership)) return null;
   return membership;
+}
+
+/**
+ * The verified caller's active membership in an org, or null when nobody is
+ * signed in, or they are not a member, or they are suspended. For reads that
+ * answer "nothing" instead of throwing.
+ */
+export async function getCallerMembership(
+  ctx: MutationCtx | QueryCtx,
+  organizationId: Id<"organizations">
+): Promise<Doc<"organizationMembers"> | null> {
+  const caller = await getAuthedUser(ctx);
+  return caller ? getActiveMembership(ctx, organizationId, caller._id) : null;
 }
 
 // ─── Core assertion helpers ───────────────────────────────────────────────────

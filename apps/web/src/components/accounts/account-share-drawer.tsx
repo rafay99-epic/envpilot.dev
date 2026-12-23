@@ -26,8 +26,6 @@ interface AccountShareDrawerProps {
   };
   organizationId: string;
   projectId: string;
-  /** Convex user id of the person granting / sharing. */
-  userId: Id<"users">;
   onRevealCredentials: () => Promise<AccountVaultPayload | null>;
   /** Which tab to open on. Defaults to the team-member (internal grant) tab. */
   initialTab?: ShareTab;
@@ -66,7 +64,6 @@ export function AccountShareDrawer({
   account,
   organizationId,
   projectId,
-  userId,
   onRevealCredentials,
   initialTab = "member",
 }: AccountShareDrawerProps) {
@@ -122,11 +119,7 @@ export function AccountShareDrawer({
         </div>
 
         {tab === "member" ? (
-          <TeamMemberMode
-            accountId={account._id}
-            userId={userId}
-            onClose={onClose}
-          />
+          <TeamMemberMode accountId={account._id} onClose={onClose} />
         ) : (
           <ExternalLinkMode
             account={account}
@@ -145,14 +138,12 @@ export function AccountShareDrawer({
 
 function TeamMemberMode({
   accountId,
-  userId,
   onClose,
 }: {
   accountId: Id<"projectAccounts">;
-  userId: Id<"users">;
   onClose: () => void;
 }) {
-  const members = useAssignableAccountMembers(accountId, userId) as
+  const members = useAssignableAccountMembers(accountId) as
     AssignableMember[] | undefined;
   const grants = useAccountGrants(accountId) as AccountGrant[] | undefined;
   const grant = useGrantAccountPermission();
@@ -183,7 +174,6 @@ function TeamMemberMode({
         accountId,
         userId: selectedMember as Id<"users">,
         permission,
-        grantedBy: userId,
         expiresAt: expiryMs ? Date.now() + expiryMs : undefined,
       });
       setSelectedMember("");
@@ -200,7 +190,7 @@ function TeamMemberMode({
     setRevokingId(granteeUserId);
     setError(null);
     try {
-      await revoke({ accountId, userId: granteeUserId, revokedBy: userId });
+      await revoke({ accountId, userId: granteeUserId });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to revoke access");
     } finally {

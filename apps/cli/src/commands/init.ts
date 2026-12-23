@@ -52,7 +52,7 @@ import type { OrgRole } from "../lib/roles.js";
  * Resolve an organization's unified role, preferring the additive unifiedRole
  * field the server now returns and falling back to the legacy role string.
  */
-function orgUnifiedRole(org: Organization): OrgRole {
+export function orgUnifiedRole(org: Organization): OrgRole {
   const unified = (org as Organization & { unifiedRole?: string | null })
     .unifiedRole;
   return normalizeOrgRole(unified ?? org.role);
@@ -313,7 +313,8 @@ export async function selectOrgProjectEnv(options: {
   });
 
   if (projects.length === 0) {
-    error("No projects found. Please create a project first.");
+    error("No projects found.");
+    info('Create one with `envpilot projects create "My App"`.');
     process.exit(1);
   }
 
@@ -383,11 +384,12 @@ function backfillNames(config: ProjectConfigV2): ProjectConfigV2 {
 }
 
 /** Give future git worktrees of this repo their secrets. */
-export function setUpWorktrees(): void {
+export function setUpWorktrees({ quiet = false } = {}): void {
+  const tell = quiet ? () => {} : info;
   try {
     const mainRoot = unlinkedMainCheckout();
     if (mainRoot) {
-      info(
+      tell(
         `Only this worktree is linked. To give new ones their secrets too, run \`envpilot init\` in ${mainRoot}.`
       );
       return;
@@ -395,18 +397,17 @@ export function setUpWorktrees(): void {
     const isNew = worktreeHookState().state !== "installed";
     const hook = installWorktreeHook();
     if (hook.state === "installed" && isNew) {
-      info(
+      tell(
         "New git worktrees of this repo will get these secrets by themselves."
       );
     } else if (hook.state === "manual" && !hook.isShell) {
-      info(
+      tell(
         `${hook.hookPath} is not a shell script. To give new git worktrees their secrets, call \`envpilot hook post-checkout\` from it with the arguments git passes.`
       );
     } else if (hook.state === "manual") {
-      info(
-        `To give new git worktrees their secrets, add this line to ${hook.hookPath}:`
+      tell(
+        `To give new git worktrees their secrets, add this line to ${hook.hookPath}:\n  ${chalk.cyan(WORKTREE_HOOK_LINE)}`
       );
-      console.log(`  ${chalk.cyan(WORKTREE_HOOK_LINE)}`);
     }
   } catch {
     // A convenience: `envpilot doctor` reports it if it is missing.

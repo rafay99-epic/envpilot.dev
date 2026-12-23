@@ -89,6 +89,7 @@ import type * as features_integrations_webhooks from "../features/integrations/w
 import type * as features_organizations_invitations from "../features/organizations/invitations.js";
 import type * as features_organizations_memberSessions from "../features/organizations/memberSessions.js";
 import type * as features_organizations_mutations from "../features/organizations/mutations.js";
+import type * as features_organizations_notifications from "../features/organizations/notifications.js";
 import type * as features_organizations_queries from "../features/organizations/queries.js";
 import type * as features_organizations_roleOptions from "../features/organizations/roleOptions.js";
 import type * as features_organizations_securityHold from "../features/organizations/securityHold.js";
@@ -107,7 +108,6 @@ import type * as features_projects_mutations from "../features/projects/mutation
 import type * as features_projects_protection from "../features/projects/protection.js";
 import type * as features_projects_queries from "../features/projects/queries.js";
 import type * as features_projects_tags from "../features/projects/tags.js";
-import type * as features_projects_templates from "../features/projects/templates.js";
 import type * as features_shared_actions from "../features/shared/actions.js";
 import type * as features_shared_consolidate from "../features/shared/consolidate.js";
 import type * as features_shared_core from "../features/shared/core.js";
@@ -116,6 +116,7 @@ import type * as features_shared_queries from "../features/shared/queries.js";
 import type * as features_sharing_cleanup from "../features/sharing/cleanup.js";
 import type * as features_sharing_helpers from "../features/sharing/helpers.js";
 import type * as features_sharing_mutations from "../features/sharing/mutations.js";
+import type * as features_sharing_otp from "../features/sharing/otp.js";
 import type * as features_sharing_queries from "../features/sharing/queries.js";
 import type * as features_support_contactMessages from "../features/support/contactMessages.js";
 import type * as features_support_supportTickets from "../features/support/supportTickets.js";
@@ -252,6 +253,7 @@ declare const fullApi: ApiFromModules<{
   "features/organizations/invitations": typeof features_organizations_invitations;
   "features/organizations/memberSessions": typeof features_organizations_memberSessions;
   "features/organizations/mutations": typeof features_organizations_mutations;
+  "features/organizations/notifications": typeof features_organizations_notifications;
   "features/organizations/queries": typeof features_organizations_queries;
   "features/organizations/roleOptions": typeof features_organizations_roleOptions;
   "features/organizations/securityHold": typeof features_organizations_securityHold;
@@ -270,7 +272,6 @@ declare const fullApi: ApiFromModules<{
   "features/projects/protection": typeof features_projects_protection;
   "features/projects/queries": typeof features_projects_queries;
   "features/projects/tags": typeof features_projects_tags;
-  "features/projects/templates": typeof features_projects_templates;
   "features/shared/actions": typeof features_shared_actions;
   "features/shared/consolidate": typeof features_shared_consolidate;
   "features/shared/core": typeof features_shared_core;
@@ -279,6 +280,7 @@ declare const fullApi: ApiFromModules<{
   "features/sharing/cleanup": typeof features_sharing_cleanup;
   "features/sharing/helpers": typeof features_sharing_helpers;
   "features/sharing/mutations": typeof features_sharing_mutations;
+  "features/sharing/otp": typeof features_sharing_otp;
   "features/sharing/queries": typeof features_sharing_queries;
   "features/support/contactMessages": typeof features_support_contactMessages;
   "features/support/supportTickets": typeof features_support_supportTickets;

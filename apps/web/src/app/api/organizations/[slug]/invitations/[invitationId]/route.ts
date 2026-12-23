@@ -1,11 +1,11 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { NextResponse } from "next/server";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import { getOrCreateConvexUser } from "@/lib/convex-helpers";
 import { resolveOrgBySlug } from "@/lib/org-slug-resolver";
-import { handleApiError } from "@/lib/api-errors";
+import { handleApiError, sanitizeConvexError } from "@/lib/api-errors";
 
 type RouteParams = { params: Promise<{ slug: string; invitationId: string }> };
 
@@ -19,9 +19,10 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const resolvedParams = await params;
-    const resolved = await resolveOrgBySlug(convex, resolvedParams.slug);
+    const resolved = await resolveOrgBySlug(authed, resolvedParams.slug);
 
     if (!resolved) {
       return NextResponse.json(
@@ -36,8 +37,7 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
     // Ensure the `users` row exists so the session JWT identity resolves in the
     // authenticated Convex calls below (authorization + actor derivation happen
     // server-side via requireAuthedUser / assertOrgAction).
-    await getOrCreateConvexUser(convex, user);
-    const authed = createAuthedConvexClient(accessToken!);
+    await getOrCreateConvexUser(authed, user.id);
 
     // Verify invitation belongs to this organization before cancelling
     const invitations = await authed.query(
@@ -77,9 +77,10 @@ export async function POST(_request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const resolvedParams = await params;
-    const resolved = await resolveOrgBySlug(convex, resolvedParams.slug);
+    const resolved = await resolveOrgBySlug(authed, resolvedParams.slug);
 
     if (!resolved) {
       return NextResponse.json(
@@ -91,26 +92,8 @@ export async function POST(_request: Request, { params }: RouteParams) {
     const { organizationId } = resolved;
     const invitationId = resolvedParams.invitationId as Id<"invitations">;
 
-    // getOrCreateConvexUser both guarantees the `users` row exists (so the
-    // session JWT resolves in the authenticated calls below) and supplies the
-    // inviter name for the resend email.
-    const convexUser = await getOrCreateConvexUser(convex, user);
-    const authed = createAuthedConvexClient(accessToken!);
-
-    // Get organization details for the email
-    const organization = await convex.query(
-      api.features.organizations.queries.getById,
-      {
-        organizationId,
-      }
-    );
-
-    if (!organization) {
-      return NextResponse.json(
-        { error: "Organization not found" },
-        { status: 404 }
-      );
-    }
+    // The `users` row must exist before the session identity resolves.
+    await getOrCreateConvexUser(authed, user.id);
 
     // Get invitation details before resending
     const invitations = await authed.query(
@@ -129,28 +112,19 @@ export async function POST(_request: Request, { params }: RouteParams) {
       );
     }
 
-    const result = await authed.mutation(
-      api.features.organizations.invitations.resend,
-      {
+    await authed.mutation(api.features.organizations.invitations.resend, {
+      invitationId,
+    });
+
+    // The invitation is re-armed either way: report a failed send, not throw.
+    const emailResult = await authed
+      .action(api.features.organizations.notifications.sendInvitationEmail, {
         invitationId,
-      }
-    );
-
-    // Send the new invitation email
-    const inviterName = convexUser.name || convexUser.email || "A team member";
-    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000; // 7 days default
-
-    const emailResult = await convex.action(
-      api.features.emails.emails.sendInvitationEmail,
-      {
-        to: invitation.email,
-        inviterName,
-        organizationName: organization.name,
-        role: invitation.role,
-        token: result.token,
-        expiresAt,
-      }
-    );
+      })
+      .catch((error: unknown) => ({
+        success: false,
+        error: sanitizeConvexError(error),
+      }));
 
     if (!emailResult.success) {
       console.warn("Failed to send invitation email:", emailResult.error);

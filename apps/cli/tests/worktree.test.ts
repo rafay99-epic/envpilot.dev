@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { filesToPrepare, isNewCheckout } from "../src/commands/hook.js";
+import { setUpWorktrees } from "../src/commands/init.js";
 import {
   installCommitGuard,
   installWorktreeHook,
@@ -249,6 +250,15 @@ describe("installing the hook", () => {
     expect(readFileSync(hook(), "utf-8").match(/WORKTREE_START/g)).toHaveLength(
       1
     );
+  });
+
+  it("prints nothing when a script asked for JSON", () => {
+    vi.spyOn(process, "cwd").mockReturnValue(main);
+    const print = vi.spyOn(console, "log").mockImplementation(() => {});
+    setUpWorktrees({ quiet: true });
+    expect(print).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+    expect(worktreeHookState(main).state).toBe("installed");
   });
 
   it("keeps a hook that is already there, and runs before it can exit", () => {

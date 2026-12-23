@@ -15,6 +15,7 @@ import {
 import { getUserTier } from "../featureRegistry/resolver";
 import { activeProjectsQuery, findSharedHolder } from "../../lib/projectKind";
 import { countActiveShares } from "../sharing/helpers";
+import { getCallerMembership } from "../../lib/authz";
 
 /**
  * Tier Limits — Phase 6 cleanup
@@ -213,6 +214,7 @@ export const isEnforcementEnabled = query({
 export const getOrganizationUsage = query({
   args: { organizationId: v.id("organizations") },
   handler: async (ctx, args) => {
+    if (!(await getCallerMembership(ctx, args.organizationId))) return null;
     const org = await ctx.db.get(args.organizationId);
     if (!org) {
       return null;
@@ -303,6 +305,10 @@ export const checkTierLimit = query({
     projectId: v.optional(v.id("projects")),
   },
   handler: async (ctx, args) => {
+    if (!(await getCallerMembership(ctx, args.organizationId))) {
+      return { allowed: false, reason: "Not a member of this organization" };
+    }
+
     // Action-to-feature key mapping (backward compatibility layer)
     const ACTION_TO_FEATURE: Record<string, string> = {
       create_project: "max_projects",
@@ -383,6 +389,7 @@ export const checkTierLimit = query({
 export const getExtendedUsage = query({
   args: { organizationId: v.id("organizations") },
   handler: async (ctx, args) => {
+    if (!(await getCallerMembership(ctx, args.organizationId))) return null;
     const org = await ctx.db.get(args.organizationId);
     if (!org) return null;
 

@@ -8,9 +8,8 @@ const log = createLogger("share-emails");
  * Email templates for Secret Sharing.
  *
  * Uses Resend for transactional email delivery.
- * Two types:
- *   1. Notification — sent when a share is created
- *   2. OTP — sent when recipient verifies their email
+ * Only the notice that a share exists is sent from here. The one-time code is
+ * generated and emailed inside Convex (convex/features/sharing/otp.ts).
  */
 
 /**
@@ -115,67 +114,6 @@ export async function sendShareNotificationEmail(params: {
       extra: { recipientEmail: params.recipientEmail },
     });
     throw new Error(`Failed to send notification email: ${sendError.message}`);
-  }
-}
-
-/**
- * Send an OTP verification email.
- */
-export async function sendShareOtpEmail(params: {
-  recipientEmail: string;
-  otp: string;
-}): Promise<void> {
-  if (emailsDisabled()) {
-    log.info("share_otp_skipped_emails_disabled");
-    return;
-  }
-  const resend = getResendClient();
-  const from = getFromEmail();
-
-  const { error: sendError } = await resend.emails.send({
-    from: `Envpilot <${from}>`,
-    to: params.recipientEmail,
-    subject: "Your Envpilot verification code",
-    html: `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-</head>
-<body style="margin: 0; padding: 0; background-color: #0a0a0a; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
-  <div style="max-width: 480px; margin: 0 auto; padding: 40px 24px;">
-    <!-- Header -->
-    <div style="text-align: center; margin-bottom: 32px;">
-      <span style="font-size: 20px; font-weight: 700; color: #22c55e; font-family: 'SF Mono', Monaco, 'Cascadia Code', monospace;">envpilot</span>
-    </div>
-
-    <!-- Card -->
-    <div style="background-color: #18181b; border: 1px solid #27272a; border-radius: 12px; padding: 32px; text-align: center;">
-      <p style="color: #a1a1aa; font-size: 14px; margin: 0 0 16px 0;">Your verification code</p>
-
-      <div style="background-color: #0f172a; border: 1px solid #1e293b; border-radius: 8px; padding: 16px; margin-bottom: 16px;">
-        <span style="color: #22c55e; font-family: 'SF Mono', Monaco, monospace; font-size: 32px; font-weight: 700; letter-spacing: 8px;">${params.otp}</span>
-      </div>
-
-      <p style="color: #71717a; font-size: 13px; margin: 0;">This code expires in 5 minutes.</p>
-    </div>
-
-    <!-- Footer -->
-    <p style="color: #52525b; font-size: 12px; text-align: center; margin-top: 24px;">
-      If you didn't request this code, you can safely ignore this email.
-    </p>
-  </div>
-</body>
-</html>`,
-  });
-
-  if (sendError) {
-    Sentry.captureException(new Error(sendError.message), {
-      tags: { source: "share-email", action: "otp" },
-      extra: { recipientEmail: params.recipientEmail },
-    });
-    throw new Error(`Failed to send OTP email: ${sendError.message}`);
   }
 }
 

@@ -19,6 +19,16 @@ envpilot init --force   # overwrite the existing link
 
 Interactive by default: pick organization → project → default environment.
 
+## Create a project
+
+```bash
+envpilot projects create "My App"                      # create it and link this directory
+envpilot projects create "My App" -o acme --json       # for scripts and agents: never prompts
+envpilot projects create "My App" --no-link            # leave this directory alone
+```
+
+The same rules as **New Project** in the dashboard apply: your role must allow creating projects, and your plan's project limit counts. The slug is made from the name unless you pass `--slug`. A directory that is already linked keeps its link.
+
 ## Multiple projects in one directory
 
 A monorepo often needs several: `--add` appends a link instead of replacing one. One link is **active** at a time; commands act on the active link unless you pass `--project`.

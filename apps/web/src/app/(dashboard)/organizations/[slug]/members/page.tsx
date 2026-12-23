@@ -50,6 +50,27 @@ import { useTimeZone } from "@/hooks/useTimeZone";
 
 const log = createLogger("app/dashboard/organization-members");
 
+/** Email a pending invitation again. Throws with what to tell the person. */
+async function resendInvitation(
+  slug: string,
+  invitationId: string
+): Promise<void> {
+  const response = await fetch(
+    `/api/organizations/${slug}/invitations/${invitationId}`,
+    { method: "POST" }
+  );
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.error || "Failed to resend invitation");
+  }
+  // Resending replaces the link, so a lost email leaves them with none.
+  if (!data.emailSent) {
+    throw new Error(
+      "The invitation email could not be sent, and the earlier link no longer works. Try Resend again."
+    );
+  }
+}
+
 export default function OrganizationMembersPage(props: {
   params: Promise<{ slug: string }>;
 }) {
@@ -555,17 +576,7 @@ function OrganizationMembersPageContent({
 
   async function handleResendInvitation(invitationId: string) {
     try {
-      const response = await fetch(
-        `/api/organizations/${slug}/invitations/${invitationId}`,
-        {
-          method: "POST",
-        }
-      );
-
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || "Failed to resend invitation");
-      }
+      await resendInvitation(slug, invitationId);
       // No manual refetch — Convex reactivity handles updates
     } catch (err) {
       log.error(
