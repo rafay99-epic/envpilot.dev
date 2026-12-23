@@ -107,6 +107,13 @@ export default function VariablesPage() {
   ].sort();
   const createIn = projects.find((project) => project._id === addingTo);
 
+  const openAction = (
+    kind: OrgVariableAction["kind"],
+    variable: OrgVariable
+  ) => {
+    setAction({ kind, variable, filteredProjectId: filteredProject?._id });
+  };
+
   const startAdding = () => {
     const only = projects.length === 1 ? projects[0] : undefined;
     const target = filteredProject ?? only;
@@ -186,8 +193,8 @@ export default function VariablesPage() {
               )
             }
             onReveal={reveal}
-            onEdit={(variable) => setAction({ kind: "edit", variable })}
-            onDelete={(variable) => setAction({ kind: "delete", variable })}
+            onEdit={(variable) => openAction("edit", variable)}
+            onDelete={(variable) => openAction("delete", variable)}
           />
           {/* Rows still loading would move others between pages. */}
           {isLoadingVariables ? (
@@ -212,7 +219,6 @@ export default function VariablesPage() {
         action={action}
         variables={variables}
         onClose={() => setAction(null)}
-        filteredProjectId={filteredProject?._id}
         organizationId={organizationId}
         convexUserId={convexUserId}
         canCreateVariable={canCreate}

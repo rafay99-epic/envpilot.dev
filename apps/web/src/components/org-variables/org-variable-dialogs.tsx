@@ -17,6 +17,11 @@ import { ownOverlapsIn, type OrgVariable } from "@/lib/org-variables";
 export type OrgVariableAction = {
   kind: "edit" | "delete";
   variable: OrgVariable;
+  /**
+   * The project filtered on when this was opened. Kept with the action: if
+   * that project goes away, a change for it must not become one for all.
+   */
+  filteredProjectId: Id<"projects"> | undefined;
 };
 
 /**
@@ -28,7 +33,6 @@ export function OrgVariableDialogs({
   action,
   variables,
   onClose,
-  filteredProjectId,
   organizationId,
   convexUserId,
   canCreateVariable,
@@ -41,7 +45,6 @@ export function OrgVariableDialogs({
   /** The whole list, to find the project's own values for a shared key. */
   variables: readonly OrgVariable[];
   onClose: () => void;
-  filteredProjectId: Id<"projects"> | undefined;
   organizationId: Id<"organizations"> | undefined;
   convexUserId: Id<"users"> | undefined;
   canCreateVariable: boolean;
@@ -51,6 +54,7 @@ export function OrgVariableDialogs({
   tags: Tag[];
 }) {
   const picked = action?.variable;
+  const filteredProjectId = action?.filteredProjectId;
   const shared = picked?.shared;
   const projectId = shared
     ? (filteredProjectId ?? shared.viaProjectId)
