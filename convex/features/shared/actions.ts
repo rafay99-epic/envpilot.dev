@@ -572,11 +572,10 @@ export const update = action({
         environments: args.environments ?? row.environments,
         description: args.description ?? row.description,
         isSensitive: args.isSensitive ?? row.isSensitive,
-        // A new own value starts on the shared schedule unless told otherwise.
+        // A new own value starts on the shared schedule unless this edit set
+        // one. `rotation` is 0 when the edit cleared it: no schedule.
         rotationFrequencyDays:
-          args.rotationFrequencyDays === null
-            ? undefined
-            : (args.rotationFrequencyDays ?? row.rotationFrequencyDays),
+          (rotation ?? row.rotationFrequencyDays) || undefined,
         source: "web",
       }
     );

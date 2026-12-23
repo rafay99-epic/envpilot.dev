@@ -747,7 +747,9 @@ export function UseSharedValueDialog({
       toast.success(
         "requested" in result
           ? "Sent for approval."
-          : `${projectName} uses the shared ${variable.key} again.`
+          : result.kept.length > 0
+            ? `${projectName} uses the shared ${variable.key} again, and keeps its own value in ${result.kept.join(", ")}.`
+            : `${projectName} uses the shared ${variable.key} again.`
       );
       onClose();
     } catch (error) {

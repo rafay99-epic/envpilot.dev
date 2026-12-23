@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { Id } from "@convex/_generated/dataModel";
 import { ShareSecretDrawer } from "@/components/variables";
 import { useRevealSecret } from "@/hooks/useRevealSecret";
@@ -18,20 +19,25 @@ export function ShareDialogs({
   organizationId: Id<"organizations"> | undefined;
 }) {
   const revealSecret = useRevealSecret();
+  // The last variable shared, so the drawer keeps its content while it
+  // slides out after close.
+  const [shown, setShown] = useState(sharingVariable);
+  if (sharingVariable && sharingVariable !== shown) setShown(sharingVariable);
+  const current = sharingVariable ?? shown;
 
-  if (!sharingVariable || !projectId || !organizationId) return null;
+  if (!current || !projectId || !organizationId) return null;
 
   return (
     <ShareSecretDrawer
-      isOpen
+      isOpen={sharingVariable !== null}
       onClose={onCloseSharingVariable}
-      variable={sharingVariable}
+      variable={current}
       organizationId={organizationId}
       projectId={projectId}
       onRevealValue={async () => {
-        if (!sharingVariable.vaultRef) return null;
+        if (!current.vaultRef) return null;
         try {
-          return await revealSecret(sharingVariable.vaultRef);
+          return await revealSecret(current.vaultRef);
         } catch {
           return null;
         }

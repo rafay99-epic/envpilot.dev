@@ -106,7 +106,8 @@ export function BulkActionBar({
   return (
     <>
       <ConfirmDialog
-        isOpen={showBulkDeleteConfirm}
+        // Never offers to delete 0: closed the moment the last target goes.
+        isOpen={showBulkDeleteConfirm && !nothingLeft}
         onClose={() => setShowBulkDeleteConfirm(false)}
         onConfirm={handleBulkDelete}
         title="delete variables"

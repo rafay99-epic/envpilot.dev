@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { toast } from "sonner";
 import type { Id } from "@convex/_generated/dataModel";
 import {
@@ -64,6 +65,18 @@ export function VariableEditDialog({
     canUpdateVariable &&
     !shadowsShared(variable, sharedRows);
   const picker = useSharedPicker(offerProjects ? organizationId : undefined);
+  // The drawer holds the row as it was clicked. After its own update lands
+  // (and a share then fails), a retry must expect the version that update
+  // wrote, not the one the drawer opened with.
+  const [written, setWritten] = useState<{
+    id: string;
+    version: number;
+  } | null>(null);
+  if (!variable && written !== null) setWritten(null);
+  const version =
+    variable && written?.id === variable._id
+      ? written.version
+      : variable?.version;
 
   const handleUpdateVariable = async (
     variableId: Id<"environmentVariables">,
@@ -93,8 +106,11 @@ export function VariableEditDialog({
         // An edit that also shares carries the opened version, so a
         // concurrent change refuses the whole save before anything is
         // written. A plain edit sends none, as before.
-        expectedVersion: sharing ? variable.version : undefined,
+        expectedVersion: sharing ? version : undefined,
       });
+      if (sharing && !result.requested && version !== undefined) {
+        setWritten({ id: variableId, version: version + 1 });
+      }
 
       if (result.requested) {
         // Sharing a row with a pending change would apply that change to
@@ -152,7 +168,7 @@ export function VariableEditDialog({
         // just wrote (every update bumps it by one): a row someone else
         // changed meanwhile is refused instead of shared.
         expectedVersion:
-          variable === null ? undefined : variable.version + (edited ? 1 : 0),
+          version === undefined ? undefined : version + (edited ? 1 : 0),
       });
     } catch (err) {
       const reason = sanitizeConvexError(err);
