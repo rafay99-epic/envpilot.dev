@@ -1,6 +1,6 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { NextResponse } from "next/server";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import { z } from "zod";
@@ -22,6 +22,7 @@ export async function GET(_request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { slug, userId } = await params;
 
@@ -32,7 +33,7 @@ export async function GET(_request: Request, { params }: RouteParams) {
       );
     }
 
-    const resolved = await resolveOrgBySlug(convex, slug);
+    const resolved = await resolveOrgBySlug(authed, slug);
     if (!resolved) {
       return NextResponse.json(
         { error: "Organization not found" },
@@ -42,7 +43,7 @@ export async function GET(_request: Request, { params }: RouteParams) {
 
     const { organizationId } = resolved;
 
-    const sessions = await createAuthedConvexClient(accessToken!).query(
+    const sessions = await authed.query(
       api.features.organizations.memberSessions.getMemberSessions,
       {
         organizationId,
@@ -82,6 +83,7 @@ export async function DELETE(request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { slug, userId } = await params;
 
@@ -92,7 +94,7 @@ export async function DELETE(request: Request, { params }: RouteParams) {
       );
     }
 
-    const resolved = await resolveOrgBySlug(convex, slug);
+    const resolved = await resolveOrgBySlug(authed, slug);
     if (!resolved) {
       return NextResponse.json(
         { error: "Organization not found" },
@@ -118,7 +120,7 @@ export async function DELETE(request: Request, { params }: RouteParams) {
     const workosSessionIds: Array<string | null | undefined> = [];
 
     if (type === "cli" && sessionId) {
-      const result = await createAuthedConvexClient(accessToken!).mutation(
+      const result = await authed.mutation(
         api.features.organizations.memberSessions.revokeMemberCliToken,
         {
           organizationId,
@@ -128,7 +130,7 @@ export async function DELETE(request: Request, { params }: RouteParams) {
       workosSessionIds.push(result.sessionId);
       revokedCount = 1;
     } else if (type === "extension" && sessionId) {
-      await createAuthedConvexClient(accessToken!).mutation(
+      await authed.mutation(
         api.features.organizations.memberSessions.revokeMemberExtensionSession,
         {
           organizationId,
@@ -137,7 +139,7 @@ export async function DELETE(request: Request, { params }: RouteParams) {
       );
       revokedCount = 1;
     } else if (type === "all") {
-      const result = await createAuthedConvexClient(accessToken!).mutation(
+      const result = await authed.mutation(
         api.features.organizations.memberSessions.revokeAllMemberSessions,
         {
           organizationId,
@@ -156,46 +158,6 @@ export async function DELETE(request: Request, { params }: RouteParams) {
     // Revoke the WorkOS sessions so the devices' refresh tokens stop working
     // (the Convex rows are display/scoping records only).
     await revokeWorkosSessions(workosSessionIds);
-
-    // Send email notification to the affected user
-    if (revokedCount > 0) {
-      try {
-        // Get the target user's email
-        const targetUser = await convex.query(
-          api.features.users.users.getById,
-          {
-            userId: userId as Id<"users">,
-          }
-        );
-        const org = await convex.query(
-          api.features.organizations.queries.getById,
-          {
-            organizationId,
-          }
-        );
-
-        if (targetUser?.email && org) {
-          await convex.action(
-            api.features.emails.emails.sendSessionRevocationEmail,
-            {
-              to: targetUser.email,
-              organizationName: org.name,
-              revokedByName: user.firstName
-                ? `${user.firstName} ${user.lastName || ""}`.trim()
-                : user.email || "An administrator",
-              revokedType: type,
-              revokedCount,
-            }
-          );
-        }
-      } catch (emailErr) {
-        reportApiError(
-          emailErr,
-          "DELETE /api/organizations/[slug]/members/[userId]/sessions"
-        );
-        console.error("[SESSIONS] Failed to send revocation email:", emailErr);
-      }
-    }
 
     return NextResponse.json({ success: true, revokedCount });
   } catch (error) {

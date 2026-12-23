@@ -4,6 +4,7 @@ import type { Id } from "../../_generated/dataModel";
 import { requireAuthedUser } from "../../lib/identity";
 import {
   getActiveMembership,
+  getCallerMembership,
   getRoleProfile,
   hasCapability,
   isSuspendedMembership,
@@ -84,29 +85,35 @@ export const listForUser = query({
 });
 
 /**
- * Get a single organization by ID
+ * Get an organization the caller is a member of, by ID
  */
 export const getById = query({
   args: { organizationId: v.id("organizations") },
   handler: async (ctx, args) => {
+    if (!(await getCallerMembership(ctx, args.organizationId))) return null;
     return await ctx.db.get(args.organizationId);
   },
 });
 
 /**
- * Get an organization by slug
+ * Get an organization the caller is a member of, by slug
  */
 export const getBySlug = query({
   args: { slug: v.string() },
   handler: async (ctx, args) => {
-    return await ctx.db
+    const organization = await ctx.db
       .query("organizations")
       .withIndex("by_slug", (q) => q.eq("slug", args.slug))
       .first();
+    if (!organization) return null;
+    // A non-member gets the same answer as a slug that does not exist.
+    return (await getCallerMembership(ctx, organization._id))
+      ? organization
+      : null;
   },
 });
 
-/** Authenticated dashboard lookup. Legacy server adapters use getBySlug. */
+/** The same lookup with the caller's role on it, for the dashboard. */
 export const getBySlugForCurrentUser = query({
   args: { slug: v.string() },
   returns: v.union(organizationForMemberValidator, v.null()),
@@ -125,57 +132,6 @@ export const getBySlugForCurrentUser = query({
     );
     if (!membership) return null;
     return { ...organization, role: membership.role };
-  },
-});
-
-/**
- * Get all members of an organization
- */
-export const getMembers = query({
-  args: { organizationId: v.id("organizations") },
-  handler: async (ctx, args) => {
-    // NOTE: intentionally NOT gated with requireAuthedUser — this query is
-    // composed by several server routes through the unauthenticated
-    // ConvexHttpClient (they enforce their own withAuth() first), e.g.
-    // api/projects/[id]/members, api/variables, api/invitations,
-    // api/users/search. Adding an identity requirement here 500s all of them.
-    // The security-relevant fix is the field pick below: suspendReason /
-    // suspendedBy are audit-only and never leave this query.
-    const memberships = await ctx.db
-      .query("organizationMembers")
-      .withIndex("by_organization", (q) =>
-        q.eq("organizationId", args.organizationId)
-      )
-      .collect();
-
-    const members = await Promise.all(
-      memberships.map(async (membership) => {
-        const user = await ctx.db.get(membership.userId);
-        // Expose only what the members UI needs. `status`/`suspendedAt` drive
-        // the "Suspended" badge; suspendReason + suspendedBy are audit-only
-        // and MUST NOT leak to members (least of all the suspended one).
-        return user
-          ? {
-              _id: membership._id,
-              organizationId: membership.organizationId,
-              userId: membership.userId,
-              role: membership.role,
-              joinedAt: membership.joinedAt,
-              invitedBy: membership.invitedBy,
-              status: membership.status,
-              suspendedAt: membership.suspendedAt,
-              user: {
-                _id: user._id,
-                email: user.email,
-                name: user.name,
-                avatarUrl: user.avatarUrl,
-              },
-            }
-          : null;
-      })
-    );
-
-    return members.filter(Boolean);
   },
 });
 

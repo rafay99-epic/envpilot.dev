@@ -1,6 +1,6 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { NextResponse } from "next/server";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import { z } from "zod";
 import { getOrCreateConvexUser } from "@/lib/convex-helpers";
@@ -26,9 +26,10 @@ export async function GET(_request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { slug } = await params;
-    const resolved = await resolveOrgBySlug(convex, slug);
+    const resolved = await resolveOrgBySlug(authed, slug);
 
     if (!resolved) {
       return NextResponse.json(
@@ -38,10 +39,10 @@ export async function GET(_request: Request, { params }: RouteParams) {
     }
 
     const { organizationId } = resolved;
-    const convexUser = await getOrCreateConvexUser(convex, user);
+    await getOrCreateConvexUser(authed, user.id);
 
     // Check membership
-    const membership = await createAuthedConvexClient(accessToken!).query(
+    const membership = await authed.query(
       api.features.organizations.queries.getMembership,
       {
         organizationId,
@@ -55,7 +56,7 @@ export async function GET(_request: Request, { params }: RouteParams) {
       );
     }
 
-    const organization = await convex.query(
+    const organization = await authed.query(
       api.features.organizations.queries.getById,
       {
         organizationId,
@@ -95,9 +96,10 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { slug } = await params;
-    const resolved = await resolveOrgBySlug(convex, slug);
+    const resolved = await resolveOrgBySlug(authed, slug);
 
     if (!resolved) {
       return NextResponse.json(
@@ -118,22 +120,19 @@ export async function PATCH(request: Request, { params }: RouteParams) {
       );
     }
 
-    const convexUser = await getOrCreateConvexUser(convex, user);
+    await getOrCreateConvexUser(authed, user.id);
 
     // Authorization is enforced in the Convex mutation (assertOrgAction)
     const { name, description, logoUrl } = validation.data;
 
-    await createAuthedConvexClient(accessToken!).mutation(
-      api.features.organizations.mutations.update,
-      {
-        organizationId,
-        name,
-        description,
-        logoUrl,
-      }
-    );
+    await authed.mutation(api.features.organizations.mutations.update, {
+      organizationId,
+      name,
+      description,
+      logoUrl,
+    });
 
-    const organization = await convex.query(
+    const organization = await authed.query(
       api.features.organizations.queries.getById,
       {
         organizationId,
@@ -157,9 +156,10 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { slug } = await params;
-    const resolved = await resolveOrgBySlug(convex, slug);
+    const resolved = await resolveOrgBySlug(authed, slug);
 
     if (!resolved) {
       return NextResponse.json(
@@ -169,15 +169,12 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
     }
 
     const { organizationId } = resolved;
-    const convexUser = await getOrCreateConvexUser(convex, user);
+    await getOrCreateConvexUser(authed, user.id);
 
     // Authorization is enforced in the Convex mutation (assertOrgAction)
-    await createAuthedConvexClient(accessToken!).mutation(
-      api.features.organizations.mutations.remove,
-      {
-        organizationId,
-      }
-    );
+    await authed.mutation(api.features.organizations.mutations.remove, {
+      organizationId,
+    });
 
     return NextResponse.json({ deleted: true });
   } catch (error) {

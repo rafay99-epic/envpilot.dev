@@ -15,6 +15,21 @@
 
 <!-- entry -->
 ---
+title: Stronger checks on who is making a request
+version: v1.73.1
+date: 2026-12-23
+types: [security]
+---
+
+Every request to Envpilot now takes the acting person from their verified session, never from the request itself.
+
+- Your profile email is always read from your sign-in provider.
+- Organization details, member lists, dashboard numbers and usage are only returned to members of that organization.
+- Granting, changing or revoking access to a shared account is always done, and recorded, as the signed-in person.
+- One-time codes for secret links are created on the server and only ever leave by email.
+
+<!-- entry -->
+---
 title: Share one variable across projects from the Add drawer
 version: v1.73.0
 date: 2026-12-21

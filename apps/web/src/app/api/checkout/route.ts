@@ -4,8 +4,10 @@ import { NextResponse } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import { convex, createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
+import { getOrCreateConvexUser } from "@/lib/convex-helpers";
 import { isPaymentsEnabled } from "@/lib/polar";
 import { sanitizeConvexError } from "@/lib/error-messages";
+import { reportApiError } from "@/lib/api-errors";
 
 /**
  * Every exit from this route is tied to one authenticated user and one
@@ -83,24 +85,13 @@ export async function GET(req: Request) {
   });
 
   // Resolve Convex user so we can pass metadata for webhook processing
-  let convexUser = await convex.query(api.features.users.users.getByWorkosId, {
-    workosId: user.id,
+  const convexUser = await getOrCreateConvexUser(
+    createAuthedConvexClient(workosAccessToken!),
+    user.id
+  ).catch((error: unknown) => {
+    reportApiError(error, "GET /api/checkout");
+    return null;
   });
-
-  if (!convexUser) {
-    const userId = await convex.mutation(api.features.users.users.upsert, {
-      workosId: user.id,
-      email: user.email,
-      name:
-        user.firstName && user.lastName
-          ? `${user.firstName} ${user.lastName}`.trim()
-          : user.firstName || user.lastName || undefined,
-      avatarUrl: user.profilePictureUrl || undefined,
-    });
-    convexUser = await convex.query(api.features.users.users.getById, {
-      userId,
-    });
-  }
 
   if (!convexUser) {
     return NextResponse.json(

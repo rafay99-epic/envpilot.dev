@@ -1092,7 +1092,7 @@ export const updateWithValue = action({
     // The variable is loaded unconditionally now: resolving protection needs
     // its current environments and version, not just its key.
     const variable = await ctx.runQuery(
-      api.features.variables.queries.getById,
+      internal.features.variables.queries._getById,
       {
         variableId: args.variableId,
       }

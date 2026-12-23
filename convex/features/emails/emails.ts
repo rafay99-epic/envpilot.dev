@@ -1,6 +1,6 @@
 "use node";
 
-import { action, internalAction } from "../../_generated/server";
+import { internalAction } from "../../_generated/server";
 import { internal } from "../../_generated/api";
 import { v } from "convex/values";
 import { Resend } from "resend";
@@ -92,9 +92,12 @@ async function sendEmail(
 
 // ============================================================
 // Email Actions
+//
+// All internal: a public one is an open relay for Envpilot-branded mail. The
+// mutation that causes an email schedules it, with recipients from the database.
 // ============================================================
 
-export const sendInvitationEmail = action({
+export const sendInvitationEmail = internalAction({
   args: {
     to: v.string(),
     inviterName: v.string(),
@@ -164,7 +167,7 @@ export const sendInvitationEmail = action({
   },
 });
 
-export const sendSessionRevocationEmail = action({
+export const sendSessionRevocationEmail = internalAction({
   args: {
     to: v.string(),
     organizationName: v.string(),
@@ -219,7 +222,7 @@ export const sendSessionRevocationEmail = action({
   },
 });
 
-export const sendOrgTransferEmail = action({
+export const sendOrgTransferEmail = internalAction({
   args: {
     to: v.string(),
     organizationName: v.string(),
@@ -261,7 +264,7 @@ export const sendOrgTransferEmail = action({
   },
 });
 
-export const sendOrgTransferConfirmationEmail = action({
+export const sendOrgTransferConfirmationEmail = internalAction({
   args: {
     to: v.string(),
     organizationName: v.string(),
@@ -342,69 +345,6 @@ export const sendProjectTransferEmailInternal = internalAction({
 // Notification Emails (with preference checking)
 // ============================================================
 
-export const sendVariableChangeEmail = action({
-  args: {
-    userId: v.id("users"),
-    to: v.string(),
-    variableName: v.string(),
-    projectName: v.string(),
-    changedByName: v.string(),
-    changeType: v.union(
-      v.literal("created"),
-      v.literal("updated"),
-      v.literal("deleted")
-    ),
-  },
-  handler: async (ctx, args) => {
-    const prefs = await ctx.runQuery(
-      internal.features.users.preferences.getByUserIdInternal,
-      {
-        userId: args.userId,
-      }
-    );
-    if (prefs?.emailNotifications?.variableChanges === false) {
-      return { success: true, skipped: true };
-    }
-
-    const safeVar = escapeHtml(args.variableName);
-    const safeProject = escapeHtml(args.projectName);
-    const safeChangedBy = escapeHtml(args.changedByName);
-    const initial = args.projectName.charAt(0).toUpperCase();
-
-    const actionWord =
-      args.changeType === "created"
-        ? "added a new variable to"
-        : args.changeType === "updated"
-          ? "updated a variable in"
-          : "deleted a variable from";
-
-    const html = emailWrapper(
-      `Variable ${args.changeType} - ${safeProject}`,
-      [
-        iconRow(initial),
-        headingRow(
-          `Variable ${args.changeType.charAt(0).toUpperCase() + args.changeType.slice(1)}`
-        ),
-        paragraphRow(
-          `<strong>${safeChangedBy}</strong> ${actionWord} <strong>${safeProject}</strong>.<br><br><span style="font-size: 14px; color: #71717a;">Variable: <code style="${CODE_STYLE}">${safeVar}</code></span>`
-        ),
-        footerRow(
-          'You received this because you have variable change notifications enabled. <a href="#" style="color: #71717a;">Manage preferences</a>'
-        ),
-      ].join("")
-    );
-
-    const text = `Variable ${args.changeType} - ${args.projectName}\n\n${args.changedByName} ${actionWord} ${args.projectName}.\n\nVariable: ${args.variableName}`;
-
-    return sendEmail(
-      args.to,
-      `Variable ${args.variableName} ${args.changeType} in ${args.projectName}`,
-      html,
-      text
-    );
-  },
-});
-
 /**
  * One email for a whole batch of variables.
  *
@@ -412,7 +352,7 @@ export const sendVariableChangeEmail = action({
  * 8-variable template in a 5-member org sent 40 emails for a single click and
  * a 48-variable one sent 240. Honours the same `variableChanges` preference.
  */
-export const sendVariableBatchEmail = action({
+export const sendVariableBatchEmail = internalAction({
   args: {
     userId: v.id("users"),
     to: v.string(),
@@ -465,7 +405,7 @@ export const sendVariableBatchEmail = action({
   },
 });
 
-export const sendMemberUpdateEmail = action({
+export const sendMemberUpdateEmail = internalAction({
   args: {
     userId: v.id("users"),
     to: v.string(),
@@ -1244,4 +1184,31 @@ export const sendDocLinkEmail = internalAction({
 
     return sendEmail(args.to, subject, html, text);
   },
+});
+
+// ============================================================
+// Secret Share Codes
+// ============================================================
+
+export const sendShareOtpEmail = internalAction({
+  args: { to: v.string(), otp: v.string() },
+  handler: async (_ctx, args) =>
+    sendEmail(
+      args.to,
+      "Your Envpilot verification code",
+      emailWrapper(
+        "Your verification code",
+        [
+          iconRow("#"),
+          headingRow("Your verification code"),
+          paragraphRow(
+            `<code style="${CODE_STYLE}; font-size: 28px; letter-spacing: 8px;">${escapeHtml(args.otp)}</code><br><br>This code expires in 5 minutes.`
+          ),
+          footerRow(
+            "If you didn't request this code, you can safely ignore this email."
+          ),
+        ].join("")
+      ),
+      `Your Envpilot verification code: ${args.otp}\n\nThis code expires in 5 minutes. If you didn't request it, you can safely ignore this email.`
+    ),
 });

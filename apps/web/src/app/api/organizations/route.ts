@@ -1,7 +1,8 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { NextResponse } from "next/server";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
+import { getOrCreateConvexUser } from "@/lib/convex-helpers";
 import { z } from "zod";
 import {
   ACTIVE_ORG_COOKIE_NAME,
@@ -34,39 +35,12 @@ export async function GET() {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
-    // First, ensure the user exists in Convex
-    let convexUser = await convex.query(
-      api.features.users.users.getByWorkosId,
-      {
-        workosId: user.id,
-      }
-    );
+    // The `users` row must exist before the session identity resolves.
+    await getOrCreateConvexUser(authed, user.id);
 
-    if (!convexUser) {
-      // Sync the user first
-      const userId = await convex.mutation(api.features.users.users.upsert, {
-        workosId: user.id,
-        email: user.email,
-        name:
-          user.firstName && user.lastName
-            ? `${user.firstName} ${user.lastName}`.trim()
-            : user.firstName || user.lastName || undefined,
-        avatarUrl: user.profilePictureUrl || undefined,
-      });
-      convexUser = await convex.query(api.features.users.users.getById, {
-        userId,
-      });
-    }
-
-    if (!convexUser) {
-      return NextResponse.json(
-        { error: "Failed to sync user" },
-        { status: 500 }
-      );
-    }
-
-    const organizations = await createAuthedConvexClient(accessToken!).query(
+    const organizations = await authed.query(
       api.features.organizations.queries.listForUser,
       {}
     );
@@ -92,6 +66,7 @@ export async function POST(request: Request) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const body = await request.json();
     const validation = createOrgSchema.safeParse(body);
@@ -103,47 +78,21 @@ export async function POST(request: Request) {
       );
     }
 
-    // Ensure user exists in Convex
-    let convexUser = await convex.query(
-      api.features.users.users.getByWorkosId,
-      {
-        workosId: user.id,
-      }
-    );
-
-    if (!convexUser) {
-      const userId = await convex.mutation(api.features.users.users.upsert, {
-        workosId: user.id,
-        email: user.email,
-        name:
-          user.firstName && user.lastName
-            ? `${user.firstName} ${user.lastName}`.trim()
-            : user.firstName || user.lastName || undefined,
-        avatarUrl: user.profilePictureUrl || undefined,
-      });
-      convexUser = await convex.query(api.features.users.users.getById, {
-        userId,
-      });
-    }
-
-    if (!convexUser) {
-      return NextResponse.json(
-        { error: "Failed to sync user" },
-        { status: 500 }
-      );
-    }
+    // The `users` row must exist before the session identity resolves.
+    await getOrCreateConvexUser(authed, user.id);
 
     const { name, slug, description } = validation.data;
 
-    const organizationId = await createAuthedConvexClient(
-      accessToken!
-    ).mutation(api.features.organizations.mutations.create, {
-      name,
-      slug,
-      description,
-    });
+    const organizationId = await authed.mutation(
+      api.features.organizations.mutations.create,
+      {
+        name,
+        slug,
+        description,
+      }
+    );
 
-    const organization = await convex.query(
+    const organization = await authed.query(
       api.features.organizations.queries.getById,
       {
         organizationId,

@@ -1,8 +1,8 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { NextResponse } from "next/server";
 import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { getOrCreateConvexUser } from "@/lib/convex-helpers";
 import { api } from "@convex/_generated/api";
-import type { Id } from "@convex/_generated/dataModel";
 import {
   ACTIVE_ORG_COOKIE_NAME,
   ACTIVE_ORG_COOKIE_TTL_SECONDS,
@@ -84,62 +84,26 @@ export async function POST(_request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const resolvedParams = await params;
     const { token } = resolvedParams;
 
-    // Ensure user exists in Convex
-    let convexUser = await convex.query(
-      api.features.users.users.getByWorkosId,
+    // Ensures the `users` row exists so the accepting identity resolves.
+    await getOrCreateConvexUser(authed, user.id);
+
+    const organizationId = await authed.mutation(
+      api.features.organizations.invitations.accept,
       {
-        workosId: user.id,
+        token,
       }
     );
 
-    if (!convexUser) {
-      const userId = await convex.mutation(api.features.users.users.upsert, {
-        workosId: user.id,
-        email: user.email,
-        name:
-          user.firstName && user.lastName
-            ? `${user.firstName} ${user.lastName}`.trim()
-            : user.firstName || user.lastName || undefined,
-        avatarUrl: user.profilePictureUrl || undefined,
-      });
-      convexUser = await convex.query(api.features.users.users.getById, {
-        userId,
-      });
-    }
-
-    if (!convexUser) {
-      return NextResponse.json(
-        { error: "Failed to sync user" },
-        { status: 500 }
-      );
-    }
-
-    // The accepting user is derived server-side from the session JWT
-    // (requireAuthedUser); the getByWorkosId/upsert above guarantees the
-    // `users` row exists so that identity resolves.
-    const organizationId = await createAuthedConvexClient(
-      accessToken!
-    ).mutation(api.features.organizations.invitations.accept, {
-      token,
-    });
-
-    const organization = await convex.query(
+    const organization = await authed.query(
       api.features.organizations.queries.getById,
       {
         organizationId,
       }
-    );
-
-    // Notify existing org members about the new member (non-blocking)
-    notifyMemberUpdate(
-      convexUser._id,
-      convexUser.name || convexUser.email || "A new member",
-      organizationId,
-      "added"
     );
 
     const response = NextResponse.json({
@@ -212,55 +176,5 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
       error instanceof Error ? error.message : "Failed to decline invitation";
 
     return NextResponse.json({ error: message }, { status: 500 });
-  }
-}
-
-/**
- * Notify org members about a team change (non-blocking).
- */
-async function notifyMemberUpdate(
-  subjectUserId: Id<"users">,
-  memberName: string,
-  organizationId: Id<"organizations">,
-  updateType: "added" | "removed" | "role_changed",
-  role?: string
-) {
-  try {
-    const org = await convex.query(api.features.organizations.queries.getById, {
-      organizationId,
-    });
-    const members = await convex.query(
-      api.features.organizations.queries.getMembers,
-      {
-        organizationId,
-      }
-    );
-    const orgName = org?.name || "Unknown organization";
-
-    for (const member of members) {
-      if (!member?.user?.email || member.user._id === subjectUserId) continue;
-      convex
-        .action(api.features.emails.emails.sendMemberUpdateEmail, {
-          userId: member.user._id,
-          to: member.user.email,
-          organizationName: orgName,
-          memberName,
-          updateType,
-          role,
-        })
-        .catch((err: unknown) =>
-          log.error(
-            "member_update_email_failed",
-            { organizationId, updateType, subjectUserId },
-            err
-          )
-        );
-    }
-  } catch (err) {
-    log.error(
-      "member_update_notification_failed",
-      { organizationId, updateType, subjectUserId },
-      err
-    );
   }
 }
