@@ -63,21 +63,21 @@ function exists(path: string): boolean {
   return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
-/** Write one env file from its projects. False when there was nothing to do. */
+/** Write one env file from its projects, unless one is already there. */
 async function writeEnvironment(
   root: string,
   path: string,
   environment: string,
   projects: readonly ProjectEntry[]
-): Promise<boolean> {
+): Promise<void> {
   const name = relative(root, path);
   if (!isIgnored(path, root)) {
     say(`${name} is not in .gitignore, so it was not written.`);
-    return false;
+    return;
   }
   if (exists(path)) {
     say(`${name} is already here, so it was left alone.`);
-    return false;
+    return;
   }
 
   const api = createAPIClient();
@@ -97,8 +97,8 @@ async function writeEnvironment(
     )
   );
   const count = Object.keys(values).length;
-  if (count === 0) return false;
-  if (exists(path)) return false;
+  if (count === 0) return;
+  if (exists(path)) return;
   writeEnvFile(path, values, { sort: true });
 
   // Several projects can share one file: the strictest one decides.
@@ -114,7 +114,6 @@ async function writeEnvironment(
   say(
     `${name} is ready (${count} ${count === 1 ? "variable" : "variables"} from ${projects.map((p) => p.projectName || p.projectId).join(", ")}).`
   );
-  return true;
 }
 
 /**
@@ -162,21 +161,26 @@ async function prepareDirectory(
     return;
   }
 
-  const ready: string[] = [];
   for (const [environment, projects] of files) {
     if (signal?.aborted) return;
     const path = getEnvPathForEnvironment(environment, target);
     try {
-      if (await writeEnvironment(root, path, environment, projects)) {
-        ready.push(basename(path));
-      }
+      await writeEnvironment(root, path, environment, projects);
     } catch (err) {
       say(
         `could not download ${relative(root, path)} (${sanitizeConvexError(err)}). Run \`envpilot pull\` in this worktree.`
       );
     }
   }
-  if (directory === ".") copyEnvLinks(mainRoot, root, ready);
+  if (directory !== ".") return;
+  const names = [...files.keys()].map((environment) =>
+    basename(getEnvPathForEnvironment(environment))
+  );
+  copyEnvLinks(
+    mainRoot,
+    root,
+    names.filter((name) => exists(join(root, name)))
+  );
 }
 
 function isWritable(path: string): boolean {

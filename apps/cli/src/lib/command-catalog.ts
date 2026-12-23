@@ -281,7 +281,7 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description:
       "Inject project secrets into a child process without writing a .env file (envpilot run -- bun dev).",
     argv: ["run"],
-    args: "[--env <environment>] [--project <name-or-id>] [--require <keys>] [--preserve-env <keys>] [--no-heal] [--mount <path>] [--print] -- <command> [args...]",
+    args: "[--env <environment>] [--project <name-or-id>] [--require <keys>] [--preserve-env <keys>] [--no-heal] [--mount <path>] [--allow-partial] [--shell] [--print] -- <command> [args...]",
     examples: [
       ["run", "--", "bun", "dev"],
       ["run", "--env", "production", "--", "node", "server.js"],

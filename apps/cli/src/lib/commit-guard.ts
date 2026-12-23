@@ -133,12 +133,7 @@ function upsertHookBlock(
   { start, end, block }: { start: string; end: string; block: string }
 ): "installed" | "updated" {
   mkdirSync(dirname(hookPath), { recursive: true });
-  let existing = "";
-  try {
-    existing = readFileSync(hookPath, "utf-8");
-  } catch {
-    // File doesn't exist
-  }
+  const existing = readHook(hookPath);
 
   const startIdx = existing.indexOf(start);
   const endIdx = existing.indexOf(end);
@@ -156,6 +151,20 @@ function upsertHookBlock(
   const body = rest?.trim() ? `\n${rest.trim()}\n` : "";
   atomicWriteFileSync(hookPath, `${shebang}\n\n${block}\n${body}`, 0o755);
   return "installed";
+}
+
+/** A hook file's content, empty when there is none. */
+function readHook(hookPath: string): string {
+  try {
+    return readFileSync(hookPath, "utf-8");
+  } catch {
+    return "";
+  }
+}
+
+/** Our blocks are shell: in a Python or Node hook they would break it. */
+function isShellHook(content: string): boolean {
+  return !content.startsWith("#!") || /^#!.*sh\b/.test(content);
 }
 
 /**
@@ -177,6 +186,13 @@ export function installCommitGuard(repoRoot?: string): {
 
   try {
     const hookPath = join(getHooksDir(root), "pre-commit");
+    if (!isShellHook(readHook(hookPath))) {
+      return {
+        installed: false,
+        hookPath: null,
+        message: `${hookPath} is not a shell script, so the commit guard was not added.`,
+      };
+    }
     const change = upsertHookBlock(hookPath, {
       start: HOOK_START_MARKER,
       end: HOOK_END_MARKER,
@@ -229,9 +245,18 @@ fi
 ${WORKTREE_END_MARKER}`;
 }
 
+/** Whether an upgrade moved the node or CLI the block calls. */
+function pathsAreGone(content: string): boolean {
+  const paths = /\[ -x '(.+)' \] && \[ -f '(.+)' \]/.exec(content)?.slice(1);
+  return (paths ?? []).some(
+    (path) => !existsSync(path.replaceAll("'\\''", "'"))
+  );
+}
+
 export type WorktreeHookState =
   /** `ours` is false when a person added the line, or we may not edit it. */
   | { state: "installed"; hookPath: string; ours: boolean }
+  /** Not there, or it calls a node or CLI that has moved. */
   | { state: "missing"; hookPath: string }
   /** The hooks folder is committed or shared with other repos: not ours. */
   | { state: "manual"; hookPath: string }
@@ -256,16 +281,12 @@ export function worktreeHookState(directory?: string): WorktreeHookState {
   const root = findGitRoot(directory);
   if (!root) return { state: "no-repo" };
   const hookPath = join(getHooksDir(root), "post-checkout");
-  let content = "";
-  try {
-    content = readFileSync(hookPath, "utf-8");
-  } catch {
-    // Not there yet
-  }
-  const isShell = !content.startsWith("#!") || /^#!.*sh\b/.test(content);
-  const ours = isShell && isInside(resolveGitDir(root), hookPath);
+  const content = readHook(hookPath);
+  const ours = isShellHook(content) && isInside(resolveGitDir(root), hookPath);
   if (content.includes(WORKTREE_START_MARKER)) {
-    return { state: "installed", hookPath, ours };
+    return ours && pathsAreGone(content)
+      ? { state: "missing", hookPath }
+      : { state: "installed", hookPath, ours };
   }
   if (content.includes("envpilot hook post-checkout")) {
     return { state: "installed", hookPath, ours: false };

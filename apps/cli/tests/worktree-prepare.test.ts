@@ -7,6 +7,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -160,6 +161,18 @@ it("refuses a partial set instead of writing it", async () => {
   await prepareWorktree(tree, main);
   expect(existsSync(env(".env.local"))).toBe(false);
   expect(said.join()).toContain("could not return every variable");
+});
+
+it("links apps to a root file that was already there", async () => {
+  link(["app", "development"]);
+  mkdirSync(join(main, "web"));
+  mkdirSync(join(tree, "web"));
+  writeFileSync(join(tree, "web", "a.ts"), "");
+  execFileSync("git", ["add", "web"], { cwd: tree });
+  symlinkSync("../.env.local", join(main, "web", ".env.local"));
+  writeFileSync(env(".env.local"), "MINE=1");
+  await prepareWorktree(tree, main);
+  expect(readFileSync(env("web/.env.local"), "utf-8")).toBe("MINE=1");
 });
 
 it("refuses a set the server cut short", async () => {

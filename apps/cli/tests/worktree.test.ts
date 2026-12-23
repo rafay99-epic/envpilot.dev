@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { filesToPrepare, isNewCheckout } from "../src/commands/hook.js";
 import {
+  installCommitGuard,
   installWorktreeHook,
   worktreeHookState,
 } from "../src/lib/commit-guard.js";
@@ -245,6 +246,23 @@ describe("installing the hook", () => {
     writeFileSync(hook(), line);
     expect(installWorktreeHook(main).state).toBe("installed");
     expect(readFileSync(hook(), "utf-8")).toBe(line);
+  });
+
+  it("counts as missing once an upgrade moved node, and is repaired", () => {
+    installWorktreeHook(main);
+    const good = readFileSync(hook(), "utf-8");
+    writeFileSync(hook(), good.replaceAll(process.execPath, "/gone/node"));
+    expect(worktreeHookState(main).state).toBe("missing");
+    installWorktreeHook(main);
+    expect(readFileSync(hook(), "utf-8")).toBe(good);
+  });
+
+  it("does not put the commit guard in a hook that is not shell", () => {
+    mkdirSync(join(main, ".git", "hooks"), { recursive: true });
+    const preCommit = join(main, ".git", "hooks", "pre-commit");
+    writeFileSync(preCommit, "#!/usr/bin/env python3\nprint(1)\n");
+    expect(installCommitGuard(main).installed).toBe(false);
+    expect(readFileSync(preCommit, "utf-8")).not.toContain("ENVPILOT");
   });
 
   it("never edits a committed hook that already has the line", () => {
