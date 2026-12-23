@@ -34,7 +34,7 @@ export function UsedIn({
   const count = names.length + shared.hiddenCount;
   const others = [
     ...(shared.hiddenCount > 0
-      ? [`${shared.hiddenCount} you cannot open`]
+      ? [`${shared.hiddenCount} where you cannot see it`]
       : []),
     ...(shared.everyProject ? ["new projects"] : []),
   ];
