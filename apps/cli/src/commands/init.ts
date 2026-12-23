@@ -385,14 +385,16 @@ function backfillNames(config: ProjectConfigV2): ProjectConfigV2 {
 /** Give future git worktrees of this repo their secrets. */
 export function setUpWorktrees(): void {
   try {
-    const isNew = worktreeHookState().state !== "installed";
-    const hook = installWorktreeHook();
     const mainRoot = unlinkedMainCheckout();
     if (mainRoot) {
       info(
         `Only this worktree is linked. To give new ones their secrets too, run \`envpilot init\` in ${mainRoot}.`
       );
-    } else if (hook.state === "installed" && isNew) {
+      return;
+    }
+    const isNew = worktreeHookState().state !== "installed";
+    const hook = installWorktreeHook();
+    if (hook.state === "installed" && isNew) {
       info(
         "New git worktrees of this repo will get these secrets by themselves."
       );

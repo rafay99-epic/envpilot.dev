@@ -97,7 +97,12 @@ async function writeEnvironment(
     )
   );
   const count = Object.keys(values).length;
-  if (count === 0) return;
+  if (count === 0) {
+    say(
+      `there are no ${environment} variables yet, so ${name} was not written.`
+    );
+    return;
+  }
   if (exists(path)) return;
   writeEnvFile(path, values, { sort: true });
 
