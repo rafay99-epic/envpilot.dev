@@ -118,7 +118,8 @@ export function VariablesPanel({
   const { merged, sharedLoading } = useWithSharedRows(
     convexUserId ? projectId : undefined,
     baseVariables,
-    isSearching ? trimmedSearch : ""
+    isSearching ? trimmedSearch : "",
+    tags
   );
   const filteredVariables = filterRows(merged, {
     environment: selectedEnvironment,
@@ -213,16 +214,23 @@ function filterRows(
 
 /**
  * This project's rows plus the shared rows that reach it, as one list. A
- * search term also filters the shared rows, as the server does for own ones.
+ * search term also filters the shared rows by key, description and tag
+ * name, as the server does for own ones.
  */
 function useWithSharedRows(
   projectId: Id<"projects"> | undefined,
   own: Variable[],
-  searchTerm: string
+  searchTerm: string,
+  tags: readonly Tag[]
 ): { merged: Variable[]; sharedLoading: boolean } {
   const data = useSharedForProject(projectId);
+  const tagName = new Map(tags.map((tag) => [tag._id, tag.name]));
   const shared = (data?.rows ?? []).filter((row) =>
-    matchesSearch(row, searchTerm)
+    matchesSearch(
+      row,
+      searchTerm,
+      (row.tagIds ?? []).flatMap((id) => tagName.get(id) ?? [])
+    )
   );
   return {
     merged: mergeSharedRows<Variable>(own, shared, sharedToListable),

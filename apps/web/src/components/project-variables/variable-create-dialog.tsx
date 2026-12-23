@@ -134,8 +134,8 @@ export function VariableCreateDialog({
         { projectId, organizationId, key: data.key },
         err
       );
-      // As on the own-value path: a bulk paste reports one summary.
-      if (!options?.silent) toast.error(message);
+      // No toast: a single create shows the message in the form's banner,
+      // and a bulk paste reports one summary. The throw carries it to both.
       throw new Error(message);
     }
   };

@@ -322,24 +322,46 @@ describe("canEditOnlyHere", () => {
 
   it("needs update when this project already has its own value", () => {
     expect(
-      canEditOnlyHere({ overriddenHere: false }, [["production"]], rights)
+      canEditOnlyHere(
+        { overriddenHere: false, ownVersion: null },
+        [["production"]],
+        rights
+      )
     ).toBe(false);
-    expect(canEditOnlyHere({ overriddenHere: false }, [], rights)).toBe(true);
+    expect(
+      canEditOnlyHere({ overriddenHere: false, ownVersion: null }, [], rights)
+    ).toBe(true);
   });
 
   it("trusts the server flag when the own row is not loaded", () => {
-    expect(canEditOnlyHere({ overriddenHere: true }, [], rights)).toBe(false);
     expect(
-      canEditOnlyHere({ overriddenHere: true }, undefined, {
+      canEditOnlyHere({ overriddenHere: true, ownVersion: 3 }, [], rights)
+    ).toBe(false);
+    expect(
+      canEditOnlyHere({ overriddenHere: true, ownVersion: 3 }, undefined, {
         canCreate: false,
         canUpdate: true,
       })
     ).toBe(true);
   });
 
+  it("is closed when the key is split over several own rows", () => {
+    const both = { canCreate: true, canUpdate: true };
+    expect(
+      canEditOnlyHere(
+        { overriddenHere: false, ownVersion: null },
+        [["production"], ["staging"]],
+        both
+      )
+    ).toBe(false);
+    expect(
+      canEditOnlyHere({ overriddenHere: true, ownVersion: null }, [], both)
+    ).toBe(false);
+  });
+
   it("needs create when it has none", () => {
     expect(
-      canEditOnlyHere({ overriddenHere: false }, undefined, {
+      canEditOnlyHere({ overriddenHere: false, ownVersion: null }, undefined, {
         canCreate: false,
         canUpdate: true,
       })

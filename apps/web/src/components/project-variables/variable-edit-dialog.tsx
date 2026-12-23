@@ -117,7 +117,7 @@ export function VariableEditDialog({
         // the shared value, so the share waits for the approval.
         if (sharing) {
           toast.warning(
-            "The edit was sent for approval, so it was not shared yet. Turn on the other projects again once it is applied."
+            "The edit was sent for approval, so it was not shared yet. Once it is approved, edit the variable again to share it."
           );
         } else {
           toast.success("Sent for approval.");
@@ -127,7 +127,7 @@ export function VariableEditDialog({
       if (!sharing) toast.success("Variable updated successfully.");
     } catch (err) {
       const message = sharing
-        ? sanitizeConvexError(err)
+        ? sanitizeConvexError(err) || "Failed to update variable"
         : err instanceof Error
           ? err.message
           : "Failed to update variable";

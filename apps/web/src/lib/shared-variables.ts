@@ -326,13 +326,15 @@ export function hasOwnValue(
 /**
  * Whether "Only this project" is open to the caller: it updates the
  * project's existing own value when there is one (update right), else
- * creates one (create right).
+ * creates one (create right). Never when the key is split over several own
+ * rows: those are edited directly.
  */
 export function canEditOnlyHere(
-  row: Pick<SharedRow, "overriddenHere">,
+  row: Pick<SharedRow, "overriddenHere" | "ownVersion">,
   ownOverlaps: readonly string[][] | undefined,
   rights: { canCreate: boolean; canUpdate: boolean }
 ): boolean {
+  if (hasSplitOwnValues(row, ownOverlaps ?? [])) return false;
   return hasOwnValue(row, ownOverlaps) ? rights.canUpdate : rights.canCreate;
 }
 
@@ -454,12 +456,15 @@ export function matchesSharingFilter(
 /** Lowercased key/description match, the same rule the server search uses. */
 export function matchesSearch(
   row: { key: string; description?: string },
-  term: string
+  term: string,
+  /** The row's tag names: the server's own-row search matches them too. */
+  tagNames: readonly string[] = []
 ): boolean {
   const needle = term.trim().toLowerCase();
   if (needle === "") return true;
   return (
     row.key.toLowerCase().includes(needle) ||
-    (row.description?.toLowerCase().includes(needle) ?? false)
+    (row.description?.toLowerCase().includes(needle) ?? false) ||
+    tagNames.some((name) => name.toLowerCase().includes(needle))
   );
 }

@@ -117,17 +117,25 @@ export function SharedVariableEditDialog({
   const protection = useProtection(row ? projectId : undefined);
   const picker = useSharedPicker(row ? organizationId : undefined);
   const [scope, setScope] = useEditScope(row);
+  // The row as the form was filled from it (the form fills once per row):
+  // edits are compared with this, so a field someone else changed meanwhile
+  // never counts as the user's change.
+  const [filled, setFilled] = useState<SharedRow | null>(null);
+  if ((row?.variableId ?? null) !== (filled?.variableId ?? null)) {
+    setFilled(row);
+  }
 
   const handleSave = async (
     _variableId: Id<"environmentVariables">,
     data: VariableFormData
   ) => {
     if (!row || !projectId) return;
+    const opened = filled ?? row;
     const rotation = showRotation
-      ? rotationChange(row.rotationFrequencyDays, data.rotationFrequencyDays)
+      ? rotationChange(opened.rotationFrequencyDays, data.rotationFrequencyDays)
       : undefined;
     const fieldsChanged =
-      rotation !== undefined || editsSharedFields(row, data);
+      rotation !== undefined || editsSharedFields(opened, data);
     const reach = data.reach ?? row.reach;
     // Compared with what the drawer opened with, not the live row: a
     // projects change someone else made meanwhile is never written back.
@@ -171,11 +179,11 @@ export function SharedVariableEditDialog({
         // only the ones the user changed, so a project's own description and
         // sensitive flag survive a value-only edit.
         description:
-          scope === "all" || data.description !== (row.description ?? "")
+          scope === "all" || data.description !== (opened.description ?? "")
             ? data.description
             : undefined,
         isSensitive:
-          scope === "all" || data.isSensitive !== row.isSensitive
+          scope === "all" || data.isSensitive !== opened.isSensitive
             ? data.isSensitive
             : undefined,
         rotationFrequencyDays: rotation,
@@ -727,14 +735,20 @@ export function UseSharedValueDialog({
   projectId: Id<"projects"> | undefined;
   projectName: string;
 }) {
-  // Live, so the preview matches what the revert will do now.
+  // Live only, so the preview matches what the revert will do now.
   const live = useSharedForProject(variable ? projectId : undefined)?.rows;
-  const rows =
-    variable && live
-      ? shadowedRows(variable, live)
-      : (variable?.overrides ?? []);
+  const rows = variable && live ? shadowedRows(variable, live) : [];
   const { revertAllToShared } = useSharedActions();
   const [isWorking, setIsWorking] = useState(false);
+  // Nothing left to rejoin (someone reverted it, or the shared row left this
+  // project): say so and close, instead of vanishing mid-read.
+  const goneKey =
+    variable && live !== undefined && rows.length === 0 ? variable.key : null;
+  useEffect(() => {
+    if (goneKey === null) return;
+    toast(`${goneKey} no longer has a shared value in ${projectName}.`);
+    onClose();
+  }, [goneKey, projectName, onClose]);
 
   if (!variable || rows.length === 0 || !projectId) return null;
 
