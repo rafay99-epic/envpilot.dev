@@ -435,7 +435,9 @@ export async function fileChangeRequest(
           .filter((q) =>
             q.and(
               q.eq(q.field("label"), args.label),
-              q.eq(q.field("kind"), args.kind)
+              q.eq(q.field("kind"), args.kind),
+              // A variable and an account may share a name.
+              q.eq(q.field("resourceType"), args.resourceType)
             )
           )
           .first();
@@ -450,6 +452,17 @@ export async function fileChangeRequest(
     if (duplicate.requestedBy !== actor._id) {
       throw new ConvexError(
         `There is already a pending ${args.kind} request for ${args.label}. Wait for it to be reviewed, or cancel it first.`
+      );
+    }
+    // An agent reads "proposed" as "my new value is waiting". Returning the
+    // older request would drop that value without a word, so refuse. Inside
+    // the transaction, so two overlapping calls cannot both slip past.
+    if (
+      args.source === "mcp" &&
+      (args.kind === "create" || args.kind === "update")
+    ) {
+      throw new ConvexError(
+        `A change to "${args.label}" is already waiting for review (request ${duplicate._id}). Cancel that request first, or wait for it.`
       );
     }
     // The requester's own refile is idempotent, so a partially filed CLI push

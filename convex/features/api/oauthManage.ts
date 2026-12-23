@@ -91,7 +91,6 @@ import { vaultCreate } from "../vault/vault";
 import { consumeRateLimit } from "./helpers";
 import { requireAgentVisibleProject } from "./oauth";
 import {
-  assertNoPendingUpdate,
   deleteVaultObject,
   findAccount,
   findFileAtPath,
@@ -178,9 +177,6 @@ async function propose(
     payload?: Record<string, unknown>;
   }
 ): Promise<Extract<WriteResult, { status: "proposed" }>> {
-  if (change.kind === "update" && change.targetId !== undefined) {
-    await assertNoPendingUpdate(ctx, user._id, change.targetId, change.label);
-  }
   const requestId = await fileChangeRequest(
     ctx,
     {
@@ -213,6 +209,17 @@ const removeResultValidator = v.union(
   })
 );
 type RemoveResult = Infer<typeof removeResultValidator>;
+
+/**
+ * Taking a protected item out of one environment is filed, and later applied,
+ * as an edit of its environments, so the delete right alone cannot do it.
+ */
+function assertMayNarrow(label: string, writable: boolean): void {
+  if (writable) return;
+  throw new ConvexError(
+    `Taking "${label}" out of one protected environment changes the item, which your role cannot do. Pass all_environments to ask for the whole item to be deleted.`
+  );
+}
 
 function trashedResult(stillIn: string[]): RemoveResult {
   return stillIn.length > 0
@@ -368,6 +375,9 @@ export const setVariables = action({
         value: entry.value,
         organizationId: plan.organizationId,
         projectId: plan.projectId,
+        // Object names end in the current millisecond without this, so two
+        // overlapping calls for the same key could collide.
+        idempotencyKey: crypto.randomUUID(),
       });
       minted.push(id);
       await recordValueHash(ctx, {
@@ -511,24 +521,6 @@ export const _planSetVariables = internalQuery({
     const createsAreProtected =
       protectedEnvironmentsIn(project, [args.environment]).length > 0;
 
-    // Refiling a key that already waits for review returns the old request
-    // with the old value, so those keys are refused with the reason instead.
-    const waiting = createsAreProtected
-      ? await ctx.db
-          .query("changeRequests")
-          .withIndex("by_project_status", (q) =>
-            q.eq("projectId", project._id).eq("status", "pending")
-          )
-          .filter((q) =>
-            q.and(
-              q.eq(q.field("requestedBy"), user._id),
-              q.eq(q.field("resourceType"), "variable"),
-              q.eq(q.field("kind"), "create")
-            )
-          )
-          .collect()
-      : [];
-
     const targets: SetPlan["targets"] = [];
     const refused: SetPlan["refused"] = [];
     for (const entry of args.variables) {
@@ -548,11 +540,6 @@ export const _planSetVariables = internalQuery({
         if (!row) {
           if (!canCreate) {
             throw new ConvexError("Your role cannot create variables");
-          }
-          if (waiting.some((request) => request.label === entry.key)) {
-            throw new ConvexError(
-              "This key is already waiting for review. Cancel that request first, or wait for it."
-            );
           }
           targets.push({ key: entry.key, target: null });
           continue;
@@ -575,9 +562,6 @@ export const _planSetVariables = internalQuery({
         }
         const isProtected =
           protectedEnvironmentsIn(project, row.environments).length > 0;
-        if (isProtected) {
-          await assertNoPendingUpdate(ctx, user._id, row._id, entry.key);
-        }
         targets.push({
           key: entry.key,
           target: {
@@ -740,7 +724,7 @@ export const _deleteVariables = internalMutation({
     const results: DeletedVariables = [];
     const freed = new Map<string, string[]>();
     for (const key of keys) {
-      const { variable } = await findVariable(
+      const { variable, access } = await findVariable(
         ctx,
         user._id,
         project,
@@ -756,6 +740,7 @@ export const _deleteVariables = internalMutation({
       );
       let result: RemoveResult;
       if (protectedEnvironments.length > 0) {
+        if (remaining.length > 0) assertMayNarrow(key, access === "write");
         result = await propose(ctx, user, project, protectedEnvironments, {
           resourceType: "variable",
           kind: remaining.length > 0 ? "update" : "delete",
@@ -1003,6 +988,16 @@ export const _deleteFile = internalMutation({
       file.environments
     );
     if (protectedEnvironments.length > 0) {
+      if (remaining.length > 0) {
+        const writable = await requireFileAccess(
+          ctx,
+          user._id,
+          file,
+          "write",
+          project
+        ).catch(() => null);
+        assertMayNarrow(file.path, writable !== null);
+      }
       return await propose(ctx, user, project, protectedEnvironments, {
         resourceType: "file",
         kind: remaining.length > 0 ? "update" : "delete",
@@ -1187,9 +1182,6 @@ export const _preflightAccountUpdate = internalQuery({
       project,
       touchedEnvironments(account.environments, args.environments)
     );
-    if (protectedEnvironments.length > 0) {
-      await assertNoPendingUpdate(ctx, user._id, account._id, account.name);
-    }
     return {
       userId: user._id,
       organizationId: project.organizationId,

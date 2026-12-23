@@ -613,7 +613,23 @@ export async function detachEnvironmentCore(
     throw new ConvexError("Project not found");
   }
 
-  await requireFileAccess(ctx, userId, file, "write", project);
+  // Whoever may trash the whole file may also take it out of one environment.
+  const writable = await requireFileAccess(
+    ctx,
+    userId,
+    file,
+    "write",
+    project
+  ).catch(() => null);
+  if (!writable) {
+    const { environmentScope } = await authorizeFileAccess(ctx, {
+      userId,
+      projectId: file.projectId,
+      action: "project:delete_file",
+      preloadedProject: project,
+    });
+    assertWithinEnvironmentScope(environmentScope, file.environments);
+  }
 
   await assertProtectedWrite(ctx, {
     project,

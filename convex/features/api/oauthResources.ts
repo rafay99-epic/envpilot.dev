@@ -491,9 +491,6 @@ export const _preflightVariableUpdate = internalQuery({
       project,
       touchedEnvironments(variable.environments, args.newEnvironments)
     );
-    if (protectedEnvironments.length > 0) {
-      await assertNoPendingUpdate(ctx, user._id, variable._id, args.key);
-    }
     return {
       userId: user._id,
       organizationId: project.organizationId,
@@ -504,33 +501,6 @@ export const _preflightVariableUpdate = internalQuery({
     };
   },
 });
-
-/**
- * Filing a second update for the same row returns the first request unchanged
- * (fileChangeRequest dedupes), which would tell an agent its new change was
- * proposed when it was not. Say so instead.
- */
-export async function assertNoPendingUpdate(
-  ctx: QueryCtx,
-  userId: Id<"users">,
-  targetId: string,
-  label: string
-): Promise<void> {
-  const pending = await ctx.db
-    .query("changeRequests")
-    .withIndex("by_target_status", (q) =>
-      q.eq("targetId", targetId).eq("status", "pending")
-    )
-    .take(20);
-  const own = pending.find(
-    (request) => request.kind === "update" && request.requestedBy === userId
-  );
-  if (own) {
-    throw new ConvexError(
-      `A change to "${label}" is already waiting for review (request ${own._id}). Cancel that request first, or wait for it.`
-    );
-  }
-}
 
 // ─── Secret files ────────────────────────────────────────────────────────────
 
