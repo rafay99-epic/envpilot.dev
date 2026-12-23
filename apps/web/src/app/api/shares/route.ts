@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
+import { getOrCreateConvexUser } from "@/lib/convex-helpers";
 import type { Id } from "@convex/_generated/dataModel";
 import { z } from "zod";
 import crypto from "crypto";
@@ -56,11 +57,7 @@ export async function POST(request: Request) {
 
     const data = validation.data;
 
-    // Resolve Convex user
-    const convexUser = await authed.query(api.features.users.users.me, {});
-    if (!convexUser) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
-    }
+    const convexUser = await getOrCreateConvexUser(authed, user.id);
 
     // Generate cryptographically secure token
     const token = "shr_" + crypto.randomBytes(32).toString("hex");
@@ -158,11 +155,7 @@ export async function GET(request: Request) {
       );
     }
 
-    // Resolve Convex user to verify they have access
-    const convexUser = await authed.query(api.features.users.users.me, {});
-    if (!convexUser) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
-    }
+    await getOrCreateConvexUser(authed, user.id);
 
     const shares = await authed.query(
       api.features.sharing.queries.listByVariable,

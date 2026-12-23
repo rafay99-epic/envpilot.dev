@@ -562,9 +562,15 @@ function OrganizationMembersPageContent({
         }
       );
 
+      const data = await response.json();
       if (!response.ok) {
-        const data = await response.json();
         throw new Error(data.error || "Failed to resend invitation");
+      }
+      // Resending replaces the link, so a lost email leaves them with none.
+      if (!data.emailSent) {
+        throw new Error(
+          "The invitation email could not be sent, and the earlier link no longer works. Try Resend again."
+        );
       }
       // No manual refetch — Convex reactivity handles updates
     } catch (err) {

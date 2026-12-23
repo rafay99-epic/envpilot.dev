@@ -11,11 +11,11 @@ export async function POST() {
   try {
     const { user, accessToken } = await withAuth();
 
-    if (!user) {
+    if (!user || !accessToken) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
-    const synced = await createAuthedConvexClient(accessToken!).action(
+    const synced = await createAuthedConvexClient(accessToken).action(
       api.features.users.users.syncFromWorkos,
       {}
     );

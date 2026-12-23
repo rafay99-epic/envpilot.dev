@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
+import { getOrCreateConvexUser } from "@/lib/convex-helpers";
 import type { Id } from "@convex/_generated/dataModel";
 import { handleApiError } from "@/lib/api-errors";
 
@@ -21,11 +22,7 @@ export async function DELETE(
 
     const { token: shareId } = await params;
 
-    // Resolve Convex user
-    const convexUser = await authed.query(api.features.users.users.me, {});
-    if (!convexUser) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
-    }
+    await getOrCreateConvexUser(authed, user.id);
 
     // Revoke the share (admin check server-side; identity from the JWT) and
     // best-effort delete its Vault object in one composed Convex action — the
