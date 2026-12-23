@@ -240,4 +240,17 @@ it("fills a folder that has its own link", async () => {
     readFileSync(join(nested, "apps", "web", ".env.local"), "utf-8")
   ).toContain("WEB=1");
   expect(existsSync(join(nested, ".env.local"))).toBe(false);
+
+  // With the root linked as well, a leftover link to its file is not copied:
+  // the app would run with the root project's values.
+  link(["app", "development"]);
+  symlinkSync("../../.env.local", join(main, "apps", "web", ".env.local"));
+  listVariables.mockImplementation(async (projectId: string) => {
+    if (projectId === "web") throw new Error("offline");
+    return reply("owner", { ROOT: "1" });
+  });
+  rmSync(join(nested, "apps", "web", ".env.local"));
+  await prepareWorktree(nested, main);
+  expect(existsSync(join(nested, ".env.local"))).toBe(true);
+  expect(existsSync(join(nested, "apps", "web", ".env.local"))).toBe(false);
 });

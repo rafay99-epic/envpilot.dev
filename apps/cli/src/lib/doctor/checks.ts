@@ -28,6 +28,7 @@ import {
   ensureEnvInGitignore,
   unignoredEnvFiles,
   findLocalConfigDir,
+  linkDirIn,
   findProjectConfigDir,
   getActiveProject,
   getTrackedEnvFiles,
@@ -41,7 +42,6 @@ import {
   worktreeHookState,
 } from "../commit-guard.js";
 import { sanitizeConvexError } from "../errors.js";
-import { findRepoRoot } from "../worktree.js";
 import type { ProjectEntry } from "../../types/index.js";
 import { ENVIRONMENTS, resolveEnvironment } from "../validators.js";
 import { getCacheStats } from "../variables-cache.js";
@@ -108,9 +108,8 @@ export async function runDoctor(
   const cwd = process.cwd();
   const configDir = findProjectConfigDir(cwd);
   // A worktree borrows the main checkout's link, but everything else is checked,
-  // and fixed, in the worktree itself.
-  const root =
-    findLocalConfigDir(cwd) ?? (configDir ? findRepoRoot(cwd) : null) ?? cwd;
+  // and fixed, in the worktree's own copy of that folder.
+  const root = linkDirIn(cwd);
 
   const linkedConfig = readProjectConfigV2();
   const project = linkedConfig

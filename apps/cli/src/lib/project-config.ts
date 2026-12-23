@@ -72,7 +72,7 @@ export function findProjectConfigDir(
  * The link of the main checkout, for a git worktree that has none of its own.
  * `.envpilot` is gitignored, so git never puts it in a new worktree. Reads
  * only: commands that change a link write a copy in the worktree instead (see
- * `writableConfigPath`), so one worktree never re-links the others.
+ * `linkDirIn`), so one worktree never re-links the others.
  */
 export function findMainCheckoutConfigDir(
   directory: string = process.cwd()
@@ -142,18 +142,18 @@ export function getProjectConfigPath(
 }
 
 /**
- * Where a change to the link is saved: always inside this checkout. A copy of
+ * The folder a change to the link is saved in: always inside this checkout. A copy of
  * the main checkout's link goes to the same folder it has there, so changing
  * apps/web's link never changes what apps/api uses.
  */
-function writableConfigPath(directory: string): string {
+export function linkDirIn(directory: string): string {
   const local = findLocalConfigDir(directory);
-  if (local) return join(local, CONFIG_FILE_NAME);
+  if (local) return local;
   const borrowed = findMainCheckoutConfigDir(directory);
   const root = findRepoRoot(directory);
   const mainRoot = root && mainCheckoutOf(root);
-  if (!borrowed || !root || !mainRoot) return join(directory, CONFIG_FILE_NAME);
-  return join(root, relative(mainRoot, borrowed), CONFIG_FILE_NAME);
+  if (!borrowed || !root || !mainRoot) return directory;
+  return join(root, relative(mainRoot, borrowed));
 }
 
 /**
@@ -235,7 +235,7 @@ export function writeProjectConfigV2(
   config: ProjectConfigV2,
   directory: string = process.cwd()
 ): void {
-  const configPath = writableConfigPath(directory);
+  const configPath = join(linkDirIn(directory), CONFIG_FILE_NAME);
   atomicWriteFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
 }
 

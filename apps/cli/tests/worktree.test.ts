@@ -26,6 +26,7 @@ import {
   deleteProjectConfig,
   ensureEnvInGitignore,
   findProjectConfigDir,
+  linkDirIn,
   readProjectConfigV2,
   unlinkedMainCheckout,
   writeProjectConfigV2,
@@ -128,6 +129,7 @@ it("changing one app's borrowed link leaves the other apps alone", () => {
   git(main, "worktree", "add", "-q", tree);
   const at = (app: string) => join(tree, "apps", app);
   writeProjectConfigV2(config("web", entry("web", "staging")), at("web"));
+  expect(linkDirIn(at("api"))).toBe(at("api"));
   expect(existsSync(join(tree, ".envpilot"))).toBe(false);
   expect(readProjectConfigV2(at("web"))?.projects[0].environment).toBe(
     "staging"

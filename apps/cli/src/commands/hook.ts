@@ -147,13 +147,27 @@ export async function prepareWorktree(
     return;
   }
   for (const directory of directories) {
-    await prepareDirectory(root, mainRoot, directory, signal);
+    await prepareDirectory(root, directory, signal);
   }
+  if (directories.includes(".")) linkRootFiles(root, mainRoot, directories);
+}
+
+/** Give apps without a link of their own the root's env files again. */
+function linkRootFiles(
+  root: string,
+  mainRoot: string,
+  linked: readonly string[]
+): void {
+  const config = readProjectConfigV2(root);
+  if (!config) return;
+  const names = [...filesToPrepare(config).keys()]
+    .map((environment) => basename(getEnvPathForEnvironment(environment)))
+    .filter((name) => exists(join(root, name)));
+  copyEnvLinks(mainRoot, root, names, linked);
 }
 
 async function prepareDirectory(
   root: string,
-  mainRoot: string,
   directory: string,
   signal?: AbortSignal
 ): Promise<void> {
@@ -187,15 +201,6 @@ async function prepareDirectory(
       `left out ${skipped.map((p) => p.projectName || p.projectId).join(", ")}: production is never downloaded by itself.`
     );
   }
-  if (directory !== ".") return;
-  const names = [...files.keys()].map((environment) =>
-    basename(getEnvPathForEnvironment(environment))
-  );
-  copyEnvLinks(
-    mainRoot,
-    root,
-    names.filter((name) => exists(join(root, name)))
-  );
 }
 
 function isWritable(path: string): boolean {

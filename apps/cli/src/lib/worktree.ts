@@ -74,17 +74,19 @@ export function trackedDirectories(root: string): string[] {
 /**
  * Recreate the env symlinks a monorepo keeps in its main checkout, such as
  * `apps/web/.env.local` pointing at the root file. Git ignores them, so a new
- * worktree has none. Only links to one of `fileNames` at the root are copied.
+ * worktree has none. Only links to one of `fileNames` at the root are copied,
+ * and none into the folders in `except`.
  */
 export function copyEnvLinks(
   mainRoot: string,
   worktreeRoot: string,
-  fileNames: readonly string[]
+  fileNames: readonly string[],
+  except: readonly string[] = []
 ): string[] {
   const created: string[] = [];
   const mainReal = realpathSync(mainRoot);
   for (const directory of trackedDirectories(worktreeRoot)) {
-    if (directory === ".") continue;
+    if (directory === "." || except.includes(directory)) continue;
     for (const name of fileNames) {
       const source = join(mainRoot, directory, name);
       const target = join(worktreeRoot, directory, name);
