@@ -2,7 +2,11 @@
 
 import type { ReactNode } from "react";
 import { DrawerPanel } from "@/components/ui";
-import { VariableForm, type VariableFormData } from "./variable-form";
+import {
+  VariableForm,
+  type SharingConfig,
+  type VariableFormData,
+} from "./variable-form";
 import type { Id } from "@convex/_generated/dataModel";
 import type { Environment } from "@/constants/project";
 import type { Tag } from "@/hooks/useTags";
@@ -34,6 +38,11 @@ interface VariableEditModalProps {
   allowedEnvironments?: readonly string[];
   /** Blast radius of the save, shown above the form. */
   notice?: ReactNode;
+  title?: string;
+  /** The Projects row. */
+  sharing?: SharingConfig;
+  /** Start of the actions row, e.g. the All / Only switch. */
+  footerStart?: ReactNode;
 }
 
 export function VariableEditModal({
@@ -47,6 +56,9 @@ export function VariableEditModal({
   protectedEnvironments,
   allowedEnvironments,
   notice,
+  title = "Edit Variable",
+  sharing,
+  footerStart,
 }: VariableEditModalProps) {
   const initialData: Partial<VariableFormData> | undefined = variable
     ? {
@@ -67,7 +79,7 @@ export function VariableEditModal({
   };
 
   return (
-    <DrawerPanel isOpen={isOpen} onClose={onClose} title="Edit Variable">
+    <DrawerPanel isOpen={isOpen} onClose={onClose} title={title}>
       {notice}
       {initialData && (
         // Keyed by the variable so switching rows remounts the form with the
@@ -84,6 +96,8 @@ export function VariableEditModal({
           onCreateTag={onCreateTag}
           protectedEnvironments={protectedEnvironments}
           allowedEnvironments={allowedEnvironments}
+          sharing={sharing}
+          footerStart={footerStart}
         />
       )}
     </DrawerPanel>

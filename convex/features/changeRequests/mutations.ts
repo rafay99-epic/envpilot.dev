@@ -11,7 +11,6 @@ import { createAuditLog } from "../../lib/audit";
 import { rateLimiter } from "../../lib/rateLimits";
 import {
   assertProjectAction,
-  assertProjectCapability,
   bypassesAssignment,
   getRoleProfile,
   hasCapability,
@@ -19,17 +18,24 @@ import {
   normalizeOrgRole,
 } from "../../lib/authz";
 import {
-  protectedEnvironmentsIn,
+  protectedEnvironmentsFor,
   touchedEnvironments,
 } from "../../lib/protection";
 import {
   allowlistPayload,
   applyChangeRequest,
+  parseVariablePayload,
   payloadEnvironments,
+  payloadReach,
   payloadTargetVersion,
 } from "./apply";
+import { assertUnchangedSince } from "../variables/helpers";
 import {
+  assertRequestCapability,
+  requestProjects,
   assertCouldWriteDirectly,
+  requestEnvironmentScope,
+  requestReaches,
   type ChangeKind,
   type ResourceType,
 } from "./authorize";
@@ -110,13 +116,15 @@ async function currentTargetVersion(
 }
 
 /**
- * Everyone who may apply a change request on this project: org members
- * holding project.protection.approve who either bypass assignment (owner
- * class) or are assigned to the project.
+ * Everyone who may apply a change request: org members holding
+ * project.protection.approve who either bypass assignment (owner class) or
+ * are assigned to every project the request is about (its own, or every
+ * project a shared row reaches; see requestProjects).
  */
 async function resolveApprovers(
   ctx: MutationCtx,
-  project: Doc<"projects">
+  project: Doc<"projects">,
+  request: Pick<Doc<"changeRequests">, "targetId" | "payload" | "resourceType">
 ): Promise<Array<{ email: string; name?: string }>> {
   // Bounded scans: this runs on every create and once per idle request in
   // the reminder sweep, so an unbounded org read would dominate both.
@@ -127,11 +135,14 @@ async function resolveApprovers(
     )
     .take(MAX_APPROVER_SCAN);
 
-  const assigned = await ctx.db
-    .query("projectMembers")
-    .withIndex("by_project", (q) => q.eq("projectId", project._id))
-    .take(MAX_APPROVER_SCAN);
-  const assignedUserIds = new Set(assigned.map((m) => m.userId.toString()));
+  const assignedPerProject: Set<string>[] = [];
+  for (const reached of await requestProjects(ctx, request, project)) {
+    const assigned = await ctx.db
+      .query("projectMembers")
+      .withIndex("by_project", (q) => q.eq("projectId", reached._id))
+      .take(MAX_APPROVER_SCAN);
+    assignedPerProject.push(new Set(assigned.map((m) => m.userId.toString())));
+  }
 
   const recipients: Array<{ email: string; name?: string }> = [];
   const seenEmails = new Set<string>();
@@ -150,7 +161,8 @@ async function resolveApprovers(
     if (!hasCapability(profile, "project.protection.approve")) continue;
     if (
       !bypassesAssignment(profile) &&
-      !assignedUserIds.has(member.userId.toString())
+      (assignedPerProject.length === 0 ||
+        !assignedPerProject.every((ids) => ids.has(member.userId.toString())))
     ) {
       continue;
     }
@@ -273,7 +285,7 @@ const changeRequestArgs = {
   source: sourceValidator,
 };
 
-type FileChangeRequestArgs = {
+export type FileChangeRequestArgs = {
   projectId: Id<"projects">;
   resourceType: ResourceType;
   kind: ChangeKind;
@@ -285,9 +297,16 @@ type FileChangeRequestArgs = {
   /** Staged secret material. Minted by an action, never client-supplied. */
   vaultRef?: string;
   storageId?: Id<"_storage">;
+  /** The variable version the editor opened; a newer one refuses filing. */
+  expectedVersion?: number;
 };
 
-async function fileChangeRequest(
+/**
+ * File one proposal after checking the requester could make the write
+ * directly. Exported for mutations that turn their own protected write into
+ * a request (shared/mutations.ts revertAllToShared).
+ */
+export async function fileChangeRequest(
   ctx: MutationCtx,
   args: FileChangeRequestArgs,
   actor: Doc<"users">
@@ -322,6 +341,12 @@ async function fileChangeRequest(
     throw new ConvexError("A create request cannot name a target");
   }
 
+  // A shared row's reach is part of what the proposal writes.
+  const proposedReach =
+    args.resourceType === "variable"
+      ? payloadReach(ctx, parseVariablePayload(payload).reach)
+      : undefined;
+
   const { target, currentEnvironments } = await assertCouldWriteDirectly(
     ctx,
     actor._id,
@@ -331,8 +356,13 @@ async function fileChangeRequest(
       kind: args.kind,
       targetId,
       targetVersion: payloadTargetVersion(payload),
+      reach: proposedReach,
     }
   );
+  // After assertCouldWriteDirectly authorized the requester.
+  if (target && "key" in target) {
+    assertUnchangedSince(target.key, target.version, args.expectedVersion);
+  }
 
   // Derived, never declared: the union of what the write starts from and
   // what the payload proposes. A client cannot describe one change and have
@@ -354,15 +384,32 @@ async function fileChangeRequest(
     }
   }
 
-  if (!isEnvironmentScopeAllowed(environmentScope, environments)) {
+  const scope = await requestEnvironmentScope(
+    ctx,
+    actor._id,
+    project,
+    target,
+    proposedReach,
+    environmentScope
+  );
+  if (!isEnvironmentScopeAllowed(scope, environments)) {
     throw new ConvexError(
-      `Your access is limited to these environments: ${(environmentScope ?? []).join(", ")}`
+      `Your access is limited to these environments: ${(scope ?? []).join(", ")}`
     );
   }
 
   // A change request exists only to unblock a protected write. Anything
   // else belongs on the direct path, where it is applied immediately.
-  const protectedEnvs = protectedEnvironmentsIn(project, environments);
+  const protectedEnvs = await protectedEnvironmentsFor(
+    ctx,
+    project,
+    environments,
+    requestReaches(
+      target && "key" in target ? target : null,
+      project._id,
+      proposedReach
+    )
+  );
   if (protectedEnvs.length === 0) {
     throw new ConvexError(
       "This change does not touch a protected environment — make it directly"
@@ -469,7 +516,11 @@ async function fileChangeRequest(
     },
   });
 
-  const approvers = await resolveApprovers(ctx, project);
+  const approvers = await resolveApprovers(ctx, project, {
+    targetId: args.targetId,
+    payload,
+    resourceType: args.resourceType,
+  });
   if (approvers.length > 0) {
     await ctx.scheduler.runAfter(
       0,
@@ -513,6 +564,7 @@ export const createStaged = internalMutation({
     vaultRef: v.optional(v.string()),
     storageId: v.optional(v.id("_storage")),
     requestedBy: v.optional(v.id("users")),
+    expectedVersion: v.optional(v.number()),
   },
   returns: v.id("changeRequests"),
   handler: async (ctx, { requestedBy, ...args }) => {
@@ -541,11 +593,19 @@ export const review = mutation({
     if (!request) {
       throw new ConvexError("Change request not found");
     }
+    const project = await ctx.db.get(request.projectId);
+    if (!project) {
+      throw new ConvexError("Project not found");
+    }
 
-    const { environmentScope } = await assertProjectCapability(
+    // On its own project, or for a request on the shared holder in every
+    // project the row reaches before and after (never every project in the
+    // organization), with the environment scope intersected across them.
+    const { environmentScope } = await assertRequestCapability(
       ctx,
       actor._id,
-      request.projectId,
+      request,
+      project,
       "project.protection.approve"
     );
 
@@ -565,11 +625,6 @@ export const review = mutation({
     }
     if (request.requestedBy === actor._id) {
       throw new ConvexError("You cannot approve your own change request");
-    }
-
-    const project = await ctx.db.get(request.projectId);
-    if (!project) {
-      throw new ConvexError("Project not found");
     }
 
     const now = Date.now();
@@ -694,10 +749,15 @@ export const cancel = mutation({
       throw new ConvexError("Change request not found");
     }
     if (request.requestedBy !== actor._id) {
-      await assertProjectCapability(
+      const project = await ctx.db.get(request.projectId);
+      if (!project) {
+        throw new ConvexError("Project not found");
+      }
+      await assertRequestCapability(
         ctx,
         actor._id,
-        request.projectId,
+        request,
+        project,
         "project.protection.approve"
       );
     }
@@ -870,7 +930,7 @@ export const sendIdleReminders = internalMutation({
       const project = await ctx.db.get(request.projectId);
       if (!project || project.deletedAt) continue;
 
-      const approvers = await resolveApprovers(ctx, project);
+      const approvers = await resolveApprovers(ctx, project, request);
       if (approvers.length > 0) {
         await ctx.scheduler.runAfter(
           0,

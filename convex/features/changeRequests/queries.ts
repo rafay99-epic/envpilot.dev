@@ -11,16 +11,31 @@ import {
   isEnvironmentScopeAllowed,
 } from "../../lib/authz";
 import {
-  protectedEnvironmentsIn,
+  protectedEnvironmentsFor,
   touchedEnvironments,
 } from "../../lib/protection";
-import { assertCouldWriteDirectly } from "./authorize";
+import {
+  findSharedHolder,
+  isSharedHolder,
+  isWorkspace,
+  reachOf,
+} from "../../lib/projectKind";
+import {
+  assertCouldWriteDirectly,
+  assertRequestCapability,
+  holderRequestReachesProject,
+  requestEnvironmentScope,
+  requestProjects,
+  requestReaches,
+} from "./authorize";
 import { collectVisibleInOrg, orgRequestScopes } from "./visibility";
 
 /** Read window for every list here; the inbox is a queue, not an archive. */
 const MAX_ROWS = 200;
 /** Bound on reported pending counts (badges, not analytics). */
 const COUNT_CAP = 500;
+/** Shared-holder requests one project's list or badge may scan. */
+const HOLDER_SCAN_CAP = 2000;
 
 const statusValidator = v.union(
   v.literal("pending"),
@@ -122,6 +137,60 @@ async function loadPerson(
   return person;
 }
 
+/**
+ * The projects each request row is seen through, for the org-wide reads:
+ * its own project, or for a request on the shared holder the projects the
+ * row reaches (nobody is assigned to the holder itself).
+ */
+function requestProjectIds(ctx: QueryCtx) {
+  const projects = new Map<string, Doc<"projects"> | null>();
+  return async (row: Doc<"changeRequests">): Promise<string[]> => {
+    const key = row.projectId.toString();
+    if (!projects.has(key)) projects.set(key, await ctx.db.get(row.projectId));
+    const project = projects.get(key);
+    if (!project || !isSharedHolder(project)) return [key];
+    return (await requestProjects(ctx, row, project)).map((reached) =>
+      reached._id.toString()
+    );
+  };
+}
+
+/**
+ * Requests filed on the shared holder that reach this project. They belong
+ * in its list and its badge as much as its own requests do: otherwise a
+ * protected shared edit, "sent for approval", would show up nowhere its
+ * requester or approvers look. Scans the holder's requests newest first
+ * until `limit` match, so requests for other projects never use up the
+ * window; the scan itself is bounded separately.
+ */
+async function holderRequestsReaching(
+  ctx: QueryCtx,
+  project: Doc<"projects">,
+  status: Doc<"changeRequests">["status"] | undefined,
+  limit: number
+): Promise<Doc<"changeRequests">[]> {
+  if (isWorkspace(project)) return [];
+  const holder = await findSharedHolder(ctx.db, project.organizationId);
+  if (!holder) return [];
+  const reaching: Doc<"changeRequests">[] = [];
+  let scanned = 0;
+  for await (const row of ctx.db
+    .query("changeRequests")
+    .withIndex("by_project_status", (q) =>
+      status
+        ? q.eq("projectId", holder._id).eq("status", status)
+        : q.eq("projectId", holder._id)
+    )
+    .order("desc")) {
+    if (reaching.length >= limit || scanned >= HOLDER_SCAN_CAP) break;
+    scanned++;
+    if (await holderRequestReachesProject(ctx, row, holder._id, project._id)) {
+      reaching.push(row);
+    }
+  }
+  return reaching;
+}
+
 async function withPeople(ctx: QueryCtx, rows: Doc<"changeRequests">[]) {
   const cache = new Map<string, Person>();
   const out = [];
@@ -150,7 +219,7 @@ export const listForProject = query({
       "project:read"
     );
 
-    const rows = await ctx.db
+    const own = await ctx.db
       .query("changeRequests")
       .withIndex("by_project_status", (q) =>
         args.status
@@ -159,6 +228,13 @@ export const listForProject = query({
       )
       .order("desc")
       .take(MAX_ROWS);
+    const project = await ctx.db.get(args.projectId);
+    const shared = project
+      ? await holderRequestsReaching(ctx, project, args.status, MAX_ROWS)
+      : [];
+    const rows = [...own, ...shared]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, MAX_ROWS);
 
     // A scoped member must not learn that a production change is in flight.
     const visible = rows.filter((row) =>
@@ -197,7 +273,8 @@ export const listForOrg = query({
         )
         .order("desc"),
       scopes,
-      MAX_ROWS
+      MAX_ROWS,
+      requestProjectIds(ctx)
     );
     return withPeople(ctx, rows);
   },
@@ -214,16 +291,23 @@ export const pendingCountForProject = query({
       args.projectId,
       "project:read"
     );
-    const rows = await ctx.db
+    const own = await ctx.db
       .query("changeRequests")
       .withIndex("by_project_status", (q) =>
         q.eq("projectId", args.projectId).eq("status", "pending")
       )
       .take(COUNT_CAP);
+    const project = await ctx.db.get(args.projectId);
+    const shared = project
+      ? await holderRequestsReaching(ctx, project, "pending", COUNT_CAP)
+      : [];
     // The badge must count exactly what listForProject would show.
-    return rows.filter((row) =>
-      isEnvironmentScopeAllowed(environmentScope, row.environments)
-    ).length;
+    return Math.min(
+      COUNT_CAP,
+      [...own, ...shared].filter((row) =>
+        isEnvironmentScopeAllowed(environmentScope, row.environments)
+      ).length
+    );
   },
 });
 
@@ -249,7 +333,8 @@ export const pendingCountForOrg = query({
           q.eq("organizationId", args.organizationId).eq("status", "pending")
         ),
       scopes,
-      COUNT_CAP
+      COUNT_CAP,
+      requestProjectIds(ctx)
     );
     return rows.length;
   },
@@ -355,11 +440,18 @@ export const getForReview = query({
       throw new ConvexError("Change request not found");
     }
 
-    const { profile, environmentScope } = await assertProjectAction(
+    const project = await ctx.db.get(request.projectId);
+    if (!project || project.deletedAt) {
+      throw new ConvexError("Change request not found");
+    }
+    // A request on the shared holder is read through the projects it
+    // reaches, and approved only with the right in all of them.
+    const { profile, environmentScope } = await assertRequestCapability(
       ctx,
       actor._id,
-      request.projectId,
-      "project:read"
+      request,
+      project,
+      "project.read"
     );
 
     // Out of scope is indistinguishable from absent: a request id must not
@@ -376,9 +468,26 @@ export const getForReview = query({
       request.expectedVersion !== undefined &&
       (current === null || current.version !== request.expectedVersion);
 
-    const canApprove =
-      hasCapability(profile, "project.protection.approve") &&
-      request.requestedBy !== actor._id;
+    // On the holder the approve scope is the intersection across the
+    // reached projects, which can be narrower than the read scope: the
+    // buttons must match what `review` accepts.
+    const mayApprove = isSharedHolder(project)
+      ? await assertRequestCapability(
+          ctx,
+          actor._id,
+          request,
+          project,
+          "project.protection.approve"
+        )
+          .then((approval) =>
+            isEnvironmentScopeAllowed(
+              approval.environmentScope,
+              request.environments
+            )
+          )
+          .catch(() => false)
+      : hasCapability(profile, "project.protection.approve");
+    const canApprove = mayApprove && request.requestedBy !== actor._id;
 
     const cache = new Map<string, Person>();
     return {
@@ -390,8 +499,7 @@ export const getForReview = query({
       canApprove,
       canCancel:
         request.status === "pending" &&
-        (request.requestedBy === actor._id ||
-          hasCapability(profile, "project.protection.approve")),
+        (request.requestedBy === actor._id || mayApprove),
     };
   },
 });
@@ -467,6 +575,8 @@ export const canProposeVariableChange = internalQuery({
     variableId: v.optional(v.id("environmentVariables")),
     environments: v.optional(v.array(v.string())),
     targetVersion: v.optional(v.number()),
+    /** Shared rows: the reach the proposal moves the row to. */
+    reach: v.optional(v.union(v.literal("all"), v.array(v.id("projects")))),
   },
   returns: v.array(v.string()),
   handler: async (ctx, args) => {
@@ -481,7 +591,7 @@ export const canProposeVariableChange = internalQuery({
       "project:read",
       project
     );
-    const { currentEnvironments } = await assertCouldWriteDirectly(
+    const { target, currentEnvironments } = await assertCouldWriteDirectly(
       ctx,
       args.userId,
       project,
@@ -490,18 +600,38 @@ export const canProposeVariableChange = internalQuery({
         kind: args.kind,
         targetId: args.variableId,
         targetVersion: args.targetVersion,
+        reach: args.reach,
       }
     );
     const environments = touchedEnvironments(
       currentEnvironments,
       args.environments
     );
-    if (!isEnvironmentScopeAllowed(environmentScope, environments)) {
+    // The same reach-aware rules fileChangeRequest applies, so this
+    // pre-check and the filing can never disagree.
+    const scope = await requestEnvironmentScope(
+      ctx,
+      args.userId,
+      project,
+      target,
+      args.reach,
+      environmentScope
+    );
+    if (!isEnvironmentScopeAllowed(scope, environments)) {
       throw new ConvexError(
-        `Your access is limited to these environments: ${(environmentScope ?? []).join(", ")}`
+        `Your access is limited to these environments: ${(scope ?? []).join(", ")}`
       );
     }
-    return protectedEnvironmentsIn(project, environments);
+    return protectedEnvironmentsFor(
+      ctx,
+      project,
+      environments,
+      requestReaches(
+        target && "key" in target ? target : null,
+        project._id,
+        args.reach
+      )
+    );
   },
 });
 
@@ -539,6 +669,8 @@ export const protectedEnvironmentsForWrite = internalQuery({
     accountId: v.optional(v.id("projectAccounts")),
     fileId: v.optional(v.id("projectFiles")),
     environments: v.optional(v.array(v.string())),
+    /** Shared rows: a reach the write moves to. */
+    reach: v.optional(v.union(v.literal("all"), v.array(v.id("projects")))),
   },
   returns: v.array(v.string()),
   handler: async (ctx, args) => {
@@ -546,9 +678,16 @@ export const protectedEnvironmentsForWrite = internalQuery({
     if (!project || project.deletedAt) return [];
     const targetId = args.variableId ?? args.accountId ?? args.fileId;
     const target = targetId ? await ctx.db.get(targetId) : null;
-    return protectedEnvironmentsIn(
+    // A shared row is protected across every project it reaches, before
+    // and after the write.
+    const reaches =
+      target && "key" in target ? [reachOf(target.appliesTo)] : [];
+    if (args.reach !== undefined) reaches.push(args.reach);
+    return protectedEnvironmentsFor(
+      ctx,
       project,
-      touchedEnvironments(target?.environments, args.environments)
+      touchedEnvironments(target?.environments, args.environments),
+      reaches.length > 0 ? reaches : undefined
     );
   },
 });

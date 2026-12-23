@@ -1,4 +1,5 @@
 import type { Id } from "@convex/_generated/dataModel";
+import type { SharedRow } from "@/lib/shared-variables";
 
 // Row shape the project variables list, its dialogs, and the page all share.
 export interface Variable {
@@ -16,6 +17,12 @@ export interface Variable {
   expiresAt?: number;
   rotationStatus?: "active" | "expiring_soon" | "expired";
   tagIds?: string[];
+  /** Set on a shared row (it lives on the org's shared holder). */
+  shared?: SharedRow;
+  /** On a shared row: environments of each own row for the key overlapping it. */
+  ownOverlaps?: string[][];
+  /** On this project's own value: every shared row it shadows (never empty). */
+  overrides?: SharedRow[];
 }
 
 export interface VersionRecord {
@@ -35,5 +42,4 @@ export interface VariableCapabilities {
   canUpdateVariable: boolean;
   canDeleteVariable: boolean;
   canShare: boolean;
-  canManageShares: boolean;
 }

@@ -12,7 +12,6 @@ import {
   FolderOpen,
   Key,
   KeyRound,
-  Share2,
   Users,
   Inbox,
   FileText,
@@ -266,11 +265,6 @@ export function DashboardNav() {
           href: `/dashboard/projects/${projectSlug}/docs`,
           label: "Docs",
           icon: <BookText className="h-4 w-4" />,
-        },
-        {
-          href: `/dashboard/projects/${projectSlug}/shared`,
-          label: "Shared",
-          icon: <Share2 className="h-4 w-4" />,
         },
         {
           href: `/dashboard/projects/${projectSlug}/members`,

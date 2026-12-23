@@ -18,8 +18,11 @@ export const getStats = query({
     const organizations = await ctx.db
       .query("organizations")
       .take(ADMIN_DASHBOARD_SCAN_CAP);
+    // Shared-variable holders are project rows, not projects. Filtered in
+    // the query, before the cap, so they never take a real project's slot.
     const projects = await ctx.db
       .query("projects")
+      .filter((q) => q.eq(q.field("kind"), undefined))
       .take(ADMIN_DASHBOARD_SCAN_CAP);
 
     const unreadMessages = await ctx.db
@@ -118,8 +121,11 @@ export const getAnalytics = query({
     const organizations = await ctx.db
       .query("organizations")
       .take(ADMIN_DASHBOARD_SCAN_CAP);
+    // Shared-variable holders are project rows, not projects. Filtered in
+    // the query, before the cap, so they never take a real project's slot.
     const projects = await ctx.db
       .query("projects")
+      .filter((q) => q.eq(q.field("kind"), undefined))
       .take(ADMIN_DASHBOARD_SCAN_CAP);
 
     // Messages and tickets

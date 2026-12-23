@@ -8,7 +8,8 @@ import {
 } from "../../_generated/server";
 import { del as deleteBlob } from "../files/blobStore";
 import { deleteVaultObject } from "../vault/gc";
-import { syncWorkspaceProtection } from "../../lib/protection";
+import { isWorkspace } from "../../lib/projectKind";
+import { pruneProjectFromSharedRowsPage } from "../shared/core";
 
 const EXTERNAL_BATCH_SIZE = 8;
 const DATABASE_BATCH_SIZE = 64;
@@ -250,27 +251,6 @@ async function deleteProjectRows(
     return rows.length > 0;
   }
 
-  if (stage === "workspace_links") {
-    // Both directions in one stage: a deleted member project loses its
-    // memberships, and a deleted workspace loses every project that read it.
-    const asMember = await ctx.db
-      .query("workspaceProjects")
-      .withIndex("by_project", (q) => q.eq("projectId", projectId))
-      .take(DATABASE_BATCH_SIZE);
-    for (const row of asMember) {
-      await ctx.db.delete(row._id);
-      await syncWorkspaceProtection(ctx, row.workspaceId, row.createdBy);
-    }
-    if (asMember.length > 0) return true;
-
-    const asWorkspace = await ctx.db
-      .query("workspaceProjects")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", projectId))
-      .take(DATABASE_BATCH_SIZE);
-    for (const row of asWorkspace) await ctx.db.delete(row._id);
-    return asWorkspace.length > 0;
-  }
-
   if (stage === "members") {
     const rows = await ctx.db
       .query("projectMembers")
@@ -366,7 +346,6 @@ export const processDeletion = internalMutation({
       stage === "doc_shares" ||
       stage === "docs" ||
       stage === "favorites" ||
-      stage === "workspace_links" ||
       stage === "members" ||
       stage === "access"
     ) {
@@ -378,6 +357,26 @@ export const processDeletion = internalMutation({
       );
       if (deletedRows) await scheduleProcess(ctx, args.projectId);
       else await advanceStage(ctx, args.projectId, stage);
+      return null;
+    }
+
+    if (stage === "workspace_links") {
+      // Shared rows that named this project stop naming it; one left with
+      // no project goes to the trash. Paged through the holder with the
+      // deletion cursor, one bounded page per run.
+      const page = isWorkspace(project)
+        ? { done: true, cursor: "" }
+        : await pruneProjectFromSharedRowsPage(ctx, {
+            organizationId: project.organizationId,
+            projectId: args.projectId,
+            actorId,
+            cursor: project.deletionCursor ?? null,
+          });
+      if (page.done) await advanceStage(ctx, args.projectId, stage);
+      else {
+        await ctx.db.patch(args.projectId, { deletionCursor: page.cursor });
+        await scheduleProcess(ctx, args.projectId);
+      }
       return null;
     }
 

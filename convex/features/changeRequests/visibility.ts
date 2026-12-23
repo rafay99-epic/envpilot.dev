@@ -68,6 +68,10 @@ export function canSeeRequest(
  * The first `limit` rows this actor may see, taken from the index lazily.
  * Filtering AFTER a take() drops accessible rows once inaccessible ones
  * fill the window, so the scan is bounded separately from the result.
+ *
+ * `projectsOf` names the projects a row is seen through: its own by
+ * default; a request on the shared holder passes the projects the row
+ * reaches, so it shows to anyone who can see it through one of them.
  */
 export async function collectVisibleInOrg<
   T extends { projectId: Id<"projects">; environments: string[] },
@@ -76,7 +80,10 @@ export async function collectVisibleInOrg<
   organizationId: Id<"organizations">,
   rows: AsyncIterable<T>,
   scopes: Map<string, ProjectRequestScope> | null,
-  limit: number
+  limit: number,
+  projectsOf: (row: T) => Promise<string[]> = async (row) => [
+    row.projectId.toString(),
+  ]
 ): Promise<T[]> {
   const visible: T[] = [];
   // A project move re-tenants reviewed history in the background, so a row's
@@ -93,7 +100,10 @@ export async function collectVisibleInOrg<
     }
     if (
       inOrg &&
-      (scopes === null || canSeeRequest(scopes.get(key), row.environments))
+      (scopes === null ||
+        (await projectsOf(row)).some((projectId) =>
+          canSeeRequest(scopes.get(projectId), row.environments)
+        ))
     ) {
       visible.push(row);
       if (visible.length >= limit) break;

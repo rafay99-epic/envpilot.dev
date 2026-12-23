@@ -13,6 +13,7 @@ import {
   countRotationEnabledVariables,
 } from "../featureRegistry/gates";
 import { getUserTier } from "../featureRegistry/resolver";
+import { activeProjectsQuery, findSharedHolder } from "../../lib/projectKind";
 import { countActiveShares } from "../sharing/helpers";
 
 /**
@@ -129,7 +130,9 @@ export const MAX_BULK_IMPORT_SIZE = 100;
  */
 async function scanProjectVariables(
   db: DatabaseReader,
-  projects: Doc<"projects">[]
+  projects: Doc<"projects">[],
+  // Shared rows count toward the total once, not as a project of their own.
+  holder: Doc<"projects"> | null
 ): Promise<{
   totalVariables: number;
   maxVariableProject: { projectId: string; projectName: string; count: number };
@@ -167,6 +170,18 @@ async function scanProjectVariables(
     if (count > maxVariableProject.count) {
       maxVariableProject = entry;
     }
+  }
+  if (holder && variableBudget > 0) {
+    const shared = await db
+      .query("environmentVariables")
+      .withIndex("by_project_deleted", (q) =>
+        q.eq("projectId", holder._id).eq("deletedAt", undefined)
+      )
+      .take(variableBudget);
+    totalVariables += shared.length;
+    if (shared.length >= variableBudget) variablesApproximate = true;
+  } else if (holder) {
+    variablesApproximate = true;
   }
   return {
     totalVariables,
@@ -209,13 +224,8 @@ export const getOrganizationUsage = query({
     // narrows rows to the org; soft-delete/status refinement happens in JS
     // over the already-fetched rows (same read cost as a query .filter).
     const [projects, members, pendingInvitations] = await Promise.all([
-      ctx.db
-        .query("projects")
-        .withIndex("by_organization", (q) =>
-          q.eq("organizationId", args.organizationId)
-        )
-        .collect()
-        .then((rows) => rows.filter((p) => !p.deletedAt)),
+      // Real projects only; shared rows are counted once below.
+      activeProjectsQuery(ctx.db, args.organizationId).collect(),
       ctx.db
         .query("organizationMembers")
         .withIndex("by_organization", (q) =>
@@ -243,7 +253,11 @@ export const getOrganizationUsage = query({
       maxVariableProject,
       variablesApproximate,
       variableResults,
-    } = await scanProjectVariables(ctx.db, projects);
+    } = await scanProjectVariables(
+      ctx.db,
+      projects,
+      await findSharedHolder(ctx.db, args.organizationId)
+    );
 
     // Limits are now resolved dynamically via featureRegistry.
     // This field is kept as null for backward compat — callers should
@@ -383,13 +397,8 @@ export const getExtendedUsage = query({
       rotationEnabledVars,
       sharedAccounts,
     ] = await Promise.all([
-      ctx.db
-        .query("projects")
-        .withIndex("by_organization", (q) =>
-          q.eq("organizationId", args.organizationId)
-        )
-        .collect()
-        .then((rows) => rows.filter((p) => !p.deletedAt)),
+      // Real projects only; shared rows are counted once below.
+      activeProjectsQuery(ctx.db, args.organizationId).collect(),
       ctx.db
         .query("organizationMembers")
         .withIndex("by_organization", (q) =>
@@ -419,7 +428,11 @@ export const getExtendedUsage = query({
       maxVariableProject,
       variablesApproximate,
       variableResults,
-    } = await scanProjectVariables(ctx.db, projects);
+    } = await scanProjectVariables(
+      ctx.db,
+      projects,
+      await findSharedHolder(ctx.db, args.organizationId)
+    );
 
     return {
       tier,

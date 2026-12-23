@@ -9,6 +9,7 @@ import { useAuthContext } from "@/components/auth";
 import { useTierLimitCheck } from "@/hooks/useTierLimits";
 import { useCreateProject, useCreateProjectFromTemplate } from "@/hooks";
 import {
+  isConflictError,
   isRateLimitError,
   isTierLimitError,
   sanitizeConvexError,
@@ -157,24 +158,32 @@ export default function NewProjectPage() {
       router.push(`/dashboard/projects/${formData.slug}`);
     } catch (err) {
       const message = sanitizeConvexError(err);
-      // Restores the reporting this page had before the rewrite: the create is
-      // now one call, so a failure here means no project AND no variables.
-      log.error(
-        "project_create_failed",
-        {
-          organizationId: organization?.id,
-          slug: formData.slug,
-          template: selectedTemplate?.id,
-          variableCount: selectedTemplate?.variables.length ?? 0,
-        },
-        err
-      );
-      if (isRateLimitError(err)) setError(message);
-      else if (isTierLimitError(message)) {
+      // The create is one call, so a failure here means no project AND no
+      // variables. A taken slug, a plan limit or a rate limit is the user's
+      // to fix and is shown on the form; only the rest is an app error.
+      const context = {
+        organizationId: organization?.id,
+        slug: formData.slug,
+        template: selectedTemplate?.id,
+        variableCount: selectedTemplate?.variables.length ?? 0,
+      };
+      if (isRateLimitError(err)) {
+        log.warn("project_create_refused", context);
+        setError(message);
+      } else if (isTierLimitError(message)) {
+        log.warn("project_create_refused", context);
         setError(
           "You've reached the project limit on your current plan. Upgrade to Pro for unlimited projects."
         );
-      } else setError(message);
+      } else if (isConflictError(message)) {
+        log.warn("project_create_refused", context);
+        setError(
+          `A project with the URL "${formData.slug}" already exists. Change the slug or pick another name.`
+        );
+      } else {
+        log.error("project_create_failed", context, err);
+        setError(message);
+      }
     }
     // Cleared after the try/catch rather than in a finally block: React
     // Compiler bails on any function whose try carries a finalizer. The catch

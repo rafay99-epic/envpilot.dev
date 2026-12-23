@@ -15,6 +15,7 @@ import {
   normalizeOrgRole,
 } from "../../lib/authz";
 import { createAuditLog } from "../../lib/audit";
+import { activeProjectsQuery } from "../../lib/projectKind";
 import { internal } from "../../_generated/api";
 
 function validateOrganizationInput(args: {
@@ -708,13 +709,11 @@ export const updateMemberRole = mutation({
     // When demoting from owner to a non-owner role, auto-create projectMembers
     // assignments for all org projects so the user doesn't lose access
     if (oldRoleNormalized === "owner" && args.newRole !== "owner") {
-      const orgProjects = await ctx.db
-        .query("projects")
-        .withIndex("by_organization", (q) =>
-          q.eq("organizationId", args.organizationId)
-        )
-        .collect()
-        .then((rows) => rows.filter((doc) => doc.deletedAt === undefined));
+      // Real projects only: nobody is assigned to the shared holder.
+      const orgProjects = await activeProjectsQuery(
+        ctx.db,
+        args.organizationId
+      ).collect();
 
       for (const project of orgProjects) {
         const existingPm = await ctx.db

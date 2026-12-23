@@ -41,21 +41,29 @@ Search, filter to sensitive-only, sort, reveal individually or all at once, and 
 
 ## Shared variables
 
-The same credential often lives in several projects. Sharing keeps one row that every picked project reads, so a rotation is one edit.
+The same credential often lives in several projects. A shared variable is one value that several projects read, so a rotation is one edit.
 
-Sharing is off until an owner turns it on under **Organization → Settings → Shared variables**. Turning it off later stops new sharing only; groups that already exist keep working for every client.
+**Create one from the Add drawer.** Under Environments there is a **Projects** row with the same toggles. The current project is on and marked "(this)". Leave it alone and you get a normal project variable. Turn on more projects, or **All projects** (which also covers projects created later), and the button changes to **Create in N projects**. Projects you cannot add variables to are greyed out.
 
-A row whose key also exists in other projects shows **same key in N projects**. Its **Share across projects** action opens a sheet listing every project you can manage: projects holding the same value are preselected and their copies are moved into the shared row (they land in each project's trash for 7 days); projects with a different value are listed but cannot be picked until that is resolved. Pick an existing group or name a new one and confirm.
+If a picked project already has the key, the drawer says so before you save. A project whose copy holds the same value is merged: its copy moves to that project's trash, restorable for 7 days. A project with a different value gets a note with a **Keep theirs / Use this one** switch. Keep theirs leaves its own value in place; Use this one moves its copy to trash for 7 days so the project reads the shared value. The drawer waits for this check before it saves, so nothing is replaced unseen.
 
-Shared rows appear pinned above the table in every project that reads them, with a **N projects** pill. Edit and delete work in place and state how many projects change before you confirm. You can edit a shared row only if you could edit variables in every project it reaches. If any of those projects protects an environment the row is in, the edit is filed as a change request instead of landing directly.
+**In the list,** a shared variable shows inline with a grey **N projects** pill. Hover it to see which projects read it.
 
-**Stop sharing here** removes this project from the group. By default the current values are copied into the project first, so its next pull is unchanged. The last project to leave takes the group with it.
+**Own values.** A project can keep its own value for a shared key; its own value wins for that project and environment. Those rows carry a blue **Own value** pill. **Use shared value** in the row's actions moves the own value to trash so the project reads the shared one again.
 
-The CLI, the editor extensions, the MCP server, the GitHub Action and the Docker image all receive shared rows with no update: resolution happens on the server. Pushing a shared key from a client is refused with a message naming the group.
+**Editing.** The edit drawer has the same Projects toggles: turn one off to stop sharing with it, turn one on to add it. A switch at the bottom picks what the save changes: **All N projects** updates the shared value everywhere, **Only this project** gives this project its own value. Turning on more projects while editing a normal variable shares it.
 
-**Merge in one click.** The same settings tab lists every key that is identical across projects, and the dashboard shows the count. **Merge all** opens a sheet with three environment chips. Development and staging are on by default and merge on the spot. Production is off by default; when it is on, a key that reaches a project protecting production is not merged directly but filed as a change request for a second person to apply, exactly like a production edit. Keys with different values, or with an environment that is off, are held back with the reason and never touched.
+**Deleting** offers two choices. **Remove from this project only** (the default) leaves every other project untouched. **Delete from all N projects** asks you to type the key and moves the shared value to trash, restorable for 7 days with the projects it reached.
 
-Groups are listed and renamed under **Organization → Settings → Shared variables**. Shared variables are a Pro feature; on the free plan the switch shows "Not available on this plan".
+**Filters.** The filter bar has **Shared** and **Own value** next to the environments.
+
+**Who can do what.** Reading a shared variable through a project follows your access to that project. Changing a shared value, or which projects it reaches, needs the right to edit variables in every project it reaches, before and after the change. If any of those projects protects an environment the variable is in, the change is filed as a change request instead of landing directly.
+
+The CLI, the editor extensions, the MCP server, the GitHub Action and the Docker image all receive shared variables with no update: resolution happens on the server, and a project's own value wins. Pushing a key whose value equals the shared one is skipped; a different value becomes that project's own value.
+
+**Plans.** Free organizations can hold 10 shared variables, Pro has no limit. Over the limit after a downgrade, existing shared variables keep working and new ones are refused.
+
+**Moving from shared groups.** Organizations that used the earlier shared groups keep their values: an owner runs the `consolidate-shared-variables` migration from the admin panel, and each group's variables become shared variables reaching the same projects. When two groups both define the same key for the same environment, the variable whose own last update is most recent stays shared. The other becomes an own value only in the projects (and environments) the newer one does not reach; wherever the newer one reaches, its value applies. Moving variables never changes their last-updated time, so the order groups are processed in cannot change the result. An own value never overwrites one a project already has. Copying a value into a project can fail (the vault is unreachable, for example); the migration log names what was not copied, and running it again retries exactly those. Running it again is always safe.
 
 ## Trash
 

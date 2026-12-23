@@ -51,6 +51,8 @@ export const createVariableChange = action({
     tagIds: v.optional(v.array(v.id("variableTags"))),
     // Version to restore, for kind "rollback".
     targetVersion: v.optional(v.number()),
+    // Shared rows only: the projects the row would reach afterwards.
+    reach: v.optional(v.union(v.literal("all"), v.array(v.id("projects")))),
     reason: v.optional(v.string()),
     source: v.union(
       v.literal("web"),
@@ -99,6 +101,7 @@ export const createVariableChange = action({
         variableId: args.variableId,
         environments: args.environments,
         targetVersion: args.targetVersion,
+        reach: args.reach,
       }
     );
 
@@ -160,6 +163,7 @@ export const createVariableChange = action({
     if (args.targetVersion !== undefined) {
       payload.targetVersion = args.targetVersion;
     }
+    if (args.reach !== undefined) payload.reach = args.reach;
 
     try {
       const requestId = await ctx.runMutation(

@@ -10,7 +10,7 @@ import {
 import { roleLevel, ROLE_LEVEL } from "../../lib/authz";
 import { pool, VAULT_POOL_WIDTH } from "../../lib/pool";
 import { vaultCreate, vaultRead } from "../vault/vault";
-import { recordValueHash } from "../vault/hashes";
+import { computeValueHash, recordValueHash } from "../vault/hashes";
 import {
   assertValidVariableFields,
   isValidVariableKey,
@@ -109,7 +109,41 @@ type PushResult = {
   deniedKeys?: string[];
   /** Present only when the push targeted a protected environment. */
   requested?: Array<{ key: string; requestId: Id<"changeRequests"> }>;
+  /** Keys pushed with a value different from the shared one: now own values. */
+  overridden?: string[];
 };
+
+/**
+ * Shared values reaching a project in one environment, keyed by variable
+ * key, so a push or import can tell a copy of the shared value (skipped)
+ * from a different one (written as an own value that overrides it).
+ */
+async function sharedValuesFor(
+  ctx: ActionCtx,
+  projectId: Id<"projects">,
+  environment: string
+): Promise<Map<string, string>> {
+  const rows = await ctx.runQuery(
+    internal.features.variables.queries._sharedForPush,
+    { projectId, environment }
+  );
+  return new Map(rows.map((row) => [row.key, row.vaultRef]));
+}
+
+/** Does `value` equal the stored plaintext? By keyed hash when both exist. */
+async function matchesStored(
+  ctx: ActionCtx,
+  organizationId: Id<"organizations">,
+  value: string,
+  vaultRef: string
+): Promise<boolean> {
+  const [mine, stored] = await Promise.all([
+    computeValueHash(organizationId, value),
+    ctx.runQuery(internal.features.vault.hashes._hashFor, { vaultRef }),
+  ]);
+  if (mine !== null && stored !== null) return mine === stored;
+  return (await vaultRead(vaultRef).catch(() => null)) === value;
+}
 
 /**
  * Composed value read/write actions — Stage 3, Phase 2.
@@ -584,6 +618,7 @@ export const pushBulk = action({
     requested: v.optional(
       v.array(v.object({ key: v.string(), requestId: v.id("changeRequests") }))
     ),
+    overridden: v.optional(v.array(v.string())),
   }),
   handler: async (ctx, args): Promise<PushResult> => {
     const mode = args.mode ?? "merge";
@@ -633,6 +668,11 @@ export const pushBulk = action({
       }
     );
     const existingByKey = new Map(existingVariables.map((v2) => [v2.key, v2]));
+    const sharedByKey = await sharedValuesFor(
+      ctx,
+      args.projectId,
+      args.environment
+    );
 
     // A variable reached through `environment` may span others too, and a
     // replace-mode push deletes the keys it did not send. Protection is
@@ -662,6 +702,7 @@ export const pushBulk = action({
         organizationId: project.organizationId,
         entries: args.variables,
         existingByKey,
+        sharedByKey,
         source: "cli",
       });
     }
@@ -671,6 +712,7 @@ export const pushBulk = action({
     let deleted = 0;
     let skipped = 0;
     const deniedKeys: string[] = [];
+    const overridden: string[] = [];
     /**
      * New variables, written as ONE batch after the loop. Creating them one
      * mutation at a time charges variableCreate per row against a bucket of
@@ -748,6 +790,23 @@ export const pushBulk = action({
             }
           }
         } else {
+          // The project already reads this key from a shared variable: the
+          // same value needs no copy, a different one becomes an own value.
+          const sharedRef = sharedByKey.get(variable.key);
+          if (sharedRef !== undefined) {
+            if (
+              await matchesStored(
+                ctx,
+                project.organizationId,
+                variable.value,
+                sharedRef
+              )
+            ) {
+              continue;
+            }
+            overridden.push(variable.key);
+          }
+
           const vault = await ctx.runAction(
             internal.features.vault.vault.createSecret,
             {
@@ -823,6 +882,7 @@ export const pushBulk = action({
       total: args.variables.length,
       ...(skipped > 0 ? { skipped } : {}),
       ...(deniedKeys.length > 0 ? { deniedKeys } : {}),
+      ...(overridden.length > 0 ? { overridden } : {}),
     };
   },
 });
@@ -876,6 +936,7 @@ async function proposeChanges(
       isSensitive?: boolean;
     }>;
     existingByKey: Map<string, ExistingVariable>;
+    sharedByKey: Map<string, string>;
     source: "web" | "cli" | "mcp" | "extension";
   }
 ): Promise<PushResult> {
@@ -902,6 +963,14 @@ async function proposeChanges(
         entry.isSensitive !== undefined &&
         entry.isSensitive !== existing.isSensitive;
       if (currentValue === entry.value && !descChanged && !sensChanged) {
+        continue;
+      }
+    } else {
+      const sharedRef = args.sharedByKey.get(entry.key);
+      if (
+        sharedRef !== undefined &&
+        (await matchesStored(ctx, args.organizationId, entry.value, sharedRef))
+      ) {
         continue;
       }
     }
@@ -993,6 +1062,8 @@ export const updateWithValue = action({
     tagIds: v.optional(v.array(v.id("variableTags"))),
     override: v.optional(v.boolean()),
     source: v.optional(sourceValidator),
+    // The version the editor opened; a newer row refuses the write.
+    expectedVersion: v.optional(v.number()),
   },
   returns: v.union(
     v.object({ _id: v.id("environmentVariables") }),
@@ -1028,6 +1099,14 @@ export const updateWithValue = action({
     );
     if (!variable) {
       throw new Error("Variable not found");
+    }
+    // A stale edit is refused before anything is minted, and only after the
+    // caller is authorized (the refusal names the key).
+    if (args.expectedVersion !== undefined) {
+      await ctx.runQuery(
+        internal.features.variables.queries._assertEditableAt,
+        { variableId: args.variableId, expectedVersion: args.expectedVersion }
+      );
     }
     const project = await ctx.runQuery(
       internal.features.projects.queries._getById,
@@ -1096,6 +1175,7 @@ export const updateWithValue = action({
             label: variable.key,
             reason: args.changeReason,
             source: args.source ?? "web",
+            expectedVersion: args.expectedVersion,
           }
         );
         return { requested: true as const, requestId };
@@ -1120,6 +1200,7 @@ export const updateWithValue = action({
         rotationFrequencyDays: args.rotationFrequencyDays,
         tagIds: args.tagIds,
         override: args.override,
+        expectedVersion: args.expectedVersion,
       });
     } catch (mutationError) {
       // The mutation performs write authorization + validation. On rejection
@@ -1234,6 +1315,7 @@ export const importValues = action({
     deleted: v.number(),
     requested: v.number(),
     skipped: v.number(),
+    overridden: v.optional(v.array(v.string())),
   }),
   handler: async (
     ctx,
@@ -1245,6 +1327,7 @@ export const importValues = action({
     deleted: number;
     requested: number;
     skipped: number;
+    overridden?: string[];
   }> => {
     const project = await ctx.runQuery(
       internal.features.projects.queries._getById,
@@ -1382,6 +1465,11 @@ export const importValues = action({
       }
     );
     const existingByKey = new Map(existing.map((e) => [e.key, e]));
+    const sharedByKey = await sharedValuesFor(
+      ctx,
+      args.projectId,
+      args.environment
+    );
 
     // Protected environment: the direct path is closed. Each changed or new
     // key becomes a change request instead (opt-in), and replace-mode
@@ -1408,6 +1496,7 @@ export const importValues = action({
         organizationId: project.organizationId,
         entries,
         existingByKey,
+        sharedByKey,
         source: "web",
       });
       return {
@@ -1430,7 +1519,7 @@ export const importValues = action({
           variableId: Id<"environmentVariables">;
           vaultRef: string;
         }
-      | { kind: "create"; key: string; vaultRef: string }
+      | { kind: "create"; key: string; vaultRef: string; overrides: boolean }
       | { kind: "unchanged" };
 
     const ops = await pool(
@@ -1458,6 +1547,19 @@ export const importValues = action({
             vaultRef: vault.id,
           };
         }
+        // Same value as the shared one reaching this project: no copy.
+        const sharedRef = sharedByKey.get(entry.key);
+        if (
+          sharedRef !== undefined &&
+          (await matchesStored(
+            ctx,
+            project.organizationId,
+            entry.value,
+            sharedRef
+          ))
+        ) {
+          return { kind: "unchanged" };
+        }
         const vault = await vaultCreate({
           name: entry.key,
           value: entry.value,
@@ -1469,7 +1571,12 @@ export const importValues = action({
           vaultRef: vault.id,
           value: entry.value,
         });
-        return { kind: "create", key: entry.key, vaultRef: vault.id };
+        return {
+          kind: "create",
+          key: entry.key,
+          vaultRef: vault.id,
+          overrides: sharedRef !== undefined,
+        };
       },
       // Same cold-context risk as above: an import into an empty project is
       // the first write for that key_context.
@@ -1533,6 +1640,17 @@ export const importValues = action({
       }
     }
 
-    return { path: "direct", created, updated, deleted, requested, skipped };
+    const overridden = ops.flatMap((op) =>
+      op.kind === "create" && op.overrides ? [op.key] : []
+    );
+    return {
+      path: "direct",
+      created,
+      updated,
+      deleted,
+      requested,
+      skipped,
+      ...(overridden.length > 0 ? { overridden } : {}),
+    };
   },
 });

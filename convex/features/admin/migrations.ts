@@ -4,6 +4,8 @@ import { query, mutation, internalMutation } from "../../_generated/server";
 import type { MutationCtx } from "../../_generated/server";
 import { internal } from "../../_generated/api";
 import { SEED_FEATURES, SEED_ROLES } from "../../lib/seedData";
+import { RETIRED_FEATURE_KEYS } from "../../lib/retiredFeatures";
+import { SHARED_COPIES_KEY_PREFIX } from "../shared/consolidate";
 import {
   hasCapability,
   mergeSystemRoleCapabilities,
@@ -23,15 +25,6 @@ export const listMigrations = query({
           "Seeds all gatable features into the featureRegistry table. Idempotent — skips existing keys.",
         category: "Core",
         priority: 1,
-        destructive: false,
-        runOnce: false,
-      },
-      {
-        name: "resync-shared-variables-tier-features",
-        description:
-          "Force-sets the five shared-variables tier values (workspaces, max_workspaces, max_projects_per_workspace, max_workspaces_per_project, max_variables_per_workspace) from TIER_CONFIGS. Run once after a deploy that changed them; seed-tier-features never overwrites.",
-        category: "Core",
-        priority: 8,
         destructive: false,
         runOnce: false,
       },
@@ -56,7 +49,7 @@ export const listMigrations = query({
       {
         name: "purge-retired-features",
         description:
-          "DELETES registry rows for features whose code no longer exists, plus every tierFeatures override pointing at them. Currently: anomaly_detection and anomaly_detection_limit, removed from the product in July 2026 but still seeded into any deployment that ran seed-feature-registry before then — they render in Tiers & Limits as dials that control nothing. Reads RETIRED_FEATURE_KEYS, so retiring another feature is one array entry. Idempotent: a second run finds nothing and reports zero.",
+          "DELETES registry rows for features whose code no longer exists, plus every tierFeatures override pointing at them. Currently: anomaly_detection and anomaly_detection_limit (removed July 2026) and the five per-group shared-variables keys (workspaces, max_workspaces, max_projects_per_workspace, max_workspaces_per_project, max_variables_per_workspace) replaced by shared_variables_limit. Every registry and tier listing already hides them and the resolver treats them as off, so this is pure cleanup. Reads RETIRED_FEATURE_KEYS, so retiring another feature is one array entry. Idempotent: a second run finds nothing and reports zero.",
         category: "Core",
         priority: 2,
         destructive: true,
@@ -95,6 +88,15 @@ export const listMigrations = query({
       // ── Destructive / Reset ──
 
       // ── One-Time Migrations ──
+      {
+        name: "consolidate-shared-variables",
+        description:
+          "Folds the old per-group shared variables into one holder per organization. Every workspace row (active and trashed) moves to the holder reaching exactly the projects it reached before; when two rows claim the same key and environment the newest stays shared and the other becomes own values in its projects. Deletes workspace memberships, soft-deletes the emptied groups and unsets the old sharing switch. Runs in the background, 50 organizations per page; counts go to the Convex logs. Idempotent. Own-value copies that could not be made are kept and retried by the next run: run it again until the result reports none pending. Run right after the deploy that ships it: until then, pulls stop returning values from the old groups.",
+        category: "Migrations",
+        priority: 11,
+        destructive: false,
+        runOnce: false,
+      },
       {
         name: "enable-role-environment-defaults",
         description:
@@ -143,23 +145,6 @@ export const run = internalMutation({
  * any deployment already seeded. Shipping a changed default needs a one-off
  * force-setting migration alongside it.
  */
-/**
- * Feature keys that no longer have any code behind them.
- *
- * Dropping a key from SEED_FEATURES stops it being re-seeded but does NOT
- * delete the row that is already there — seed-feature-registry upserts, it
- * never prunes. The orphan keeps rendering in the admin Tiers & Limits page
- * as a toggle that gates nothing, which is worse than no toggle at all.
- * `purge-retired-features` deletes these and their tier overrides.
- */
-const RETIRED_FEATURE_KEYS = [
-  // Behavioral anomaly detection: shipped April 2026, deleted July 2026
-  // (commit 8615b7b5). The engine, tables, admin console and crons are all
-  // gone; only these registry rows survived the removal.
-  "anomaly_detection",
-  "anomaly_detection_limit",
-];
-
 const TIER_CONFIGS: Record<string, Record<string, string>> = {
   free: {
     max_projects: "3",
@@ -208,13 +193,7 @@ const TIER_CONFIGS: Record<string, Record<string, string>> = {
     doc_sharing: "true",
     doc_public_links: "false",
     max_active_doc_links: "0",
-    // Shared variables are Pro. The switch in org settings still exists on
-    // free but reads "Not available on this plan".
-    workspaces: "false",
-    max_workspaces: "0",
-    max_projects_per_workspace: "0",
-    max_workspaces_per_project: "0",
-    max_variables_per_workspace: "0",
+    shared_variables_limit: "10",
   },
   pro: {
     max_projects: "null",
@@ -263,15 +242,7 @@ const TIER_CONFIGS: Record<string, Record<string, string>> = {
     doc_sharing: "true",
     doc_public_links: "true",
     max_active_doc_links: "null",
-    workspaces: "true",
-    max_workspaces: "null",
-    // These two are NOT paywalls. 50 member projects bounds the conflict
-    // lookups one variable write performs inside a mutation; 5 workspaces
-    // bounds the indexed reads one pull performs. Raise them in tier config
-    // when someone actually reaches them.
-    max_projects_per_workspace: "50",
-    max_workspaces_per_project: "5",
-    max_variables_per_workspace: "null",
+    shared_variables_limit: "null",
   },
 };
 
@@ -279,38 +250,36 @@ async function runMigrationByName(ctx: MutationCtx, name: string) {
   // Keeps the original `args.name` references below working untouched.
   const args = { name };
 
-  if (args.name === "resync-shared-variables-tier-features") {
-    const keys = [
-      "workspaces",
-      "max_workspaces",
-      "max_projects_per_workspace",
-      "max_workspaces_per_project",
-      "max_variables_per_workspace",
-    ] as const;
-    let updated = 0;
-    for (const [tierName, features] of Object.entries(TIER_CONFIGS)) {
-      for (const featureKey of keys) {
-        const value = features[featureKey];
-        const existing = await ctx.db
-          .query("tierFeatures")
-          .withIndex("by_tier_and_feature", (q) =>
-            q.eq("tierName", tierName).eq("featureKey", featureKey)
-          )
-          .first();
-        if (existing) {
-          await ctx.db.patch(existing._id, { value, updatedAt: Date.now() });
-        } else {
-          await ctx.db.insert("tierFeatures", {
-            tierName,
-            featureKey,
-            value,
-            updatedAt: Date.now(),
-          });
-        }
-        updated++;
-      }
-    }
-    return { success: true, updated };
+  if (args.name === "consolidate-shared-variables") {
+    // Copies a previous run could not make are recorded per organization;
+    // this run retries them, and the owner is told to come back if any are
+    // still outstanding. The read is capped: the owner needs "some or none",
+    // not an exact count, and each row carries a JSON payload.
+    const PENDING_COUNT_CAP = 100;
+    const pending = await ctx.db
+      .query("adminSettings")
+      .withIndex("by_key", (q) =>
+        q
+          .gte("key", SHARED_COPIES_KEY_PREFIX)
+          .lt("key", `${SHARED_COPIES_KEY_PREFIX}\uffff`)
+      )
+      .take(PENDING_COUNT_CAP + 1);
+    await ctx.scheduler.runAfter(0, internal.features.shared.consolidate.run, {
+      cursor: null,
+    });
+    const count =
+      pending.length > PENDING_COUNT_CAP
+        ? `${PENDING_COUNT_CAP}+`
+        : `${pending.length}`;
+    return {
+      success: true,
+      scheduled: true,
+      pendingCopyOrganizations: Math.min(pending.length, PENDING_COUNT_CAP),
+      details:
+        pending.length > 0
+          ? `${count} organization(s) had own-value copies left over from an earlier run; this run retries them. Run the migration again until none remain, and check the Convex logs for any that keep failing.`
+          : "Scheduled. If the Convex logs report copies that could not be made, run it again: they are kept and retried.",
+    };
   }
 
   if (args.name === "backfill-value-hashes") {

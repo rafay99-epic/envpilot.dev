@@ -5,7 +5,14 @@ import { usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { BulkJobStatusLine } from "@/components/variables/BulkJobStatusLine";
-import type { SharedRow, Tag } from "@/hooks";
+import { useSharedForProject, type Tag } from "@/hooks";
+import {
+  matchesSearch,
+  matchesSharingFilter,
+  mergeSharedRows,
+  sharedToListable,
+  type SharingFilter,
+} from "@/lib/shared-variables";
 import { BulkActionBar } from "./bulk-action-bar";
 import { VariablesPanelBody } from "./variables-panel-body";
 import { VariablesPanelHeader } from "./variables-panel-header";
@@ -13,7 +20,8 @@ import { VariablesSearchInput } from "./variables-search-input";
 import type { Variable, VariableCapabilities } from "./types";
 
 // Search box, the variables panel itself, and the multi-select bar. Owns the
-// list source (paginated query or server search) and the client-side filters.
+// list source (paginated query or server search, plus the shared rows that
+// reach this project) and the client-side filters.
 export function VariablesPanel({
   projectId,
   projectName,
@@ -22,6 +30,7 @@ export function VariablesPanel({
   tags,
   selectedEnvironment,
   selectedTags,
+  sharingFilter,
   capabilities,
   onCreate,
   onExport,
@@ -30,9 +39,7 @@ export function VariablesPanel({
   onDeleteVariable,
   onViewHistory,
   onShareVariable,
-  onShareAcross,
-  onEditShared,
-  onDeleteShared,
+  onUseShared,
 }: {
   projectId: Id<"projects"> | undefined;
   projectName: string;
@@ -41,6 +48,7 @@ export function VariablesPanel({
   tags: Tag[];
   selectedEnvironment: string;
   selectedTags: string[];
+  sharingFilter: SharingFilter;
   capabilities: VariableCapabilities;
   onCreate: () => void;
   onExport: () => void;
@@ -49,9 +57,7 @@ export function VariablesPanel({
   onDeleteVariable: (variable: Variable) => void;
   onViewHistory: (variable: Variable) => void;
   onShareVariable: (variable: Variable) => void;
-  onShareAcross: (variable: Variable) => void;
-  onEditShared: (row: SharedRow) => void;
-  onDeleteShared: (row: SharedRow) => void;
+  onUseShared: (variable: Variable) => void;
 }) {
   const { canCreateVariable, canAddVariable } = capabilities;
 
@@ -105,25 +111,25 @@ export function VariablesPanel({
   const baseVariables = isSearching
     ? ((searchData?.results ?? []) as Variable[])
     : variables;
-  const selectedTagIds = new Set(selectedTags);
-
-  const filteredVariables = baseVariables.filter((v) => {
-    // Environment filter
-    if (
-      selectedEnvironment !== "all" &&
-      !v.environments.includes(selectedEnvironment)
-    ) {
-      return false;
-    }
-    // Tag filter (OR logic within selected tags)
-    if (selectedTagIds.size > 0) {
-      if (!v.tagIds || !v.tagIds.some((id) => selectedTagIds.has(id))) {
-        return false;
-      }
-    }
-    return true;
+  // Bulk targets are the own rows on screen now: search results while a
+  // search is active, else the loaded pages.
+  const selectableIds = ownRowIds(baseVariables);
+  const listLoading = isSearching ? isSearchLoading : isLoadingVariables;
+  const { merged, sharedLoading } = useWithSharedRows(
+    convexUserId ? projectId : undefined,
+    baseVariables,
+    isSearching ? trimmedSearch : "",
+    tags
+  );
+  const filteredVariables = filterRows(merged, {
+    environment: selectedEnvironment,
+    tagIds: selectedTags,
+    sharing: sharingFilter,
   });
-  const showListLoading = isSearching ? isSearchLoading : isLoadingVariables;
+  // The Shared and Own value filters read forProject; until it lands an
+  // empty result would look like the project has none.
+  const showListLoading =
+    listLoading || (sharingFilter !== null && sharedLoading);
 
   return (
     <>
@@ -163,9 +169,7 @@ export function VariablesPanel({
           onDelete={onDeleteVariable}
           onViewHistory={onViewHistory}
           onShare={onShareVariable}
-          onShareAcross={onShareAcross}
-          onEditShared={onEditShared}
-          onDeleteShared={onDeleteShared}
+          onUseShared={onUseShared}
         />
 
         {/* Pinned to the panel's bottom edge, inside its border. Renders null
@@ -179,8 +183,67 @@ export function VariablesPanel({
       <BulkActionBar
         projectId={projectId}
         organizationId={organizationId}
-        visibleVariableIds={filteredVariables.map((v) => v._id)}
+        selectableIds={selectableIds}
+        listLoading={listLoading}
+        // Bulk actions act on this project's own rows only.
+        visibleVariableIds={filteredVariables.flatMap((v) =>
+          v.shared ? [] : [v._id]
+        )}
       />
     </>
   );
+}
+
+/**
+ * The list's client-side filters: sharing (Shared / Own value), environment
+ * tab, and tags (OR within the selection).
+ */
+function filterRows(
+  rows: readonly Variable[],
+  filters: { environment: string; tagIds: string[]; sharing: SharingFilter }
+): Variable[] {
+  const tagIds = new Set(filters.tagIds);
+  return rows.filter(
+    (row) =>
+      matchesSharingFilter(row, filters.sharing, filters.environment) &&
+      (filters.environment === "all" ||
+        row.environments.includes(filters.environment)) &&
+      (tagIds.size === 0 || (row.tagIds ?? []).some((id) => tagIds.has(id)))
+  );
+}
+
+/**
+ * This project's rows plus the shared rows that reach it, as one list. A
+ * search term also filters the shared rows by key, description and tag
+ * name, as the server does for own ones.
+ */
+function useWithSharedRows(
+  projectId: Id<"projects"> | undefined,
+  own: Variable[],
+  searchTerm: string,
+  tags: readonly Tag[]
+): { merged: Variable[]; sharedLoading: boolean } {
+  const data = useSharedForProject(projectId);
+  const tagName = new Map(tags.map((tag) => [tag._id, tag.name]));
+  const shared = (data?.rows ?? []).filter((row) =>
+    matchesSearch(
+      row,
+      searchTerm,
+      (row.tagIds ?? []).flatMap((id) => tagName.get(id) ?? [])
+    )
+  );
+  return {
+    merged: mergeSharedRows<Variable>(own, shared, sharedToListable),
+    // Skipped (no project yet) is not loading: nothing is coming.
+    sharedLoading: projectId !== undefined && data === undefined,
+  };
+}
+
+/**
+ * Rows a bulk action may target: this project's own rows currently listed
+ * (search results or loaded pages). A shared row never is, including one
+ * that stopped reaching this project after it was selected.
+ */
+function ownRowIds(listed: readonly Variable[]): ReadonlySet<string> {
+  return new Set(listed.map((variable) => variable._id));
 }

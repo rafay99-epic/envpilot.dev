@@ -189,9 +189,9 @@ export const _readActiveVariables = internalQuery({
     })
   ),
   handler: async (ctx, args) => {
-    // Resolves the project's own rows PLUS everything it inherits from the
-    // workspaces it belongs to. Server side, so the CLI, extension, REST,
-    // MCP, GitHub Action and Docker image all pick workspaces up without a
+    // Resolves the project's own rows PLUS the shared rows that reach it,
+    // own value winning. Server side, so the CLI, extension, REST, MCP,
+    // GitHub Action and Docker image all pick shared variables up without a
     // client release.
     const rows = await resolveEffectiveVariables(ctx, {
       projectId: args.projectId,

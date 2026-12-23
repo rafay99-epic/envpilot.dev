@@ -12,7 +12,7 @@ import {
   effectiveEnvironments,
 } from "../../lib/authz";
 import { expandActions } from "../../lib/roleProfiles";
-import { isWorkspace, reachedProjects } from "../../lib/projectKind";
+import { isSharedHolder, reachedProjects } from "../../lib/projectKind";
 import {
   orgRoleValidator,
   legacyOrgRoleValidator,
@@ -204,10 +204,15 @@ export const resolveLegacyRoles = query({
         effectiveEnvironments(legacyProfile, projectMembership?.environments) ??
         null;
     }
-    // A shared row counts as assigned when the caller is assigned to every
-    // project that reads it, matching assertProjectCapability.
-    if (!assigned && isWorkspace(project)) {
-      const members = await reachedProjects(ctx.db, project._id);
+    // The shared holder counts as assigned when the caller is assigned to
+    // every project in the organization, matching assertProjectCapability.
+    // A legacy group row is not the holder and gets no such treatment.
+    if (!assigned && isSharedHolder(project)) {
+      const members = await reachedProjects(
+        ctx.db,
+        project.organizationId,
+        undefined
+      );
       const rows = await Promise.all(
         members.map((member) =>
           ctx.db

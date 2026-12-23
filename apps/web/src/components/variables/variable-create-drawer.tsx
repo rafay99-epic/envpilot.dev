@@ -3,7 +3,11 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { DrawerPanel } from "@/components/ui";
-import { VariableForm, type VariableFormData } from "./variable-form";
+import {
+  VariableForm,
+  type SharingConfig,
+  type VariableFormData,
+} from "./variable-form";
 import { BulkPasteForm } from "./bulk-paste-form";
 import { useTierLimitCheck } from "@/hooks/useTierLimits";
 import { ProOnlyBadge, LimitWarning } from "@/components/tier/FeatureGate";
@@ -29,6 +33,8 @@ interface VariableCreateDrawerProps {
   projectId?: string;
   title?: string;
   submitLabel?: string;
+  /** The Projects row of the Single tab. Bulk Paste stays project-only. */
+  sharing?: SharingConfig;
 }
 
 type TabMode = "single" | "bulk";
@@ -41,6 +47,7 @@ export function VariableCreateDrawer({
   projectId,
   title = "Add Variables",
   submitLabel = "Create Variable",
+  sharing,
 }: VariableCreateDrawerProps) {
   const [activeTab, setActiveTab] = useState<TabMode>("single");
   const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
@@ -164,6 +171,7 @@ export function VariableCreateDrawer({
             onCreateTag={requestOnly ? undefined : handleCreateTag}
             protectedEnvironments={protection?.environments}
             allowedEnvironments={protection?.allowedEnvironments}
+            sharing={sharing}
           />
         )
       ) : bulkBlocked ? (

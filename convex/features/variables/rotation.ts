@@ -7,7 +7,14 @@ import { isCronPaused } from "../billing/tierLimits";
 import { checkBooleanFeature } from "../featureRegistry/gates";
 import { createAuditLog } from "../../lib/audit";
 import {
+  activeProjectsQuery,
+  findSharedHolder,
+  reaches,
+} from "../../lib/projectKind";
+import {
   isEnvironmentScopeAllowed,
+  loadCallerVariableAccess,
+  variableAccessFor,
   normalizeOrgRole,
   getActiveMembership,
   getRoleProfile,
@@ -67,20 +74,29 @@ export const listExpiringVariables = query({
       }
     }
 
-    const allProjects = await ctx.db
-      .query("projects")
-      .withIndex("by_organization", (q) =>
-        q.eq("organizationId", args.organizationId)
-      )
-      .collect();
+    // Real projects only: the shared holder has no page to link to.
+    const allProjects = await activeProjectsQuery(
+      ctx.db,
+      args.organizationId
+    ).collect();
     // Map accessible (live + owner/assigned) projects for O(1) lookup by id.
     const accessibleProjects = new Map<string, Doc<"projects">>();
     for (const project of allProjects) {
-      if (project.deletedAt !== undefined) continue;
       if (isOwner || assignedProjectIds.has(project._id as string)) {
         accessibleProjects.set(project._id as string, project);
       }
     }
+
+    // Shared rows expire too. They are listed under the holder's name and
+    // linked to the first accessible project they reach, for callers who
+    // may read them. Their access is evaluated in memory from one preload of
+    // the caller's assignments and grants, so it costs no reads per row.
+    const holder = await findSharedHolder(ctx.db, args.organizationId);
+    const caller = holder
+      ? await loadCallerVariableAccess(ctx, actor._id, args.organizationId)
+      : null;
+    const liveProjectIds = allProjects.map((project) => project._id);
+    const live = new Set(liveProjectIds);
 
     const sevenDaysFromNow = Date.now() + 7 * 24 * 60 * 60 * 1000;
     const resultLimit = args.limit ?? 100;
@@ -111,6 +127,29 @@ export const listExpiringVariables = query({
       if (variable.deletedAt !== undefined) continue;
       if (!variable.rotationFrequencyDays) continue;
       if (variable.expiresAt === undefined) continue;
+
+      if (holder && variable.projectId === holder._id) {
+        if (!caller) continue;
+        const via = [...accessibleProjects.values()].find((candidate) =>
+          reaches(variable.appliesTo, candidate._id)
+        );
+        if (!via) continue;
+        const reached =
+          variable.appliesTo === undefined
+            ? liveProjectIds
+            : variable.appliesTo.filter((id) => live.has(id));
+        if (variableAccessFor(caller, variable, reached) === null) continue;
+        results.push({
+          _id: variable._id,
+          key: variable.key,
+          projectName: holder.name,
+          projectId: via._id,
+          expiresAt: variable.expiresAt,
+          rotationStatus: variable.rotationStatus ?? "active",
+          rotationFrequencyDays: variable.rotationFrequencyDays,
+        });
+        continue;
+      }
 
       const project = accessibleProjects.get(variable.projectId as string);
       if (!project) continue;

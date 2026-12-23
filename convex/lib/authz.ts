@@ -17,7 +17,7 @@ import {
 } from "./roleProfiles";
 export { effectiveEnvironments } from "./roleProfiles";
 import type { OrgAction, ProjectAction } from "./capabilities";
-import { isWorkspace, reachedProjects } from "./projectKind";
+import { isSharedHolder, reachedProjects } from "./projectKind";
 
 // ─── Unified role model ───────────────────────────────────────────────────────
 //
@@ -490,13 +490,21 @@ export async function assertProjectCapability(
     throw new Error("Project not found");
   }
 
-  // A shared row is authorized against the projects that read it: reading
-  // needs any one of them, writing needs all of them. A workspace with no
-  // members falls through to the ordinary check on its own row.
-  if (isWorkspace(project)) {
-    const members = await reachedProjects(ctx.db, project._id);
+  // The shared holder, asked about as a whole, is authorized against every
+  // project in the organization: reading needs any one of them, writing
+  // needs all of them. Row-level paths narrow this to the row's own reach
+  // through assertRowCapability. An organization with no projects falls
+  // through to the ordinary check on the holder row. A legacy group row
+  // (pre-consolidation) is NOT the holder: it gets the ordinary check, which
+  // only the owner class passes, so its values never leak org-wide.
+  if (isSharedHolder(project)) {
+    const members = await reachedProjects(
+      ctx.db,
+      project.organizationId,
+      undefined
+    );
     if (members.length > 0) {
-      return assertAcrossMembers(ctx, userId, members, capability, action);
+      return assertAcrossProjects(ctx, userId, members, capability, action);
     }
   }
 
@@ -557,12 +565,104 @@ export async function assertProjectCapability(
   };
 }
 
-async function assertAcrossMembers(
+/**
+ * A capability on one row's project. An ordinary row asks its own project; a
+ * shared row asks the projects its `appliesTo` reaches (any one for read,
+ * all of them for everything else).
+ */
+export async function assertRowCapability(
+  ctx: MutationCtx | QueryCtx,
+  userId: Id<"users">,
+  project: Doc<"projects">,
+  appliesTo: readonly Id<"projects">[] | undefined,
+  capability: CapabilityKey
+): Promise<ProjectAuthResult> {
+  if (!isSharedHolder(project)) {
+    return assertProjectCapability(
+      ctx,
+      userId,
+      project._id,
+      capability,
+      project
+    );
+  }
+  const members = await reachedProjects(
+    ctx.db,
+    project.organizationId,
+    appliesTo
+  );
+  if (members.length === 0) {
+    // Every project it named is gone. Nobody can act on it through a
+    // project any more, so the owner class may still delete it, which frees
+    // its limit slot and its key.
+    const membership = await getActiveMembership(
+      ctx,
+      project.organizationId,
+      userId
+    );
+    const profile = membership
+      ? await getRoleProfile(ctx, membership.role)
+      : null;
+    if (
+      membership &&
+      profile &&
+      capability === "project.variables.delete" &&
+      bypassesAssignment(profile) &&
+      hasCapability(profile, capability)
+    ) {
+      return {
+        orgRole: normalizeOrgRole(membership.role),
+        assigned: false,
+        profile,
+      };
+    }
+    throw new ConvexError("This shared variable no longer reaches a project.");
+  }
+  return assertAcrossProjects(ctx, userId, members, capability);
+}
+
+/**
+ * The environments a caller may touch on a shared row: the intersection of
+ * their effective scope in every given project (the projects the row
+ * reaches before and after the write). Undefined = unrestricted.
+ */
+export async function sharedEnvironmentScope(
+  ctx: MutationCtx | QueryCtx,
+  userId: Id<"users">,
+  organizationId: Id<"organizations">,
+  projects: readonly Doc<"projects">[]
+): Promise<string[] | undefined> {
+  const membership = await getActiveMembership(ctx, organizationId, userId);
+  if (!membership) return [];
+  const profile = await getRoleProfile(ctx, membership.role);
+  if (bypassesAssignment(profile)) return undefined;
+  let scope: string[] | undefined;
+  for (const project of projects) {
+    const assignment = await ctx.db
+      .query("projectMembers")
+      .withIndex("by_project_and_user", (q) =>
+        q.eq("projectId", project._id).eq("userId", userId)
+      )
+      .first();
+    const own = effectiveEnvironments(profile, assignment?.environments);
+    if (own === undefined) continue;
+    scope =
+      scope === undefined ? [...own] : scope.filter((env) => own.includes(env));
+  }
+  return scope;
+}
+
+/**
+ * One capability across a set of projects: `project.read` passes through any
+ * of them, everything else needs all of them. A denial names the first
+ * project that lacks it.
+ */
+export async function assertAcrossProjects(
   ctx: MutationCtx | QueryCtx,
   userId: Id<"users">,
   members: Doc<"projects">[],
   capability: CapabilityKey,
-  action: string
+  action: string = capability
 ): Promise<ProjectAuthResult> {
   const check = (member: Doc<"projects">) =>
     assertProjectCapability(
@@ -597,7 +697,24 @@ async function assertAcrossMembers(
   }
 
   const results: ProjectAuthResult[] = [];
-  for (const member of members) results.push(await check(member));
+  for (const member of members) {
+    try {
+      results.push(await check(member));
+    } catch (error) {
+      // A suspended member must see the revoked-access message, not a
+      // permission one.
+      if (
+        error instanceof ConvexError &&
+        typeof error.data === "string" &&
+        error.data.startsWith(ACCESS_SUSPENDED_TOKEN)
+      ) {
+        throw error;
+      }
+      throw new ConvexError(
+        `A shared variable needs the "${capability}" permission in every project it reaches, and you do not have it in "${member.name}".`
+      );
+    }
+  }
   const restricted = results.flatMap((result) =>
     result.environmentScope ? [result.environmentScope] : []
   );
@@ -807,14 +924,37 @@ async function resolveResourceAccess(
   if (!membership) return null;
 
   const profile = await getRoleProfile(ctx, membership.role);
-  if (bypassesAssignment(profile)) return "write";
+  const projectMembership = bypassesAssignment(profile)
+    ? null
+    : await ctx.db
+        .query("projectMembers")
+        .withIndex("by_project_and_user", (q) =>
+          q.eq("projectId", args.projectId).eq("userId", args.userId)
+        )
+        .first();
 
-  const projectMembership = await ctx.db
-    .query("projectMembers")
-    .withIndex("by_project_and_user", (q) =>
-      q.eq("projectId", args.projectId).eq("userId", args.userId)
-    )
-    .first();
+  const before = accessBeforeGrant(
+    profile,
+    projectMembership,
+    args.resourceEnvironments,
+    args.blanketWrite
+  );
+  if (before !== "grant") return before;
+  return accessFromGrant(profile, projectMembership, await args.getGrant());
+}
+
+/**
+ * The part of resolveResourceAccess decided without a grant. Pure, so a
+ * caller that preloaded the assignments can evaluate many rows without
+ * reads. "grant" means the per-resource grant decides.
+ */
+function accessBeforeGrant(
+  profile: RoleProfile,
+  assignment: Pick<Doc<"projectMembers">, "environments"> | null,
+  resourceEnvironments: readonly string[],
+  blanketWrite: CapabilityKey
+): "write" | "read" | null | "grant" {
+  if (bypassesAssignment(profile)) return "write";
 
   // Environment scope FIRST: an assigned env-scopeable role never gets
   // access to an out-of-scope resource — blanket write and grants included.
@@ -822,30 +962,34 @@ async function resolveResourceAccess(
   // write capability — the seeded editor — must not write out-of-scope
   // resources it can't even see in lists.)
   if (
-    projectMembership &&
+    assignment &&
     !isEnvironmentScopeAllowed(
-      effectiveEnvironments(profile, projectMembership.environments),
-      args.resourceEnvironments
+      effectiveEnvironments(profile, assignment.environments),
+      [...resourceEnvironments]
     )
   ) {
     return null;
   }
 
-  if (projectMembership && hasCapability(profile, args.blanketWrite)) {
-    return "write";
-  }
+  if (assignment && hasCapability(profile, blanketWrite)) return "write";
 
   // Blanket read (auditor class): every in-scope resource, no grants needed.
-  if (projectMembership && hasCapability(profile, "access.blanket_read")) {
+  if (assignment && hasCapability(profile, "access.blanket_read")) {
     return "read";
   }
+  return "grant";
+}
 
-  // Grant fallback (and unassigned per-resource sharing for ANY org member).
-  const grant = await args.getGrant();
+/** Grant fallback (and unassigned per-resource sharing for ANY org member). */
+function accessFromGrant(
+  profile: RoleProfile,
+  assignment: Pick<Doc<"projectMembers">, "environments"> | null,
+  grant: { permission: string } | null | undefined
+): "write" | "read" | null {
   if (!grant) return null;
 
   // Users without a project assignment are capped at read (viewer sharing).
-  if (!projectMembership) return "read";
+  if (!assignment) return "read";
 
   // Assigned grant-fallback roles: the grant decides (legacy "admin" → write).
   if (hasCapability(profile, "access.grant_fallback")) {
@@ -855,6 +999,82 @@ async function resolveResourceAccess(
   // Assigned role with neither blanket access nor grant fallback: the grant
   // still caps at read (defensive default — never widens access).
   return "read";
+}
+
+/**
+ * Everything variable access depends on for one caller in one organization,
+ * read once: role profile, project assignments and active grants. Lets a
+ * list evaluate many rows (shared rows reaching many projects included)
+ * with no further reads. Null when the caller is not an active member.
+ */
+export type CallerVariableAccess = {
+  profile: RoleProfile;
+  assignments: Map<Id<"projects">, Doc<"projectMembers">>;
+  grants: Map<Id<"environmentVariables">, Doc<"variablePermissions">>;
+};
+
+export async function loadCallerVariableAccess(
+  ctx: MutationCtx | QueryCtx,
+  userId: Id<"users">,
+  organizationId: Id<"organizations">
+): Promise<CallerVariableAccess | null> {
+  const membership = await getActiveMembership(ctx, organizationId, userId);
+  if (!membership) return null;
+  const profile = await getRoleProfile(ctx, membership.role);
+  const assignments = new Map(
+    (
+      await ctx.db
+        .query("projectMembers")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .collect()
+    ).map((row) => [row.projectId, row])
+  );
+  const now = Date.now();
+  const grants = new Map<
+    Id<"environmentVariables">,
+    Doc<"variablePermissions">
+  >();
+  for (const grant of await ctx.db
+    .query("variablePermissions")
+    .withIndex("by_user_active", (q) =>
+      q.eq("userId", userId).eq("isActive", true)
+    )
+    .collect()) {
+    if (grant.expiresAt && grant.expiresAt <= now) continue;
+    if (!grants.has(grant.variableId)) grants.set(grant.variableId, grant);
+  }
+  return { profile, assignments, grants };
+}
+
+/**
+ * getVariableAccess, evaluated in memory from a preloaded caller. Pass the
+ * projects the row is read through: its own project for an ordinary row,
+ * every live project a shared row reaches. Write needs write in all of
+ * them, read needs read in any.
+ */
+export function variableAccessFor(
+  caller: CallerVariableAccess,
+  variable: Pick<Doc<"environmentVariables">, "_id" | "environments">,
+  projectIds: readonly Id<"projects">[]
+): "write" | "read" | null {
+  if (projectIds.length === 0) return null;
+  const levels = projectIds.map((projectId) => {
+    const assignment = caller.assignments.get(projectId) ?? null;
+    const before = accessBeforeGrant(
+      caller.profile,
+      assignment,
+      variable.environments,
+      "project.variables.update"
+    );
+    if (before !== "grant") return before;
+    return accessFromGrant(
+      caller.profile,
+      assignment,
+      caller.grants.get(variable._id)
+    );
+  });
+  if (levels.every((level) => level === "write")) return "write";
+  return levels.some((level) => level !== null) ? "read" : null;
 }
 
 /**
@@ -888,31 +1108,47 @@ export async function getVariableAccess(
   if (!project || project.deletedAt) return null;
 
   const resolveIn = (projectId: Id<"projects">) =>
-    resolveResourceAccess(ctx, {
-      userId,
-      projectId,
+    getVariableAccessIn(ctx, userId, variable, {
+      _id: projectId,
       organizationId: project.organizationId,
-      resourceEnvironments: variable.environments,
-      blanketWrite: "project.variables.update",
-      getGrant: () => getActiveVariableGrant(ctx, userId, variable._id),
     });
 
-  if (!isWorkspace(project)) return resolveIn(variable.projectId);
+  if (!isSharedHolder(project)) return resolveIn(variable.projectId);
 
-  // Shared row: write needs write in every project that reads it, read
-  // needs read in any of them.
+  // Shared row: write needs write in every project it reaches, read needs
+  // read in any of them.
   const members = await reachedProjects(
     ctx.db,
-    project._id,
+    project.organizationId,
     variable.appliesTo
   );
-  // Scoped to nobody is unreachable; only an unscoped empty group falls back.
-  if (members.length === 0) {
-    return variable.appliesTo ? null : resolveIn(variable.projectId);
-  }
+  if (members.length === 0) return null;
   const levels = await Promise.all(members.map((m) => resolveIn(m._id)));
   if (levels.every((level) => level === "write")) return "write";
   return levels.some((level) => level !== null) ? "read" : null;
+}
+
+/**
+ * Access to a variable as seen through one project: its own project for an
+ * ordinary row, or one project a shared row reaches (the caller checks that
+ * it does). That project's assignment, environment scope and the variable's
+ * grants decide, exactly as for its own rows. This is what reading a shared
+ * value "through" a project means, so the reveal and copy paths use it.
+ */
+export async function getVariableAccessIn(
+  ctx: MutationCtx | QueryCtx,
+  userId: Id<"users">,
+  variable: Doc<"environmentVariables">,
+  project: Pick<Doc<"projects">, "_id" | "organizationId">
+): Promise<"write" | "read" | null> {
+  return resolveResourceAccess(ctx, {
+    userId,
+    projectId: project._id,
+    organizationId: project.organizationId,
+    resourceEnvironments: variable.environments,
+    blanketWrite: "project.variables.update",
+    getGrant: () => getActiveVariableGrant(ctx, userId, variable._id),
+  });
 }
 
 // ─── Account-level access ─────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import type { Id } from "@convex/_generated/dataModel";
 import { ENVIRONMENTS, type Environment } from "@/constants/project";
 import { Eye, EyeOff, RotateCcw } from "lucide-react";
 import { EnvironmentPicker } from "@/components/environments/environment-picker";
@@ -9,7 +10,12 @@ import {
   resolveEnvironments,
 } from "@/components/environments/selection";
 import type { Tag } from "@/hooks/useTags";
+import { useReachPicker } from "@/hooks/useSharedVariables";
+import type { Reach } from "@/lib/shared-variables";
 import { TagSelector } from "./tag-selector";
+import { SharingSection, type SharingConfig } from "./projects-field";
+
+export type { SharingConfig };
 
 export interface VariableFormData {
   key: string;
@@ -19,6 +25,14 @@ export interface VariableFormData {
   isSensitive: boolean;
   rotationFrequencyDays?: number;
   tagIds?: string[];
+  /** Set when the form shows the Projects row. */
+  reach?: Reach;
+  /** Projects whose different own value the shared one replaces. */
+  replaceTheirs?: Id<"projects">[];
+  /** The user changed Projects from what the drawer opened with. */
+  reachEdited?: boolean;
+  /** Editing a shared row: added projects that keep their own value. */
+  keptOwn?: { projectId: Id<"projects">; name: string }[];
 }
 
 interface VariableFormProps {
@@ -34,6 +48,10 @@ interface VariableFormProps {
   protectedEnvironments?: readonly string[];
   /** Environments the caller may write to. Defaults to all of them. */
   allowedEnvironments?: readonly string[];
+  /** Renders the Projects row under Environments. */
+  sharing?: SharingConfig;
+  /** Sits at the start of the actions row, e.g. the All / Only switch. */
+  footerStart?: ReactNode;
 }
 
 const ROTATION_PRESETS = [
@@ -63,6 +81,8 @@ export function VariableForm({
   onCreateTag,
   protectedEnvironments,
   allowedEnvironments = ENVIRONMENTS,
+  sharing,
+  footerStart,
 }: VariableFormProps) {
   const [formData, setFormData] = useState<VariableFormData>(() => ({
     ...defaultFormData,
@@ -87,6 +107,20 @@ export function VariableForm({
     initialData?.environments,
     protectedEnvironments
   );
+
+  const picker = useReachPicker(sharing, {
+    key: formData.key,
+    value: formData.value,
+    environments: selected,
+  });
+  // A new shared value takes no tags or rotation (the shared create has
+  // neither). Editing keeps both: an own row being shared moves with its
+  // schedule and tags, so they must stay visible and saved.
+  const createsShared = !isEditing && picker.shared;
+  const pickerTags = offeredTags(availableTags, onCreateTag);
+  const label = createsShared
+    ? sharedCreateLabel(picker.reach, picker.count)
+    : submitLabel;
 
   const handleKeyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value
@@ -123,26 +157,32 @@ export function VariableForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // The clash preview is still running: the submit is disabled and the
+    // Projects row says so; an Enter press does nothing and keeps any error.
+    if (picker.pending) return;
     setError(null);
 
-    if (!formData.key.trim()) {
-      setError("Key is required");
-      return;
-    }
-
-    if (!formData.value.trim() && !isEditing) {
-      setError("Value is required");
-      return;
-    }
-
-    if (selected.length === 0) {
-      setError("At least one environment is required");
+    const problem = validationError(
+      formData,
+      selected,
+      isEditing,
+      picker.blocked
+    );
+    if (problem) {
+      setError(problem);
       return;
     }
 
     setIsSubmitting(true);
     try {
-      await onSubmit({ ...formData, environments: selected });
+      await onSubmit({
+        ...formData,
+        environments: selected,
+        ...picker.formFields,
+        ...(createsShared
+          ? { tagIds: undefined, rotationFrequencyDays: undefined }
+          : {}),
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "An error occurred");
     }
@@ -220,10 +260,25 @@ export function VariableForm({
         warnOnSpan
       />
 
-      {/* Tags: rendered when there are tags to pick, or a way to make one */}
-      {availableTags && (availableTags.length > 0 || onCreateTag) && (
+      {sharing && (
+        <SharingSection
+          sharing={sharing}
+          picker={picker}
+          variableKey={formData.key}
+        />
+      )}
+
+      {createsShared && (
+        <SharedCreateNote
+          tagsOffered={pickerTags !== null}
+          rotationOffered={showRotation}
+          data={formData}
+        />
+      )}
+
+      {!createsShared && pickerTags && (
         <TagSelector
-          availableTags={availableTags}
+          availableTags={pickerTags}
           selectedTagIds={formData.tagIds ?? []}
           onChange={(tagIds) => setFormData((prev) => ({ ...prev, tagIds }))}
           onCreateTag={onCreateTag}
@@ -252,7 +307,7 @@ export function VariableForm({
       </div>
 
       {/* Rotation schedule (shown when the feature is enabled for this org) */}
-      {showRotation && (
+      {showRotation && !createsShared && (
         <RotationSchedule
           enabled={rotationEnabled}
           frequencyDays={formData.rotationFrequencyDays}
@@ -263,8 +318,105 @@ export function VariableForm({
         />
       )}
 
-      {/* Actions */}
-      <div className="flex justify-end gap-3 pt-4">
+      <FormActions
+        footerStart={footerStart}
+        onCancel={onCancel}
+        isSubmitting={isSubmitting}
+        checking={picker.pending}
+        blockedReason={picker.limitBlocked}
+        proposing={proposing}
+        label={label}
+      />
+    </form>
+  );
+}
+
+/**
+ * The first reason the form cannot be submitted, or null. A shared save also
+ * waits for the clash preview: without it, every other project's different
+ * value would be replaced instead of kept.
+ */
+function validationError(
+  data: VariableFormData,
+  selected: readonly string[],
+  isEditing: boolean,
+  sharingBlocked: string | null
+): string | null {
+  if (!data.key.trim()) return "Key is required";
+  if (!data.value.trim() && !isEditing) return "Value is required";
+  if (selected.length === 0) return "At least one environment is required";
+  return sharingBlocked;
+}
+
+/** The submit label for a new shared variable. */
+function sharedCreateLabel(reach: Reach, count: number): string {
+  if (reach === "all") return "Create in every project";
+  return `Create in ${count} ${count === 1 ? "project" : "projects"}`;
+}
+
+/**
+ * The shared create takes no tags or rotation, so their controls go while
+ * the pick is shared. This says so, prominently when the user had already
+ * picked some, so nothing is dropped unseen.
+ */
+function SharedCreateNote({
+  tagsOffered,
+  rotationOffered,
+  data,
+}: {
+  /** Whether this form shows the tag picker. */
+  tagsOffered: boolean;
+  /** The org's secret_rotation gate: only then can a schedule be set later. */
+  rotationOffered: boolean;
+  data: Pick<VariableFormData, "tagIds" | "rotationFrequencyDays">;
+}) {
+  if (!tagsOffered && !rotationOffered) return null;
+  const picked =
+    (data.tagIds?.length ?? 0) > 0 || (data.rotationFrequencyDays ?? 0) > 0;
+  const later = rotationOffered
+    ? " Set a schedule afterwards from its edit drawer."
+    : "";
+  return (
+    <p
+      className={
+        picked
+          ? "rounded-lg px-3 py-2.5 text-[13px] bg-warning-soft text-warning"
+          : "text-xs text-ink-subtle"
+      }
+    >
+      {picked
+        ? `The tags and rotation schedule you picked are not saved with a shared variable.${later}`
+        : `A shared variable is created without tags or a rotation schedule.${later}`}
+    </p>
+  );
+}
+
+/** Cancel and submit, with an optional control at the start of the row. */
+function FormActions({
+  footerStart,
+  onCancel,
+  isSubmitting,
+  checking,
+  blockedReason,
+  proposing,
+  label,
+}: {
+  footerStart?: ReactNode;
+  onCancel: () => void;
+  isSubmitting: boolean;
+  /** The shared clash preview is still running. */
+  checking: boolean;
+  /** Why the submit is disabled outright, e.g. the shared variable cap. */
+  blockedReason: string | null;
+  proposing: boolean;
+  label: string;
+}) {
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-3 pt-4 ${footerStart ? "justify-between" : "justify-end"}`}
+    >
+      {footerStart}
+      <div className="flex gap-3">
         <button
           type="button"
           onClick={onCancel}
@@ -276,17 +428,20 @@ export function VariableForm({
         <button
           type="submit"
           data-testid="variable-submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || checking || blockedReason !== null}
+          title={blockedReason ?? undefined}
           className="rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 bg-ink text-ink-inverse hover:bg-ink-muted"
         >
           {isSubmitting
             ? "Saving..."
-            : proposing
-              ? "Propose change"
-              : submitLabel}
+            : checking
+              ? "Checking projects..."
+              : proposing
+                ? "Propose change"
+                : label}
         </button>
       </div>
-    </form>
+    </div>
   );
 }
 
@@ -395,4 +550,15 @@ function RotationSchedule({
       )}
     </div>
   );
+}
+
+/** The tags the picker shows, or null when it is not offered at all. */
+function offeredTags(
+  availableTags: Tag[] | undefined,
+  onCreateTag: unknown
+): Tag[] | null {
+  if (availableTags === undefined) return null;
+  return availableTags.length > 0 || onCreateTag !== undefined
+    ? availableTags
+    : null;
 }

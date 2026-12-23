@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { toast } from "sonner";
 import type { Id } from "@convex/_generated/dataModel";
 import { ConfirmDialog } from "@/components/ui";
@@ -15,10 +16,16 @@ export function BulkActionBar({
   projectId,
   organizationId,
   visibleVariableIds,
+  selectableIds,
+  listLoading,
 }: {
   projectId: Id<"projects"> | undefined;
   organizationId: Id<"organizations"> | undefined;
   visibleVariableIds: string[];
+  /** This project's own rows the page knows of; nothing else is a target. */
+  selectableIds: ReadonlySet<string>;
+  /** The rows are still loading: the selection is kept as it is. */
+  listLoading: boolean;
 }) {
   const {
     selectedIds,
@@ -33,14 +40,40 @@ export function BulkActionBar({
   } = useVariableSelectionStore();
 
   const bulkDelete = useBulkDeleteVariables();
+  // A selected row that is no longer one of this project's own rows (it
+  // became shared, or left, or belongs to the project just navigated away
+  // from) is not a target; the count and delete skip it. While the rows
+  // load, nothing is checked yet, so nothing is a target.
+  const selected = [...selectedIds].filter((id) => selectableIds.has(id));
+  const nothingLeft = selected.length === 0;
+  // Forget those ids too, so a row restored from trash later (same id) is
+  // not silently selected again. Not while loading: an empty list that is
+  // only loading must not wipe the selection.
+  useEffect(() => {
+    if (listLoading) return;
+    const kept = [...selectedIds].filter((id) => selectableIds.has(id));
+    if (kept.length < selectedIds.size) selectAll(kept);
+  }, [listLoading, selectedIds, selectableIds, selectAll]);
+  // The confirmation closes when its last target goes, instead of offering
+  // to delete 0 variables.
+  useEffect(() => {
+    if (showBulkDeleteConfirm && nothingLeft && !isBulkDeleting) {
+      setShowBulkDeleteConfirm(false);
+    }
+  }, [
+    showBulkDeleteConfirm,
+    nothingLeft,
+    isBulkDeleting,
+    setShowBulkDeleteConfirm,
+  ]);
 
   const handleBulkDelete = async () => {
-    if (selectedIds.size === 0 || !projectId) return;
+    if (selected.length === 0 || !projectId) return;
 
     setBulkDeleting(true);
     try {
       const result = await bulkDelete.mutateAsync({
-        variableIds: Array.from(selectedIds),
+        variableIds: selected,
         projectId,
       });
 
@@ -53,7 +86,7 @@ export function BulkActionBar({
         "project_bulk_delete_failed",
         {
           projectId,
-          selectedCount: selectedIds.size,
+          selectedCount: selected.length,
           organizationId,
         },
         err
@@ -73,16 +106,17 @@ export function BulkActionBar({
   return (
     <>
       <ConfirmDialog
-        isOpen={showBulkDeleteConfirm}
+        // Never offers to delete 0: closed the moment the last target goes.
+        isOpen={showBulkDeleteConfirm && !nothingLeft}
         onClose={() => setShowBulkDeleteConfirm(false)}
         onConfirm={handleBulkDelete}
         title="delete variables"
-        message={`${selectedIds.size} variable${selectedIds.size !== 1 ? "s" : ""}. Recoverable from trash for 7 days, then the stored secret values are destroyed.`}
+        message={`${selected.length} variable${selected.length !== 1 ? "s" : ""}. Recoverable from trash for 7 days, then the stored secret values are destroyed.`}
         confirmText={isBulkDeleting ? "Deleting..." : "Delete All"}
         variant="danger"
       />
 
-      {isSelectionMode && selectedIds.size > 0 && (
+      {isSelectionMode && selected.length > 0 && (
         <FeatureGate
           organizationId={organizationId}
           featureKey="bulk_delete"
@@ -92,7 +126,7 @@ export function BulkActionBar({
           <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2">
             <div className="flex items-center gap-3 rounded-xl border border-line bg-surface px-5 py-3 shadow-2xl">
               <span className="text-sm font-medium text-ink-muted">
-                {selectedIds.size} variable{selectedIds.size !== 1 ? "s" : ""}{" "}
+                {selected.length} variable{selected.length !== 1 ? "s" : ""}{" "}
                 selected
               </span>
               <button

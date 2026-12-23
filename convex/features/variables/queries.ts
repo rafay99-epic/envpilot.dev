@@ -4,15 +4,30 @@ import { query, internalQuery, type QueryCtx } from "../../_generated/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import { requireAuthedUser } from "../../lib/identity";
 import { checkBooleanFeature } from "../featureRegistry/gates";
-import { authorizeVariableAccess } from "../../lib/authHelpers";
+import {
+  authorizeVariableAccess,
+  requireVariableAccess,
+} from "../../lib/authHelpers";
 import { PURGE_RETENTION_DAYS } from "../vault/gc";
 import {
   resolveEffectiveVariables,
   resolveEffectiveVariablesWithin,
 } from "./resolve";
 import {
+  activeProjectsQuery,
+  findSharedHolder,
+  isSharedHolder,
+  isWorkspace,
+  reaches,
+} from "../../lib/projectKind";
+import {
+  assertRowCapability,
   getVariableAccess,
+  getVariableAccessIn,
   isEnvironmentScopeAllowed,
+  loadCallerVariableAccess,
+  variableAccessFor,
+  type CallerVariableAccess,
   normalizeOrgRole,
   toLegacyProjectRole,
   getActiveMembership,
@@ -24,6 +39,7 @@ import {
   profileToLegacyProjectRole,
 } from "../../lib/authz";
 import {
+  assertUnchangedSince,
   buildActiveGrantMap,
   mapVariableRow,
   resolveProjectAccessContext,
@@ -32,6 +48,9 @@ import {
 } from "./helpers";
 
 const LIST_READ_CAP = 500;
+/** Shared rows a global search reads per step, and at most per organization. */
+const SHARED_SEARCH_PAGE = 200;
+const SHARED_SEARCH_CEILING = 5000;
 
 export const listByProject = query({
   args: {
@@ -68,6 +87,40 @@ export const listByProject = query({
   },
 });
 
+/**
+ * Shared rows for an org-wide list or search: each live holder row that
+ * reaches at least one of `projects` and that the caller may read, once.
+ * `via` is the first such project, which gives the row a real page to link
+ * to; the row itself is labelled with the holder's name. Evaluated in memory
+ * from the caller's preloaded access (`liveProjectIds` = the organization's
+ * active projects, what an every-project row reaches), so a large holder
+ * costs no reads per row.
+ */
+function sharedRowsVisibleIn<P extends { _id: Id<"projects"> }>(
+  caller: CallerVariableAccess,
+  liveProjectIds: readonly Id<"projects">[],
+  rows: readonly Doc<"environmentVariables">[],
+  projects: readonly P[]
+): { row: Doc<"environmentVariables">; via: P; access: "write" | "read" }[] {
+  const live = new Set(liveProjectIds);
+  const out = [];
+  for (const row of rows) {
+    if (row.deletedAt !== undefined) continue;
+    const via = projects.find((project) => reaches(row.appliesTo, project._id));
+    if (!via) continue;
+    const access = variableAccessFor(
+      caller,
+      row,
+      row.appliesTo === undefined
+        ? liveProjectIds
+        : row.appliesTo.filter((id) => live.has(id))
+    );
+    if (access === null) continue;
+    out.push({ row, via, access });
+  }
+  return out;
+}
+
 export const listOrgVariablesWithAccess = query({
   args: {
     organizationId: v.id("organizations"),
@@ -86,13 +139,12 @@ export const listOrgVariablesWithAccess = query({
     const profile = await getRoleProfile(ctx, orgRole);
     const isOwner = bypassesAssignment(profile);
 
-    const allProjects = await ctx.db
-      .query("projects")
-      .withIndex("by_organization", (q) =>
-        q.eq("organizationId", args.organizationId)
-      )
-      .collect();
-    const liveProjects = allProjects.filter((p) => p.deletedAt === undefined);
+    // Real projects only. Shared rows surface inside each project they
+    // reach (listWithAccess / shared.forProject), not as a project here.
+    const liveProjects = await activeProjectsQuery(
+      ctx.db,
+      args.organizationId
+    ).collect();
 
     const scopeByProject = new Map<string, string[] | undefined>();
     const assignedProjectIds = new Set<string>();
@@ -188,6 +240,40 @@ export const listOrgVariablesWithAccess = query({
       }
     }
 
+    // Shared rows, once each, after the projects they reach.
+    const holder = await findSharedHolder(ctx.db, args.organizationId);
+    if (holder) {
+      const sharedRows = await ctx.db
+        .query("environmentVariables")
+        .withIndex("by_project_deleted", (q) =>
+          q.eq("projectId", holder._id).eq("deletedAt", undefined)
+        )
+        .take(perProjectLimit);
+      const caller = await loadCallerVariableAccess(
+        ctx,
+        actor._id,
+        args.organizationId
+      );
+      for (const { row, via, access } of caller
+        ? sharedRowsVisibleIn(
+            caller,
+            liveProjects.map((p) => p._id),
+            sharedRows,
+            accessibleProjects
+          )
+        : []) {
+        const { vaultRef, ...metadata } = row;
+        results.push({
+          ...metadata,
+          vaultRef,
+          projectName: holder.name,
+          projectSlug: via.slug,
+          hasAccess: true,
+          permission: access,
+        });
+      }
+    }
+
     return results;
   },
 });
@@ -212,13 +298,12 @@ export const listOrgVariablesWithAccessPaginated = query({
     const profile = await getRoleProfile(ctx, orgRole);
     const isOwner = bypassesAssignment(profile);
 
-    const allProjects = await ctx.db
-      .query("projects")
-      .withIndex("by_organization", (q) =>
-        q.eq("organizationId", args.organizationId)
-      )
-      .collect();
-    const liveProjects = allProjects.filter((p) => p.deletedAt === undefined);
+    // Real projects only. Shared rows surface inside each project they
+    // reach (listWithAccess / shared.forProject), not as a project here.
+    const liveProjects = await activeProjectsQuery(
+      ctx.db,
+      args.organizationId
+    ).collect();
 
     const scopeByProject = new Map<string, string[] | undefined>();
     const assignedProjectIds = new Set<string>();
@@ -278,6 +363,9 @@ export const listOrgVariablesWithAccessPaginated = query({
 
     const numItems = args.paginationOpts.numItems;
     const page: Row[] = [];
+    // One segment per accessible project, then one for the shared holder.
+    const holder = await findSharedHolder(ctx.db, args.organizationId);
+    const segments = accessibleProjects.length + (holder ? 1 : 0);
 
     let pi = 0;
     let ic: string | null = null;
@@ -292,7 +380,7 @@ export const listOrgVariablesWithAccessPaginated = query({
           pi = parsed.pi;
           ic = typeof parsed.ic === "string" ? parsed.ic : null;
         } else {
-          pi = accessibleProjects.length;
+          pi = segments;
         }
       } catch (err) {
         console.error("variables.listPaginated.parseCursorFailed", {
@@ -301,15 +389,55 @@ export const listOrgVariablesWithAccessPaginated = query({
           userId: actor._id,
           error: String(err),
         });
-        pi = accessibleProjects.length;
+        pi = segments;
       }
     }
 
     let isDone = false;
     let continueCursor = "";
 
-    if (pi >= accessibleProjects.length) {
+    if (pi >= segments) {
       isDone = true;
+    } else if (holder && pi === accessibleProjects.length) {
+      // Last segment: shared rows, once each, after the projects they reach.
+      const inner = await ctx.db
+        .query("environmentVariables")
+        .withIndex("by_project_deleted", (q) =>
+          q.eq("projectId", holder._id).eq("deletedAt", undefined)
+        )
+        .order("desc")
+        .paginate({ numItems, cursor: ic });
+      const caller = await loadCallerVariableAccess(
+        ctx,
+        actor._id,
+        args.organizationId
+      );
+      for (const { row, via, access } of caller
+        ? sharedRowsVisibleIn(
+            caller,
+            liveProjects.map((p) => p._id),
+            inner.page,
+            accessibleProjects
+          )
+        : []) {
+        const { vaultRef, ...metadata } = row;
+        page.push({
+          ...metadata,
+          vaultRef,
+          hasAccess: true,
+          permission: access,
+          roleAccess: access === "write",
+          userRole: orgRole,
+          projectRole,
+          canManagePermissions: false,
+          projectName: holder.name,
+          projectSlug: via.slug,
+        });
+      }
+      isDone = inner.isDone;
+      continueCursor = isDone
+        ? ""
+        : JSON.stringify({ pi, ic: inner.continueCursor });
     } else {
       const project = accessibleProjects[pi];
       const environmentScope = effectiveEnvironments(
@@ -365,7 +493,7 @@ export const listOrgVariablesWithAccessPaginated = query({
 
       if (inner.isDone) {
         const nextPi = pi + 1;
-        isDone = nextPi >= accessibleProjects.length;
+        isDone = nextPi >= segments;
         continueCursor = isDone ? "" : JSON.stringify({ pi: nextPi, ic: null });
       } else {
         continueCursor = JSON.stringify({ pi, ic: inner.continueCursor });
@@ -437,7 +565,7 @@ export async function listWithAccessCore(
     projectId: Id<"projects">;
     userId: Id<"users">;
     limit?: number;
-    // Caps raw rows read across the project and its workspaces. Only search
+    // Caps raw rows read across the project and the shared holder. Only search
     // passes it; everyone else reads the full list so truncation reflects
     // the project's own effective rows.
     readBudget?: number;
@@ -464,11 +592,16 @@ export async function listWithAccessCore(
     { projectId: args.projectId },
     args.readBudget
   );
+  // A shared row is presented as this project's, read-only here: editing it
+  // goes through features/shared, which checks every project it reaches.
   const resolvedRows = effective.rows.map((row) =>
     row.source.kind === "own" ? row : { ...row, projectId: args.projectId }
   );
   const inherited = new Set(
     resolvedRows.filter((row) => row.source.kind !== "own").map((r) => r._id)
+  );
+  const overriding = new Set(
+    resolvedRows.filter((row) => row.overridesShared).map((r) => r._id)
   );
 
   const truncatedAt =
@@ -480,8 +613,12 @@ export async function listWithAccessCore(
   );
 
   const variablesWithAccess = variables.map((variable) => {
-    const mapped = mapVariableRow(variable, access);
-    return inherited.has(variable._id)
+    const mapped = {
+      ...mapVariableRow(variable, access),
+      isShared: inherited.has(variable._id),
+      overridesShared: overriding.has(variable._id),
+    };
+    return mapped.isShared
       ? {
           ...mapped,
           permission: mapped.hasAccess ? ("read" as const) : null,
@@ -571,6 +708,11 @@ export const _listWithAccessCapped = internalQuery({
   },
 });
 
+/**
+ * OWN rows only, by design: a paginated read over one index cannot merge in
+ * the shared holder. The web adds the shared rows that reach the project from
+ * `shared.queries.forProject` (listWithAccess, by contrast, resolves them).
+ */
 export const listWithAccessPaginated = query({
   args: {
     projectId: v.id("projects"),
@@ -626,6 +768,10 @@ export const listWithAccessPaginated = query({
   },
 });
 
+/**
+ * Searches OWN rows only, like listWithAccessPaginated; the web filters the
+ * shared rows from `shared.queries.forProject` itself.
+ */
 export const searchInProject = query({
   args: {
     projectId: v.id("projects"),
@@ -902,21 +1048,18 @@ export const globalSearchWithAccess = query({
       }> = [];
 
       if (isOwner) {
-        const allOrgProjects = await ctx.db
-          .query("projects")
-          .withIndex("by_organization", (q) =>
-            q.eq("organizationId", membership.organizationId)
-          )
-          .collect();
-        accessibleProjects = allOrgProjects
-          .filter((p) => p.deletedAt === undefined)
-          .map((p) => ({
-            _id: p._id,
-            name: p.name,
-            slug: p.slug,
-            icon: p.icon,
-            color: p.color,
-          }));
+        // Real projects only: the shared holder has no page to link to.
+        const allOrgProjects = await activeProjectsQuery(
+          ctx.db,
+          membership.organizationId
+        ).collect();
+        accessibleProjects = allOrgProjects.map((p) => ({
+          _id: p._id,
+          name: p.name,
+          slug: p.slug,
+          icon: p.icon,
+          color: p.color,
+        }));
       } else {
         const assignedIds =
           assignedProjectsByOrg.get(membership.organizationId) ?? [];
@@ -978,6 +1121,73 @@ export const globalSearchWithAccess = query({
         }
         if (results.length >= RESULT_LIMIT) break;
       }
+
+      // Shared rows, once each, linked to the first project they reach here.
+      const holder =
+        results.length < RESULT_LIMIT
+          ? await findSharedHolder(ctx.db, membership.organizationId)
+          : null;
+      const caller = holder
+        ? await loadCallerVariableAccess(
+            ctx,
+            actor._id,
+            membership.organizationId
+          )
+        : null;
+      if (holder && caller) {
+        const liveProjectIds = (
+          await activeProjectsQuery(ctx.db, membership.organizationId).collect()
+        ).map((p) => p._id);
+        // Page through the holder by creation time until the result limit
+        // is met or the rows run out: filtering after a fixed cap would
+        // miss matches past it. The ceiling only guards the query's read
+        // budget.
+        let after: number | null = null;
+        let scanned = 0;
+        while (
+          results.length < RESULT_LIMIT &&
+          scanned < SHARED_SEARCH_CEILING
+        ) {
+          const since: number = after ?? -1;
+          const chunk: Doc<"environmentVariables">[] = await ctx.db
+            .query("environmentVariables")
+            .withIndex("by_project_deleted", (q) =>
+              q
+                .eq("projectId", holder._id)
+                .eq("deletedAt", undefined)
+                .gt("_creationTime", since)
+            )
+            .take(SHARED_SEARCH_PAGE);
+          if (chunk.length === 0) break;
+          scanned += chunk.length;
+          after = chunk[chunk.length - 1]._creationTime;
+          // Tags first: matchesSearch reads names from the cache, so a
+          // tag-only search would otherwise miss rows whose tags were new.
+          await preloadTags(chunk);
+          const matching = chunk.filter(matchesSearch);
+          for (const { row, via } of sharedRowsVisibleIn(
+            caller,
+            liveProjectIds,
+            matching,
+            accessibleProjects
+          )) {
+            const resolvedTags = resolveTagsFor(row);
+            results.push({
+              _id: row._id as string,
+              key: row.key,
+              environments: row.environments,
+              isSensitive: row.isSensitive,
+              tags: resolvedTags.length > 0 ? resolvedTags : undefined,
+              projectName: holder.name,
+              projectSlug: via.slug,
+              projectColor: via.color,
+              organizationName: org.name,
+            });
+            if (results.length >= RESULT_LIMIT) break;
+          }
+          if (chunk.length < SHARED_SEARCH_PAGE) break;
+        }
+      }
       if (results.length >= RESULT_LIMIT) break;
     }
 
@@ -1005,7 +1215,8 @@ export const globalSearchWithAccess = query({
         if (coveredProjectIds.has(variable.projectId as string)) continue;
 
         const project = await ctx.db.get(variable.projectId);
-        if (!project || project.deletedAt) continue;
+        // Shared rows were matched above, through the projects they reach.
+        if (!project || project.deletedAt || isWorkspace(project)) continue;
         if (!memberOrgIds.has(project.organizationId as string)) continue;
 
         const org = await ctx.db.get(project.organizationId);
@@ -1075,47 +1286,104 @@ export const getDeleted = query({
       sharedFrom: undefined as string | undefined,
     }));
 
-    const memberships = await ctx.db
-      .query("workspaceProjects")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
-    for (const membership of memberships) {
-      const workspace = await ctx.db.get(membership.workspaceId);
-      if (!workspace || workspace.deletedAt) continue;
-      try {
-        await authorizeVariableAccess(ctx, {
-          userId: actor._id,
-          projectId: workspace._id,
-          action: "project:delete_variable",
-          preloadedProject: workspace,
-        });
-      } catch {
-        continue;
-      }
+    // Trashed shared rows that reached this project, for anyone who could
+    // restore them (the delete right in every project they reach).
+    const holder = await findSharedHolder(ctx.db, project.organizationId);
+    if (holder) {
       const shared = await ctx.db
         .query("environmentVariables")
         .withIndex("by_project_deleted", (q) =>
-          q.eq("projectId", workspace._id).gte("deletedAt", cutoff)
+          q.eq("projectId", holder._id).gte("deletedAt", cutoff)
         )
         .order("desc")
         .take(100);
       for (const variable of shared) {
-        if (
-          variable.appliesTo &&
-          !variable.appliesTo.includes(args.projectId)
-        ) {
-          continue;
-        }
+        if (!reaches(variable.appliesTo, args.projectId)) continue;
+        const canRestore = await assertRowCapability(
+          ctx,
+          actor._id,
+          holder,
+          variable.appliesTo,
+          "project.variables.delete"
+        )
+          .then(() => true)
+          .catch(() => false);
+        if (!canRestore) continue;
         rows.push({
           _id: variable._id,
           key: variable.key,
           deletedAt: variable.deletedAt as number,
           environments: variable.environments,
-          sharedFrom: workspace.name,
+          sharedFrom: holder.name,
         });
       }
     }
     return rows.sort((a, b) => b.deletedAt - a.deletedAt);
+  },
+});
+
+/**
+ * Shared values a push or import into one environment would otherwise
+ * duplicate: the shared rows reaching the project there that no own row
+ * overrides, and that the caller may read through this project. A row the
+ * caller cannot read is left out, so a push never compares against it (the
+ * skip-versus-create outcome would reveal whether a guess matched).
+ */
+export const _sharedForPush = internalQuery({
+  args: { projectId: v.id("projects"), environment: v.string() },
+  returns: v.array(v.object({ key: v.string(), vaultRef: v.string() })),
+  handler: async (ctx, args) => {
+    const actor = await requireAuthedUser(ctx);
+    const project = await ctx.db.get(args.projectId);
+    if (!project || project.deletedAt !== undefined) return [];
+    const out: { key: string; vaultRef: string }[] = [];
+    for (const row of await resolveEffectiveVariables(ctx, {
+      projectId: args.projectId,
+      environment: args.environment,
+    })) {
+      if (row.source.kind !== "shared") continue;
+      if ((await getVariableAccessIn(ctx, actor._id, row, project)) === null) {
+        continue;
+      }
+      out.push({ key: row.key, vaultRef: row.vaultRef });
+    }
+    return out;
+  },
+});
+
+/**
+ * The version check of an edit, run by an action BEFORE it mints a vault
+ * object so a stale write never orphans a secret. It authorizes first, with
+ * the same checks updateCore makes (write access, and for a shared row the
+ * update right in every project it reaches), so the refusal that names the
+ * key only ever reaches someone allowed to edit it. updateCore repeats the
+ * comparison inside its transaction as the race guard.
+ */
+export const _assertEditableAt = internalQuery({
+  args: {
+    variableId: v.id("environmentVariables"),
+    expectedVersion: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const actor = await requireAuthedUser(ctx);
+    const variable = await ctx.db.get(args.variableId);
+    const project = variable ? await ctx.db.get(variable.projectId) : null;
+    if (!variable || variable.deletedAt !== undefined || !project) {
+      throw new ConvexError("Variable not found");
+    }
+    await requireVariableAccess(ctx, actor._id, variable, "write", project);
+    if (isSharedHolder(project)) {
+      await assertRowCapability(
+        ctx,
+        actor._id,
+        project,
+        variable.appliesTo,
+        "project.variables.update"
+      );
+    }
+    assertUnchangedSince(variable.key, variable.version, args.expectedVersion);
+    return null;
   },
 });
 
@@ -1150,16 +1418,7 @@ export const getEnvironmentConflictsInternal = internalQuery({
     v.object({
       source: v.union(
         v.object({ kind: v.literal("self") }),
-        v.object({
-          kind: v.literal("workspace"),
-          workspaceId: v.id("projects"),
-          name: v.string(),
-        }),
-        v.object({
-          kind: v.literal("member"),
-          projectId: v.id("projects"),
-          name: v.string(),
-        })
+        v.object({ kind: v.literal("shared") })
       ),
       environments: v.array(v.string()),
     })
