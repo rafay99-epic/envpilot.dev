@@ -172,6 +172,14 @@ async function prepareDirectory(
       );
     }
   }
+  const skipped = config.projects.filter(
+    (project) => project.environment === "production"
+  );
+  if (skipped.length > 0) {
+    say(
+      `left out ${skipped.map((p) => p.projectName || p.projectId).join(", ")}: production is never downloaded by itself.`
+    );
+  }
   if (directory !== ".") return;
   const names = [...files.keys()].map((environment) =>
     basename(getEnvPathForEnvironment(environment))

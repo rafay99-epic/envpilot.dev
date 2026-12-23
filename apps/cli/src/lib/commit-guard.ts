@@ -258,8 +258,8 @@ export type WorktreeHookState =
   | { state: "installed"; hookPath: string; ours: boolean }
   /** Not there, or it calls a node or CLI that has moved. */
   | { state: "missing"; hookPath: string }
-  /** The hooks folder is committed or shared with other repos: not ours. */
-  | { state: "manual"; hookPath: string }
+  /** Not ours to edit: a shared or committed folder, or not a shell script. */
+  | { state: "manual"; hookPath: string; isShell: boolean }
   | { state: "no-repo" };
 
 /** The path with symlinks followed, as far as it exists. */
@@ -282,7 +282,8 @@ export function worktreeHookState(directory?: string): WorktreeHookState {
   if (!root) return { state: "no-repo" };
   const hookPath = join(getHooksDir(root), "post-checkout");
   const content = readHook(hookPath);
-  const ours = isShellHook(content) && isInside(resolveGitDir(root), hookPath);
+  const isShell = isShellHook(content);
+  const ours = isShell && isInside(resolveGitDir(root), hookPath);
   if (content.includes(WORKTREE_START_MARKER)) {
     return ours && pathsAreGone(content)
       ? { state: "missing", hookPath }
@@ -291,7 +292,9 @@ export function worktreeHookState(directory?: string): WorktreeHookState {
   if (content.includes("envpilot hook post-checkout")) {
     return { state: "installed", hookPath, ours: false };
   }
-  return { state: ours ? "missing" : "manual", hookPath };
+  return ours
+    ? { state: "missing", hookPath }
+    : { state: "manual", hookPath, isShell };
 }
 
 /** Install or refresh the worktree hook, unless the hooks folder is not ours. */

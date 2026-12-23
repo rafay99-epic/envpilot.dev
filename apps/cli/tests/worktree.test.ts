@@ -25,6 +25,7 @@ import {
   deleteProjectConfig,
   findProjectConfigDir,
   readProjectConfigV2,
+  unlinkedMainCheckout,
   writeProjectConfigV2,
 } from "../src/lib/project-config.js";
 import { copyEnvLinks, mainCheckoutOf } from "../src/lib/worktree.js";
@@ -144,6 +145,15 @@ it("ignores a link where it was saved, not where the command ran", () => {
   vi.restoreAllMocks();
   expect(git(tree, "check-ignore", ".envpilot").trim()).toBe(".envpilot");
   expect(existsSync(join(web, ".gitignore"))).toBe(false);
+});
+
+it("knows when only the worktree is linked, not the main checkout", () => {
+  git(main, "worktree", "add", "-q", tree);
+  writeProjectConfigV2(config("p1", entry("p1", "development")), tree);
+  expect(unlinkedMainCheckout(tree)).toBe(main);
+  writeProjectConfigV2(config("p1", entry("p1", "development")), main);
+  expect(unlinkedMainCheckout(tree)).toBeNull();
+  expect(unlinkedMainCheckout(main)).toBeNull();
 });
 
 it("a worktree of a bare repository has no main checkout", () => {

@@ -24,6 +24,7 @@ import {
 } from "../config.js";
 import {
   addToGitignore,
+  unlinkedMainCheckout,
   ensureEnvInGitignore,
   findLocalConfigDir,
   findProjectConfigDir,
@@ -595,6 +596,26 @@ function worktreeHookCheck(
   if (before.state === "no-repo") {
     return skip(id, label, "not a git repository");
   }
+  const mainRoot = unlinkedMainCheckout(configDir);
+  if (mainRoot) {
+    return {
+      id,
+      label,
+      status: "warn",
+      detail:
+        "only this worktree is linked, and new ones follow the main folder",
+      fix: `run \`envpilot init\` in ${mainRoot}`,
+    };
+  }
+  if (before.state === "manual" && !before.isShell) {
+    return {
+      id,
+      label,
+      status: "warn",
+      detail: `${before.hookPath} is not a shell script, so Envpilot does not edit it`,
+      fix: "call `envpilot hook post-checkout` from it with the arguments git passes",
+    };
+  }
   if (before.state === "manual") {
     return {
       id,
@@ -605,12 +626,22 @@ function worktreeHookCheck(
     };
   }
   if (options.fix) {
-    const after = installWorktreeHook(configDir);
-    if (after.state === "installed") {
-      if (before.state === "missing") {
-        fixesApplied.push(`added the worktree hook to ${after.hookPath}`);
+    try {
+      const after = installWorktreeHook(configDir);
+      if (after.state === "installed") {
+        if (before.state === "missing") {
+          fixesApplied.push(`added the worktree hook to ${after.hookPath}`);
+        }
+        return { id, label, status: "pass" };
       }
-      return { id, label, status: "pass" };
+    } catch (err) {
+      return {
+        id,
+        label,
+        status: "warn",
+        detail: `could not write ${before.hookPath}: ${err instanceof Error ? err.message : String(err)}`,
+        fix: "make that file writable, then run `envpilot doctor --fix`",
+      };
     }
   }
   if (before.state === "installed") return { id, label, status: "pass" };

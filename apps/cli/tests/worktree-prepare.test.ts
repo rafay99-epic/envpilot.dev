@@ -175,6 +175,14 @@ it("links apps to a root file that was already there", async () => {
   expect(readFileSync(env("web/.env.local"), "utf-8")).toBe("MINE=1");
 });
 
+it("names a production project it left out of a mixed repo", async () => {
+  link(["app", "development"], ["billing", "production"]);
+  listVariables.mockResolvedValue(reply("owner", { A: "1" }));
+  await prepareWorktree(tree, main);
+  expect(existsSync(env(".env.local"))).toBe(true);
+  expect(said.join()).toContain("left out billing");
+});
+
 it("refuses a set the server cut short", async () => {
   link(["app", "development"]);
   listVariables.mockResolvedValue({

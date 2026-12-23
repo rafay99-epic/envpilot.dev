@@ -86,6 +86,18 @@ export function findMainCheckoutConfigDir(
   );
 }
 
+/**
+ * The main checkout, when `directory` is in a worktree and only the worktree
+ * is linked. New worktrees follow the main checkout, so they get nothing yet.
+ */
+export function unlinkedMainCheckout(
+  directory: string = process.cwd()
+): string | null {
+  const worktreeRoot = findRepoRoot(directory);
+  const mainRoot = worktreeRoot && mainCheckoutOf(worktreeRoot);
+  return mainRoot && !findMainCheckoutConfigDir(directory) ? mainRoot : null;
+}
+
 /** The nearest `.envpilot` inside this checkout. */
 export function findLocalConfigDir(
   directory: string = process.cwd()

@@ -31,6 +31,7 @@ import {
   addToGitignore,
   ensureEnvInGitignore,
   getTrackedEnvFiles,
+  unlinkedMainCheckout,
 } from "../lib/project-config.js";
 import { getEnvPathForEnvironment } from "../lib/env-file.js";
 import {
@@ -386,9 +387,18 @@ export function setUpWorktrees(): void {
   try {
     const isNew = worktreeHookState().state !== "installed";
     const hook = installWorktreeHook();
-    if (hook.state === "installed" && isNew) {
+    const mainRoot = unlinkedMainCheckout();
+    if (mainRoot) {
+      info(
+        `Only this worktree is linked. To give new ones their secrets too, run \`envpilot init\` in ${mainRoot}.`
+      );
+    } else if (hook.state === "installed" && isNew) {
       info(
         "New git worktrees of this repo will get these secrets by themselves."
+      );
+    } else if (hook.state === "manual" && !hook.isShell) {
+      info(
+        `${hook.hookPath} is not a shell script. To give new git worktrees their secrets, call \`envpilot hook post-checkout\` from it with the arguments git passes.`
       );
     } else if (hook.state === "manual") {
       info(
