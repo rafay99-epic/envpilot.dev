@@ -28,6 +28,7 @@ import {
   readProjectConfigV2,
   writeProjectConfigV2,
   addProjectToConfig,
+  addToGitignore,
   ensureEnvInGitignore,
   getTrackedEnvFiles,
 } from "../lib/project-config.js";
@@ -124,6 +125,7 @@ export const initCommand = new Command("init")
       setUnifiedRole(orgUnifiedRole(selectedOrg));
 
       ensureEnvInGitignore();
+      addToGitignore();
       warnTrackedFiles();
       setUpWorktrees();
 

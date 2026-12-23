@@ -39,6 +39,7 @@ import {
   worktreeHookState,
 } from "../commit-guard.js";
 import { sanitizeConvexError } from "../errors.js";
+import { findRepoRoot } from "../worktree.js";
 import type { ProjectEntry } from "../../types/index.js";
 import { ENVIRONMENTS, resolveEnvironment } from "../validators.js";
 import { getCacheStats } from "../variables-cache.js";
@@ -104,7 +105,10 @@ export async function runDoctor(
   const authed = isAuthenticated();
   const cwd = process.cwd();
   const configDir = findProjectConfigDir(cwd);
-  const root = configDir ?? cwd;
+  // A worktree borrows the main checkout's link, but everything else is checked,
+  // and fixed, in the worktree itself.
+  const root =
+    findLocalConfigDir(cwd) ?? (configDir ? findRepoRoot(cwd) : null) ?? cwd;
 
   const linkedConfig = readProjectConfigV2();
   const project = linkedConfig
@@ -137,7 +141,7 @@ export async function runDoctor(
   const groups: CheckGroup[] = [
     identityGroup(session, version),
     linkGroup(
-      { cwd, configDir, project, requestedEnv, environment },
+      { cwd, root, configDir, project, requestedEnv, environment },
       projectProbe,
       options,
       fixesApplied
@@ -428,6 +432,7 @@ function versionCheck(version: VersionProbe): CheckResult {
 
 interface LinkContext {
   cwd: string;
+  root: string;
   configDir: string | null;
   project: ProjectEntry | null;
   requestedEnv: string | undefined;
@@ -470,7 +475,9 @@ function linkGroup(
 
   results.push(projectCheck(ctx, probe));
   results.push(environmentCheck(ctx));
-  results.push(envpilotIgnoredCheck(ctx.configDir, options, fixesApplied));
+  results.push(
+    envpilotIgnoredCheck(ctx.configDir && ctx.root, options, fixesApplied)
+  );
   results.push(worktreeHookCheck(ctx.configDir, options, fixesApplied));
 
   return { title: "Link", results };

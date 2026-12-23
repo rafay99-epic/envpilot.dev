@@ -160,6 +160,15 @@ describe("what a new worktree gets", () => {
   });
 });
 
+it("does not create an env link git would pick up", () => {
+  writeFileSync(join(main, ".gitignore"), "/.env.local\n");
+  git(main, "commit", "-qam", "only the root one");
+  writeFileSync(join(main, ".env.local"), "A=1");
+  symlinkSync("../../.env.local", join(main, "apps", "web", ".env.local"));
+  git(main, "worktree", "add", "-q", tree);
+  expect(copyEnvLinks(main, tree, [".env.local"])).toEqual([]);
+});
+
 describe("installing the hook", () => {
   const hook = () => join(main, ".git", "hooks", "post-checkout");
 
@@ -188,6 +197,44 @@ describe("installing the hook", () => {
     mkdirSync(join(main, ".git", "hooks"), { recursive: true });
     writeFileSync(hook(), "#!/usr/bin/env python3\nprint(1)\n");
     expect(installWorktreeHook(main).state).toBe("manual");
+  });
+
+  it("never edits a committed hook that already has the line", () => {
+    mkdirSync(join(main, ".husky"));
+    const shared = join(main, ".husky", "post-checkout");
+    const line = '#!/bin/sh\nenvpilot hook post-checkout "$@" || true\n';
+    writeFileSync(shared, line);
+    git(main, "config", "core.hooksPath", ".husky");
+    expect(installWorktreeHook(main).state).toBe("installed");
+    expect(readFileSync(shared, "utf-8")).toBe(line);
+  });
+
+  it("does not follow a link to a hooks folder other repos use", () => {
+    const outside = join(base, "shared-hooks");
+    mkdirSync(outside);
+    rmSync(join(main, ".git", "hooks"), { recursive: true, force: true });
+    symlinkSync(outside, join(main, ".git", "hooks"));
+    expect(installWorktreeHook(main).state).toBe("manual");
+    expect(existsSync(join(outside, "post-checkout"))).toBe(false);
+  });
+
+  it("uses a submodule's own hooks, not its parent's", () => {
+    git(base, "clone", "-q", main, "library");
+    git(
+      main,
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "--quiet",
+      "add",
+      join(base, "library"),
+      "library"
+    );
+    installWorktreeHook(join(main, "library"));
+    expect(existsSync(hook())).toBe(false);
+    expect(
+      existsSync(join(main, ".git/modules/library/hooks/post-checkout"))
+    ).toBe(true);
   });
 
   it("runs for a new worktree only, and never fails the checkout", () => {

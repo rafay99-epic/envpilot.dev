@@ -25,7 +25,7 @@ import {
 import { findRepoRoot, mainCheckoutOf } from "./worktree.js";
 
 // Project config file name
-const CONFIG_FILE_NAME = ".envpilot";
+export const CONFIG_FILE_NAME = ".envpilot";
 
 /**
  * Atomically write a text file: write a sibling temp file, then rename it into

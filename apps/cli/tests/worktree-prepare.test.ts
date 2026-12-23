@@ -62,6 +62,7 @@ const link = (
 const reply = (role: string, values: Record<string, string>) => ({
   variables: Object.entries(values).map(([key, value]) => ({ key, value })),
   meta: { unifiedRole: role, hasWriteAccess: role === "owner", assigned: true },
+  decryptionFailures: [] as string[],
 });
 const env = (name: string) => join(tree, name);
 
@@ -148,4 +149,40 @@ it("does nothing but say so when signed out", async () => {
   await prepareWorktree(tree, main);
   expect(said.join()).toContain("envpilot login");
   expect(listVariables).not.toHaveBeenCalled();
+});
+
+it("refuses a partial set instead of writing it", async () => {
+  link(["app", "development"]);
+  listVariables.mockResolvedValue({
+    ...reply("owner", { A: "1" }),
+    decryptionFailures: ["B"],
+  });
+  await prepareWorktree(tree, main);
+  expect(existsSync(env(".env.local"))).toBe(false);
+  expect(said.join()).toContain("could not return every variable");
+});
+
+it("fills a folder that has its own link", async () => {
+  mkdirSync(join(main, "apps", "web", "src"), { recursive: true });
+  writeFileSync(join(main, "apps", "web", "src", "a.ts"), "");
+  git("add", ".");
+  git("commit", "-qm", "web");
+  const nested = `${tree}-2`;
+  git("worktree", "add", "-q", nested);
+  writeFileSync(
+    join(main, "apps", "web", ".envpilot"),
+    JSON.stringify({
+      version: 1,
+      activeProjectId: "web",
+      projects: [
+        { projectId: "web", organizationId: "org", environment: "development" },
+      ],
+    })
+  );
+  listVariables.mockResolvedValue(reply("owner", { WEB: "1" }));
+  await prepareWorktree(nested, main);
+  expect(
+    readFileSync(join(nested, "apps", "web", ".env.local"), "utf-8")
+  ).toContain("WEB=1");
+  expect(existsSync(join(nested, ".env.local"))).toBe(false);
 });

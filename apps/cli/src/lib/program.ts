@@ -34,6 +34,8 @@ export function createProgram(): Command {
   // naturally exempt (users can always check their version / read help).
   program.hook("preAction", async (_command, actionCommand) => {
     setCommandContext(actionCommand.name());
+    // Git is waiting on this one, and it must never fail a checkout.
+    if (actionCommand.parent === hookCommand) return;
     const blocked = await enforceVersion();
     if (blocked) process.exit(1);
   });

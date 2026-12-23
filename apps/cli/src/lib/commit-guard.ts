@@ -9,7 +9,14 @@ import {
   renameSync,
   statSync,
 } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { execSync } from "node:child_process";
 
 /**
@@ -74,40 +81,24 @@ export function findGitRoot(startDir?: string): string | null {
 }
 
 /**
- * Resolve the actual .git directory, handling worktrees.
- * In a worktree, .git is a file like: "gitdir: /path/to/real/.git/worktrees/name"
+ * The git dir that holds a repo's hooks. A worktree's `.git` is a file naming
+ * its own git dir, whose `commondir` file names the shared one. A submodule's
+ * is a file too, but it has no `commondir`: its git dir is its own.
  */
 function resolveGitDir(repoRoot: string): string {
   const gitPath = join(repoRoot, ".git");
-
   try {
-    const stat = statSync(gitPath);
-    if (stat.isDirectory()) {
-      return gitPath;
-    }
+    if (statSync(gitPath).isDirectory()) return gitPath;
+    const pointer = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitPath, "utf-8"));
+    if (!pointer) return gitPath;
+    const gitDir = resolve(repoRoot, pointer[1].trim());
+    const commonDir = join(gitDir, "commondir");
+    return existsSync(commonDir)
+      ? resolve(gitDir, readFileSync(commonDir, "utf-8").trim())
+      : gitDir;
   } catch {
     return gitPath;
   }
-
-  // .git is a file — read the gitdir pointer
-  try {
-    const content = readFileSync(gitPath, "utf-8").trim();
-    const match = content.match(/^gitdir:\s*(.+)$/);
-    if (match) {
-      const gitdir = resolve(repoRoot, match[1]);
-      // For worktrees, hooks live in the main repo's hooks dir, not the worktree's
-      // The common dir is two levels up from .git/worktrees/<name>
-      const commonDir = resolve(gitdir, "..", "..");
-      if (existsSync(join(commonDir, "hooks")) || existsSync(commonDir)) {
-        return commonDir;
-      }
-      return gitdir;
-    }
-  } catch {
-    // Fall through
-  }
-
-  return gitPath;
 }
 
 /**
@@ -238,38 +229,54 @@ ${WORKTREE_END_MARKER}`;
 }
 
 export type WorktreeHookState =
-  | { state: "installed" | "missing"; hookPath: string }
+  /** `ours` is false when a person added the line to a hook we do not edit. */
+  | { state: "installed"; hookPath: string; ours: boolean }
+  | { state: "missing"; hookPath: string }
   /** The hooks folder is committed or shared with other repos: not ours. */
   | { state: "manual"; hookPath: string }
   | { state: "no-repo" };
+
+/** The path with symlinks followed, as far as it exists. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return join(realPath(dirname(path)), basename(path));
+  }
+}
+
+function isInside(parent: string, child: string): boolean {
+  const path = relative(realPath(parent), realPath(child));
+  return path !== "" && !path.startsWith("..") && !isAbsolute(path);
+}
 
 /** Whether new worktrees of this repo get their secrets. */
 export function worktreeHookState(directory?: string): WorktreeHookState {
   const root = findGitRoot(directory);
   if (!root) return { state: "no-repo" };
-  const hooksDir = getHooksDir(root);
-  const hookPath = join(hooksDir, "post-checkout");
+  const hookPath = join(getHooksDir(root), "post-checkout");
   let content = "";
   try {
     content = readFileSync(hookPath, "utf-8");
   } catch {
     // Not there yet
   }
+  const isShell = !content.startsWith("#!") || /^#!.*sh\b/.test(content);
+  const ours = isShell && isInside(resolveGitDir(root), hookPath);
   if (
     content.includes(WORKTREE_START_MARKER) ||
     content.includes("envpilot hook post-checkout")
   ) {
-    return { state: "installed", hookPath };
+    return { state: "installed", hookPath, ours };
   }
-  const ours = !relative(resolveGitDir(root), hooksDir).startsWith("..");
-  const isShell = !content.startsWith("#!") || /^#!.*sh\b/.test(content);
-  return { state: ours && isShell ? "missing" : "manual", hookPath };
+  return { state: ours ? "missing" : "manual", hookPath };
 }
 
 /** Install or refresh the worktree hook, unless the hooks folder is not ours. */
 export function installWorktreeHook(directory?: string): WorktreeHookState {
   const current = worktreeHookState(directory);
   if (current.state === "no-repo" || current.state === "manual") return current;
+  if (current.state === "installed" && !current.ours) return current;
   const cli = process.argv[1];
   if (!cli) return current;
   upsertHookBlock(current.hookPath, {
@@ -277,5 +284,5 @@ export function installWorktreeHook(directory?: string): WorktreeHookState {
     end: WORKTREE_END_MARKER,
     block: worktreeBlock(process.execPath, realpathSync(cli)),
   });
-  return { state: "installed", hookPath: current.hookPath };
+  return { state: "installed", hookPath: current.hookPath, ours: true };
 }

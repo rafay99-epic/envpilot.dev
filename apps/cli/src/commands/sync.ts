@@ -17,6 +17,7 @@ import {
 import {
   readProjectConfigV2,
   writeProjectConfigV2,
+  addToGitignore,
   ensureEnvInGitignore,
   getActiveProject,
 } from "../lib/project-config.js";
@@ -101,6 +102,7 @@ export const syncCommand = new Command("sync")
 
       // ── Step 2: Install commit guard + .gitignore ──────────────────
       ensureEnvInGitignore();
+      addToGitignore();
 
       if (options.guard !== false) {
         const guardResult = installCommitGuard();

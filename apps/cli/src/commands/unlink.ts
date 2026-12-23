@@ -102,8 +102,14 @@ export const unlinkCommand = new Command("unlink")
       if (!updated) {
         // Last project — delete the config file entirely
         deleteProjectConfig();
-        success(`Unlinked "${displayName}". No projects remaining.`);
-        info("Run `envpilot init` to link a new project.");
+        const mainLink = findMainCheckoutConfigDir();
+        if (mainLink) {
+          success(`Unlinked "${displayName}" from this worktree.`);
+          info(`It uses the link in ${mainLink} again.`);
+        } else {
+          success(`Unlinked "${displayName}". No projects remaining.`);
+          info("Run `envpilot init` to link a new project.");
+        }
       } else {
         writeProjectConfigV2(updated);
 

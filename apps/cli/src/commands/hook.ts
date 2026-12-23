@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { lstatSync } from "node:fs";
-import { basename } from "node:path";
+import { existsSync, lstatSync } from "node:fs";
+import { basename, join, relative } from "node:path";
 import { Command } from "commander";
-import { createAPIClient } from "../lib/api.js";
+import { createAPIClient, refreshesSettled } from "../lib/api.js";
 import { isAuthenticated } from "../lib/config.js";
 import {
   applyFileProtection,
@@ -10,8 +9,16 @@ import {
   writeEnvFile,
 } from "../lib/env-file.js";
 import { sanitizeConvexError } from "../lib/errors.js";
-import { readProjectConfigV2 } from "../lib/project-config.js";
-import { copyEnvLinks, mainCheckoutOf } from "../lib/worktree.js";
+import {
+  CONFIG_FILE_NAME,
+  readProjectConfigV2,
+} from "../lib/project-config.js";
+import {
+  copyEnvLinks,
+  isIgnored,
+  mainCheckoutOf,
+  trackedDirectories,
+} from "../lib/worktree.js";
 import type { ProjectConfigV2, ProjectEntry } from "../types/index.js";
 import { accessFromMeta } from "./pull.js";
 
@@ -56,26 +63,14 @@ function exists(path: string): boolean {
   return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
-function isIgnored(path: string, root: string): boolean {
-  try {
-    execFileSync("git", ["check-ignore", "-q", path], {
-      cwd: root,
-      stdio: "ignore",
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Write one env file from its projects. False when there was nothing to do. */
 async function writeEnvironment(
   root: string,
+  path: string,
   environment: string,
   projects: readonly ProjectEntry[]
 ): Promise<boolean> {
-  const path = getEnvPathForEnvironment(environment, root);
-  const name = basename(path);
+  const name = relative(root, path);
   if (!isIgnored(path, root)) {
     say(`${name} is not in .gitignore, so it was not written.`);
     return false;
@@ -98,6 +93,12 @@ async function writeEnvironment(
   );
   const count = Object.keys(values).length;
   if (count === 0) return false;
+  // A file with some secrets missing looks fine until the app breaks.
+  const unreadable = responses.flatMap((r) => r.decryptionFailures).length;
+  if (unreadable > 0 || responses.some((r) => r.truncatedAt !== undefined)) {
+    throw new Error("the server could not return every variable");
+  }
+  if (exists(path)) return false;
   writeEnvFile(path, values, { sort: true });
 
   // Several projects can share one file: the strictest one decides.
@@ -116,39 +117,63 @@ async function writeEnvironment(
   return true;
 }
 
+/**
+ * Every folder of the repo with a link, `apps/web` as well as the root: a
+ * monorepo can link each app on its own, and git only runs the hook once.
+ */
+function linkedDirectories(root: string, mainRoot: string): string[] {
+  return [...new Set([".", ...trackedDirectories(root)])].filter((directory) =>
+    existsSync(join(mainRoot, directory, CONFIG_FILE_NAME))
+  );
+}
+
 export async function prepareWorktree(
   root: string,
   mainRoot: string
 ): Promise<void> {
-  const config = readProjectConfigV2(root);
-  if (!config) return;
+  const directories = linkedDirectories(root, mainRoot);
+  if (directories.length === 0) return;
   if (!isAuthenticated()) {
     say(
       "not signed in, so this worktree has no secrets yet. Run `envpilot login`, then `envpilot pull`."
     );
     return;
   }
+  for (const directory of directories) {
+    await prepareDirectory(root, mainRoot, directory);
+  }
+}
 
+async function prepareDirectory(
+  root: string,
+  mainRoot: string,
+  directory: string
+): Promise<void> {
+  const target = join(root, directory);
+  const config = readProjectConfigV2(target);
+  if (!config) return;
   const files = filesToPrepare(config);
   if (files.size === 0) {
     say(
-      "this repo is linked to production, which is never downloaded by itself. Run `envpilot pull` if you need it."
+      `${directory === "." ? "this repo" : directory} is linked to production, which is never downloaded by itself. Run \`envpilot pull\` if you need it.`
     );
     return;
   }
 
   const ready: string[] = [];
   for (const [environment, projects] of files) {
-    const name = basename(getEnvPathForEnvironment(environment, root));
+    const path = getEnvPathForEnvironment(environment, target);
     try {
-      if (await writeEnvironment(root, environment, projects)) ready.push(name);
+      if (await writeEnvironment(root, path, environment, projects)) {
+        ready.push(basename(path));
+      }
     } catch (err) {
       say(
-        `could not download ${name} (${sanitizeConvexError(err)}). Run \`envpilot pull\` in this worktree.`
+        `could not download ${relative(root, path)} (${sanitizeConvexError(err)}). Run \`envpilot pull\` in this worktree.`
       );
     }
   }
-  copyEnvLinks(mainRoot, root, ready);
+  if (directory === ".") copyEnvLinks(mainRoot, root, ready);
 }
 
 function isWritable(path: string): boolean {
@@ -172,7 +197,7 @@ hookCommand
 
     const timer = setTimeout(() => {
       say("gave up after 10 seconds. Run `envpilot pull` in this worktree.");
-      process.exit(0);
+      void refreshesSettled().then(() => process.exit(0));
     }, TIMEOUT_MS);
     try {
       await prepareWorktree(root, mainRoot);

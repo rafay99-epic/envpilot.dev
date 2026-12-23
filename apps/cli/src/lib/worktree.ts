@@ -52,15 +52,23 @@ export function mainCheckoutOf(worktreeRoot: string): string | null {
   }
 }
 
-/** Directories holding tracked files, the only places an env link can matter. */
-function trackedDirectories(root: string): string[] {
+/** Directories holding tracked files: where a link or an env file can matter. */
+export function trackedDirectories(root: string): string[] {
   const files = execFileSync("git", ["ls-files", "-z"], {
     cwd: root,
     encoding: "utf-8",
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "ignore"],
   });
-  return [...new Set(files.split("\0").filter(Boolean).map(dirname))];
+  const directories = new Set<string>();
+  for (const file of files.split("\0").filter(Boolean)) {
+    let directory = dirname(file);
+    while (!directories.has(directory)) {
+      directories.add(directory);
+      directory = dirname(directory);
+    }
+  }
+  return [...directories];
 }
 
 /**
@@ -91,6 +99,7 @@ export function copyEnvLinks(
           join(realpathSync(dirname(pointsAt)), basename(pointsAt))
         );
         if (!fileNames.includes(fromRoot)) continue;
+        if (!isIgnored(target, worktreeRoot)) continue;
         symlinkSync(
           relative(dirname(target), join(worktreeRoot, fromRoot)),
           target
@@ -102,4 +111,17 @@ export function copyEnvLinks(
     }
   }
   return created;
+}
+
+/** Whether git ignores this path, whether or not it exists yet. */
+export function isIgnored(path: string, root: string): boolean {
+  try {
+    execFileSync("git", ["check-ignore", "-q", path], {
+      cwd: root,
+      stdio: "ignore",
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
