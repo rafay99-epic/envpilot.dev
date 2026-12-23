@@ -112,8 +112,11 @@ export function VariablesPanel({
     ? ((searchData?.results ?? []) as Variable[])
     : variables;
   // Bulk targets are the own rows on screen now: search results while a
-  // search is active, else the loaded pages.
-  const selectableIds = ownRowIds(baseVariables);
+  // search is active, else the loaded pages. Unknown while they load, so a
+  // selection is not dropped for an empty list that is only loading.
+  const selectableIds = (isSearching ? isSearchLoading : isLoadingVariables)
+    ? undefined
+    : ownRowIds(baseVariables);
   const { merged, sharedLoading } = useWithSharedRows(
     convexUserId ? projectId : undefined,
     baseVariables,

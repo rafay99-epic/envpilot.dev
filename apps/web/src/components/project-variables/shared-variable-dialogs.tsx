@@ -166,8 +166,17 @@ export function SharedVariableEditDialog({
                 variable?.ownOverlaps
               )
             : data.environments,
-        description: data.description,
-        isSensitive: data.isSensitive,
+        // The form shows the shared row's fields. "Only this project" sends
+        // only the ones the user changed, so a project's own description and
+        // sensitive flag survive a value-only edit.
+        description:
+          scope === "all" || data.description !== (row.description ?? "")
+            ? data.description
+            : undefined,
+        isSensitive:
+          scope === "all" || data.isSensitive !== row.isSensitive
+            ? data.isSensitive
+            : undefined,
         rotationFrequencyDays: rotation,
         reach: reachChanged ? toReachArg(reach) : undefined,
         expectedVersion: expectedVersion(scope),
@@ -223,13 +232,13 @@ export function SharedVariableEditDialog({
                   : "Turn a project off to stop sharing with it. Turn one on to add it.",
               // Added projects with their own value keep it; the drawer
               // says so before the save instead of counting them in.
-              checkClashes: { keepOnly: { since: row.reach } },
+              checkClashes: { keepOnly: true },
             }
           : undefined
       }
       footerStart={
         row &&
-        !reachesOnlyOne(row) && (
+        (!reachesOnlyOne(row) || scope === "this") && (
           <ScopeSwitch
             row={row}
             projectName={projectName}
@@ -313,9 +322,10 @@ function useLiveSharedRow(
 
 /**
  * Which projects an edit of this row changes. The pick lasts while the
- * drawer is open; every opening starts from the default: every project when
- * the caller may edit them all, else only this one. A row that reaches only
- * this project has no "other" projects, so every edit is for all of it.
+ * drawer is open, even if the row meanwhile shrinks to this project alone;
+ * every opening starts from the default: every project when the caller may
+ * edit them all, else only this one. A row that reaches only this project
+ * has no "other" projects, so by default every edit is for all of it.
  */
 function useEditScope(
   row: SharedRow | null
@@ -325,14 +335,13 @@ function useEditScope(
     scope: "all" | "this";
   } | null>(null);
   if (!row && picked !== null) setPicked(null);
-  const scope =
-    !row || reachesOnlyOne(row)
-      ? "all"
-      : picked?.id === row.variableId
-        ? picked.scope
-        : row.canEdit
-          ? "all"
-          : "this";
+  const scope = !row
+    ? "all"
+    : picked?.id === row.variableId
+      ? picked.scope
+      : reachesOnlyOne(row) || row.canEdit
+        ? "all"
+        : "this";
   const choose = (next: "all" | "this") => {
     if (row) setPicked({ id: row.variableId, scope: next });
   };

@@ -21,8 +21,11 @@ export function BulkActionBar({
   projectId: Id<"projects"> | undefined;
   organizationId: Id<"organizations"> | undefined;
   visibleVariableIds: string[];
-  /** This project's own rows the page knows of; nothing else is a target. */
-  selectableIds: ReadonlySet<string>;
+  /**
+   * This project's own rows the page knows of; nothing else is a target.
+   * Undefined while the list loads: the selection is kept as it is.
+   */
+  selectableIds: ReadonlySet<string> | undefined;
 }) {
   const {
     selectedIds,
@@ -39,7 +42,9 @@ export function BulkActionBar({
   const bulkDelete = useBulkDeleteVariables();
   // A selected row that is no longer one of this project's own rows (it
   // became shared, or left) is not a target; the count and delete skip it.
-  const selected = [...selectedIds].filter((id) => selectableIds.has(id));
+  const selected = selectableIds
+    ? [...selectedIds].filter((id) => selectableIds.has(id))
+    : [...selectedIds];
   const nothingLeft = selected.length === 0;
   // Forget those ids too, so a row restored from trash later (same id) is
   // not silently selected again.

@@ -150,10 +150,10 @@ type ReachPickerSharing = {
     variableId?: Id<"environmentVariables">;
     /**
      * Editing an existing shared row: check only the projects added since
-     * `since`. Their own values stay (the edit cannot replace them), so the
-     * check informs and never blocks.
+     * the drawer opened. Their own values stay (the edit cannot replace
+     * them), so the check informs and never blocks.
      */
-    keepOnly?: { since: Reach };
+    keepOnly?: true;
   };
 };
 
@@ -165,7 +165,9 @@ type ReachPickerSharing = {
 function clashTarget(
   sharing: ReachPickerSharing | undefined,
   reach: Reach,
-  value: string
+  value: string,
+  /** The reach the drawer opened with; added projects count from here. */
+  opened: Reach
 ): {
   enabled: boolean;
   reach: Reach;
@@ -183,7 +185,7 @@ function clashTarget(
   if (
     checkClashes.keepOnly &&
     sharing.projects === undefined &&
-    !sameReach(reach, checkClashes.keepOnly.since)
+    !sameReach(reach, opened)
   ) {
     return { enabled: false, reach, keepOnly, waiting: true };
   }
@@ -200,7 +202,7 @@ function clashTarget(
     };
   }
   const added = addedProjects(
-    checkClashes.keepOnly.since,
+    opened,
     reach,
     (sharing.projects ?? []).map((project) => project._id)
   );
@@ -222,7 +224,11 @@ function usePickedReach(sharing: ReachPickerSharing | undefined) {
   if (opened === null && sharing) setOpened(sharing.initialReach);
   const [picked, setReach] = useState<Reach | null>(null);
   if (sharing?.disabled && picked !== null) setReach(null);
-  return { ...pickedReach(opened ?? live, live, picked), setReach };
+  return {
+    ...pickedReach(opened ?? live, live, picked),
+    opened: opened ?? live,
+    setReach,
+  };
 }
 
 /** How many projects a reach covers; "all" counts the listed ones. */
@@ -289,7 +295,7 @@ export function useReachPicker(
   sharing: ReachPickerSharing | undefined,
   form: { key: string; value: string; environments: readonly string[] }
 ) {
-  const { reach, setReach, edited, conflict } = usePickedReach(sharing);
+  const { reach, setReach, edited, conflict, opened } = usePickedReach(sharing);
   // Held in memory only, like the form's own state; never logged or sent.
   const scope = JSON.stringify([
     reach,
@@ -303,7 +309,7 @@ export function useReachPicker(
   }>({ scope, replaced: new Set() });
   const replaced: ReadonlySet<Id<"projects">> =
     choices.scope === scope ? choices.replaced : new Set();
-  const target = clashTarget(sharing, reach, form.value);
+  const target = clashTarget(sharing, reach, form.value, opened);
   const check = useClashes({
     projectId: sharing?.currentProjectId,
     key: form.key,

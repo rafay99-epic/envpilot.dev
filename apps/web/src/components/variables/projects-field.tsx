@@ -74,6 +74,12 @@ function ProjectToggles({
   // A reach can name projects the caller cannot see. They stay in it
   // (toggling only touches the clicked project); the count says so.
   const hidden = hiddenReachCount(reach, allIds);
+  // Hidden projects are not counted: the last project the caller can act on
+  // stays on, so the reach never ends up only in projects they cannot see.
+  const usableOn = isAll
+    ? 0
+    : projects.filter((project) => canUse(project) && picked.has(project._id))
+        .length;
 
   return (
     <div
@@ -89,7 +95,7 @@ function ProjectToggles({
           !canUse(project) ||
           (lockCurrent && isCurrent) ||
           // Never empty: the last project on stays on.
-          (on && !isAll && reach.length === 1);
+          (on && !isAll && usableOn <= 1);
         return (
           <button
             key={project._id}
@@ -325,8 +331,11 @@ export interface SharingConfig {
   /** Check other projects' own values when the reach grows (create, share). */
   checkClashes?: {
     variableId?: Id<"environmentVariables">;
-    /** Editing a shared row: only report projects being added. */
-    keepOnly?: { since: Reach };
+    /**
+     * Editing a shared row: only report projects added since the drawer
+     * opened.
+     */
+    keepOnly?: true;
   };
   /** Shown under the row while the reach is shared, e.g. the tier cap. */
   notice?: ReactNode;
