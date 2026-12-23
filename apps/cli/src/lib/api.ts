@@ -820,7 +820,14 @@ export class APIClient {
     slug?: string;
     description?: string;
   }): Promise<Project> {
-    return this.getProject(await convexMutation(refs.createProject, input));
+    const projectId = await convexMutation(refs.createProject, input);
+    // It exists now. Failing here would hide that, so fall back to what we know.
+    return this.getProject(projectId).catch(() => ({
+      _id: projectId,
+      name: input.name.trim(),
+      slug: input.slug ?? "",
+      organizationId: input.organizationId,
+    }));
   }
 
   /** Get a single project (metadata) by id. */

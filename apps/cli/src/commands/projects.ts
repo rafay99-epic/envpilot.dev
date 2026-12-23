@@ -100,6 +100,11 @@ function linkDirectory(
   environment: Environment
 ): LinkResult {
   if (hasProjectConfig()) return "kept";
+  // The link goes last, so an error here always means there is none.
+  ensureEnvInGitignore();
+  setActiveOrganizationId(organization._id);
+  setActiveProjectId(project._id);
+  setUnifiedRole(orgUnifiedRole(organization));
   writeProjectConfigV2({
     version: 1,
     activeProjectId: project._id,
@@ -113,10 +118,6 @@ function linkDirectory(
       },
     ],
   });
-  setActiveOrganizationId(organization._id);
-  setActiveProjectId(project._id);
-  setUnifiedRole(orgUnifiedRole(organization));
-  ensureEnvInGitignore();
   return "linked";
 }
 
@@ -163,7 +164,7 @@ async function createProject(
     link = "failed";
     linkError = err instanceof Error ? err.message : String(err);
   }
-  const linkCommand = `envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug}`;
+  const linkCommand = `envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug || project._id}`;
 
   if (options.json) {
     console.log(
@@ -179,7 +180,7 @@ async function createProject(
     return;
   }
   success(
-    `Created ${chalk.bold(project.name)} (${project.slug}) in ${organization.name}`
+    `Created ${chalk.bold(project.name)} (${project.slug || project._id}) in ${organization.name}`
   );
   if (link === "linked") {
     info(`This directory is now linked to it (${environment.data}).`);
