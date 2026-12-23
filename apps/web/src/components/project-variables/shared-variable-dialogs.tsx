@@ -652,7 +652,7 @@ function DeleteChoices({
           detail={
             others.length > 0
               ? `${others.join(", ")} ${others.length === 1 ? "keeps" : "keep"} it.`
-              : "No other project uses it, so it moves to trash for 7 days."
+              : "The other projects it reaches keep it."
           }
         />
       )}

@@ -19,6 +19,7 @@ import { useUpdateVariable } from "@/hooks/queries";
 import { sanitizeConvexError } from "@/lib/error-messages";
 import { createLogger } from "@/lib/logger";
 import { isSharedReach, sameMembers, toReachArg } from "@/lib/shared-variables";
+import { sharedLimitSharing } from "./shared-limit";
 import type { Variable } from "./types";
 
 const log = createLogger("app/dashboard/project-detail");
@@ -56,9 +57,8 @@ export function VariableEditDialog({
   // shared row it overrides. Whether it overrides one is only known once
   // forProject has loaded, so the row waits for it.
   // Read live, not from the row the list handed over when it was clicked.
-  const sharedRows = useSharedForProject(
-    variable ? projectId : undefined
-  )?.rows;
+  const shared = useSharedForProject(variable ? projectId : undefined);
+  const sharedRows = shared?.rows;
   const offerProjects =
     variable !== null &&
     sharedRows !== undefined &&
@@ -214,6 +214,7 @@ export function VariableEditDialog({
               lockCurrent: true,
               hint: `Turn on more projects to share this value with them. ${projectName} stays on.`,
               checkClashes: { variableId: variable._id },
+              ...sharedLimitSharing(shared?.limit),
             }
           : undefined
       }

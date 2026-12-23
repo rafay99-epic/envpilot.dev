@@ -15,6 +15,7 @@ import {
 import { sanitizeConvexError, isTierLimitError } from "@/lib/error-messages";
 import { createLogger } from "@/lib/logger";
 import { isSharedReach, toReachArg } from "@/lib/shared-variables";
+import { sharedLimitSharing } from "./shared-limit";
 
 const log = createLogger("app/dashboard/project-detail");
 
@@ -43,10 +44,6 @@ export function VariableCreateDialog({
   const sharedLimit = useSharedForProject(
     offerProjects ? projectId : undefined
   )?.limit;
-  const atLimit =
-    sharedLimit !== undefined &&
-    sharedLimit.max !== null &&
-    sharedLimit.used >= sharedLimit.max;
 
   const handleCreateVariable = async (
     data: VariableFormData,
@@ -159,16 +156,7 @@ export function VariableCreateDialog({
               hint: `Leave it on just ${projectName} for a normal variable. Pick more and they share one value: edit once, every project updates.`,
               checkClashes: {},
               // The cap is unknown until forProject loads: wait, neutrally.
-              sharedPending: sharedLimit === undefined,
-              sharedBlocked: atLimit
-                ? "Shared variable limit reached. Upgrade your plan to share more."
-                : undefined,
-              notice: atLimit ? (
-                <p className="rounded-lg px-3 py-2.5 text-[13px] bg-warning-soft text-warning">
-                  Shared variable limit reached ({sharedLimit.used}/
-                  {sharedLimit.max}). Upgrade your plan to share more.
-                </p>
-              ) : undefined,
+              ...sharedLimitSharing(sharedLimit),
             }
           : undefined
       }

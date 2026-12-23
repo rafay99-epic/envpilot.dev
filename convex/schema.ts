@@ -407,6 +407,9 @@ export default defineSchema({
     // project's soft-deleted rows in the restore window, instead of paging
     // through active rows and filtering in memory.
     .index("by_project_deleted", ["projectId", "deletedAt"])
+    // The latest write to any shared row (live or trashed) for the IDE
+    // change signal, in one read however many shared rows an org has.
+    .index("by_project_updated", ["projectId", "updatedAt"])
     // Reverse lookup used by vaultReveal to authorize a value reveal by its
     // opaque vaultRef (the browser reveal path holds the ref, not the id).
     .index("by_vaultRef", ["vaultRef"]),
