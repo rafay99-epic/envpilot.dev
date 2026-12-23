@@ -1,12 +1,12 @@
 ---
 title: Giving an agent secrets safely
-description: An end-to-end setup where a coding agent reads what it needs, signed in as you, changes no secrets and writes only documentation drafts.
+description: An end-to-end setup where a coding agent works with your secrets, signed in as you, with the tools your role allows.
 icon: book
 ---
 
 # Giving an agent secrets safely
 
-A coding agent that cannot see your environment variables writes code that guesses at them. An agent with your `.env` on disk is a credential you cannot revoke. The middle path is a signed-in, audited connection that reads what your role allows and writes nothing but documentation drafts.
+A coding agent that cannot see your environment variables writes code that guesses at them. An agent with your `.env` on disk is a credential you cannot revoke. The middle path is a signed-in, audited connection that can do what your role allows, and nothing else.
 
 ## The shape of it
 
@@ -15,10 +15,10 @@ flowchart LR
     A[Agent] -->|signed in as you| M[MCP server]
     M --> C[Your role's access]
     C --> V[(Vault)]
-    H[You] -->|add or change values| C
+    C -->|protected environment| R[A second person approves]
 ```
 
-The agent reads what your role can read. Every value it reads is logged against you, and it can never change a secret.
+The agent gets the [tools your role can use](/mcp/tools#tools-by-role). Every value it reads and every change it makes is logged against you.
 
 ## Set it up
 
@@ -48,24 +48,26 @@ Run `/mcp` inside a session. A server that is _listed_ is not the same as a serv
 1. The agent calls `envpilot_list_projects` to find the project.
 2. It calls `envpilot_get_variables` with `metadata_only` to see which keys exist — no decrypt, no audit entry, no values in its context window.
 3. It reads only the specific values it needs, by key.
-4. Missing something? The agent tells you, and you add the variable in the dashboard yourself.
+4. Missing something? If your role can create variables, the agent can add it. For a real secret, add it yourself or run `envpilot push`, so the value never enters the conversation.
 
 Step 2 is the habit worth encouraging in your prompt: **look at key names first, fetch values last**. Most code an agent writes needs to know a variable exists, not what it says.
 
 ## Guardrails you get for free
 
-| Risk                            | What stops it                                                      |
-| ------------------------------- | ------------------------------------------------------------------ |
-| Agent edits a production secret | No MCP tool writes a variable                                      |
-| Agent publishes a page          | It can only write drafts; a person publishes in the dashboard      |
-| A token leaks into a log        | It only works on the MCP server and expires; remove the connection |
-| You leave the organization      | The connection loses access with your membership                   |
-| You need to know what it read   | Every value read is audited against your user                      |
+| Risk                            | What stops it                                                                                 |
+| ------------------------------- | --------------------------------------------------------------------------------------------- |
+| Agent edits a production secret | [Protect production](/platform/protected-environments): every write waits for a second person |
+| Agent deletes something         | It moves to the trash and can be restored for 7 days                                          |
+| Agent does more than you could  | It only sees the tools your role can use, and each call is checked                            |
+| A token leaks into a log        | It only works on the MCP server and expires; remove the connection                            |
+| You leave the organization      | The connection loses access with your membership                                              |
+| You need to know what it read   | Every value read is audited against your user                                                 |
 
 ## Guardrails you must add yourself
 
 - **Sign in with the right account.** The agent sees the projects, environments, variables and documentation that account can see, production included.
-- **Ask for development.** Tell the agent which environment to read; it can read any your role allows.
+- **Protect production.** Without protection, an owner's agent can change production directly.
+- **Ask for development.** Tell the agent which environment to work in; it can use any your role allows.
 - **Disconnect when you are done.** Remove the server from the client so it stops renewing its token. A token already issued keeps working until it expires.
 - **Watch the context window.** Once a value is in a transcript, it lives wherever that transcript lives.
 
@@ -80,7 +82,6 @@ Step 2 is the habit worth encouraging in your prompt: **look at key names first,
 
 - Pro plan (`mcp_server`), re-checked on every call.
 - A connection has your access; there is no way yet to give the agent less.
-- Shared accounts, secret files and variable requests are not available over MCP.
 - Rate limits apply per person.
 
 ## See also

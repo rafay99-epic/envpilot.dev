@@ -211,8 +211,18 @@ they verify the token, then call the same core the dashboard uses
 `listAccountsFor`, the variables `_createFor` / `_updateFor`) with the
 verified person as the actor. A protected environment always becomes a
 change request over MCP (`createStaged` with `requestedBy`), never an
-override, and there is no delete tool. `envpilot_get_doc` returns a draft only to its
+override. `envpilot_get_doc` returns a draft only to its
 author; every other reader gets published pages only.
+**Tools follow the role.** `apps/web/src/lib/mcp/tool-access.ts` maps every
+tool to the capabilities that make it visible; `/api/mcp` filters
+`tools/list` with it. Key it by capability, never by role slug. The filter is
+not the authorization: the action behind each tool checks the role itself. A
+new tool needs a row there (a unit test fails without it).
+Edits, trash, restore, doc publishing and bulk writes live in
+`convex/features/api/oauthManage.ts`. Deleting over MCP means the trash:
+never add a tool that purges, deletes a project, approves a request, or
+changes people and permissions. Publishing works only on a draft the caller
+wrote.
 **MCP sign-in announcement**: the admin Dashboard's "MCP sign-in notice"
 switch (`adminSettings.mcpApiKeysRetired`, `convex/lib/mcpRetirement.ts`).
 The FIRST switch-on emails, once, the creator of each key MCP used to accept

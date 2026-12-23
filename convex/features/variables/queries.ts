@@ -1117,77 +1117,88 @@ export const getDeleted = query({
   args: {
     projectId: v.id("projects"),
   },
-  handler: async (ctx, args) => {
-    const actor = await requireAuthedUser(ctx);
-    const project = await ctx.db.get(args.projectId);
-    if (!project || project.deletedAt) {
-      return [];
-    }
+  handler: async (ctx, args) =>
+    deletedVariablesFor(ctx, (await requireAuthedUser(ctx))._id, args),
+});
 
-    try {
-      await authorizeVariableAccess(ctx, {
-        userId: actor._id,
-        projectId: args.projectId,
-        action: "project:delete_variable",
-        preloadedProject: project,
-      });
-    } catch {
-      return [];
-    }
+/** One project's trashed variables this person may restore, newest first. */
+export async function deletedVariablesFor(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  args: { projectId: Id<"projects"> }
+) {
+  const project = await ctx.db.get(args.projectId);
+  if (!project || project.deletedAt) {
+    return [];
+  }
 
-    const cutoff = Date.now() - PURGE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  let environmentScope: string[] | undefined;
+  try {
+    ({ environmentScope } = await authorizeVariableAccess(ctx, {
+      userId: userId,
+      projectId: args.projectId,
+      action: "project:delete_variable",
+      preloadedProject: project,
+    }));
+  } catch {
+    return [];
+  }
 
-    const deletedVariables = await ctx.db
+  const cutoff = Date.now() - PURGE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+  const deletedVariables = await ctx.db
+    .query("environmentVariables")
+    .withIndex("by_project_deleted", (q) =>
+      q.eq("projectId", args.projectId).gte("deletedAt", cutoff)
+    )
+    .order("desc")
+    .take(100);
+
+  const inScope = deletedVariables.filter((variable) =>
+    isEnvironmentScopeAllowed(environmentScope, variable.environments)
+  );
+  const rows = inScope.map((variable) => ({
+    _id: variable._id,
+    key: variable.key,
+    deletedAt: variable.deletedAt as number,
+    environments: variable.environments,
+    sharedFrom: undefined as string | undefined,
+  }));
+
+  // Trashed shared rows that reached this project, for anyone who could
+  // restore them (the delete right in every project they reach).
+  const holder = await findSharedHolder(ctx.db, project.organizationId);
+  if (holder) {
+    const shared = await ctx.db
       .query("environmentVariables")
       .withIndex("by_project_deleted", (q) =>
-        q.eq("projectId", args.projectId).gte("deletedAt", cutoff)
+        q.eq("projectId", holder._id).gte("deletedAt", cutoff)
       )
       .order("desc")
       .take(100);
-
-    const rows = deletedVariables.map((variable) => ({
-      _id: variable._id,
-      key: variable.key,
-      deletedAt: variable.deletedAt as number,
-      environments: variable.environments,
-      sharedFrom: undefined as string | undefined,
-    }));
-
-    // Trashed shared rows that reached this project, for anyone who could
-    // restore them (the delete right in every project they reach).
-    const holder = await findSharedHolder(ctx.db, project.organizationId);
-    if (holder) {
-      const shared = await ctx.db
-        .query("environmentVariables")
-        .withIndex("by_project_deleted", (q) =>
-          q.eq("projectId", holder._id).gte("deletedAt", cutoff)
-        )
-        .order("desc")
-        .take(100);
-      for (const variable of shared) {
-        if (!reaches(variable.appliesTo, args.projectId)) continue;
-        const canRestore = await assertRowCapability(
-          ctx,
-          actor._id,
-          holder,
-          variable.appliesTo,
-          "project.variables.delete"
-        )
-          .then(() => true)
-          .catch(() => false);
-        if (!canRestore) continue;
-        rows.push({
-          _id: variable._id,
-          key: variable.key,
-          deletedAt: variable.deletedAt as number,
-          environments: variable.environments,
-          sharedFrom: holder.name,
-        });
-      }
+    for (const variable of shared) {
+      if (!reaches(variable.appliesTo, args.projectId)) continue;
+      const canRestore = await assertRowCapability(
+        ctx,
+        userId,
+        holder,
+        variable.appliesTo,
+        "project.variables.delete"
+      )
+        .then(() => true)
+        .catch(() => false);
+      if (!canRestore) continue;
+      rows.push({
+        _id: variable._id,
+        key: variable.key,
+        deletedAt: variable.deletedAt as number,
+        environments: variable.environments,
+        sharedFrom: holder.name,
+      });
     }
-    return rows.sort((a, b) => b.deletedAt - a.deletedAt);
-  },
-});
+  }
+  return rows.sort((a, b) => b.deletedAt - a.deletedAt);
+}
 
 /**
  * Shared values a push or import into one environment would otherwise
@@ -1197,10 +1208,15 @@ export const getDeleted = query({
  * skip-versus-create outcome would reveal whether a guess matched).
  */
 export const _sharedForPush = internalQuery({
-  args: { projectId: v.id("projects"), environment: v.string() },
+  args: {
+    projectId: v.id("projects"),
+    environment: v.string(),
+    /** For callers with no dashboard session (MCP), which verified the person. */
+    userId: v.optional(v.id("users")),
+  },
   returns: v.array(v.object({ key: v.string(), vaultRef: v.string() })),
   handler: async (ctx, args) => {
-    const actor = await requireAuthedUser(ctx);
+    const userId = args.userId ?? (await requireAuthedUser(ctx))._id;
     const project = await ctx.db.get(args.projectId);
     if (!project || project.deletedAt !== undefined) return [];
     const out: { key: string; vaultRef: string }[] = [];
@@ -1209,7 +1225,7 @@ export const _sharedForPush = internalQuery({
       environment: args.environment,
     })) {
       if (row.source.kind !== "shared") continue;
-      if ((await getVariableAccessIn(ctx, actor._id, row, project)) === null) {
+      if ((await getVariableAccessIn(ctx, userId, row, project)) === null) {
         continue;
       }
       out.push({ key: row.key, vaultRef: row.vaultRef });

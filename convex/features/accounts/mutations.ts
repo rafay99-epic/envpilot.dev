@@ -67,7 +67,7 @@ function assertWithinEnvironmentScope(
  * Reject a `websiteUrl` that is not a well-formed http(s) URL. The rule lives
  * in lib/urlValidation so it is unit-testable without the Convex runtime.
  */
-function assertValidWebsiteUrl(websiteUrl: string | undefined): void {
+export function assertValidWebsiteUrl(websiteUrl: string | undefined): void {
   const error = validateHttpUrl(websiteUrl);
   if (error) throw new ConvexError(urlValidationMessage(error));
 }
@@ -446,6 +446,22 @@ export const update = mutation({
   },
 });
 
+/** `update` for an action that already verified the person. */
+export const _updateFor = internalMutation({
+  args: {
+    accountId: v.id("projectAccounts"),
+    userId: v.id("users"),
+    name: v.optional(v.string()),
+    websiteUrl: v.optional(v.string()),
+    description: v.optional(v.string()),
+    environments: v.optional(v.array(v.string())),
+    credentialsChanged: v.boolean(),
+    override: v.optional(v.boolean()),
+  },
+  returns: v.id("projectAccounts"),
+  handler: async (ctx, args) => updateCore(ctx, args),
+});
+
 export async function removeCore(
   ctx: MutationCtx,
   args: {
@@ -469,12 +485,13 @@ export async function removeCore(
 
   // Authorization: owner, or assigned PM / team lead (role-only, no grant
   // fallback — parity with variables.remove; developers can never delete).
-  await authorizeAccountAccess(ctx, {
+  const { environmentScope } = await authorizeAccountAccess(ctx, {
     userId: args.deletedBy,
     projectId: account.projectId,
     action: "project:delete_account",
     preloadedProject: project,
   });
+  assertWithinEnvironmentScope(environmentScope, account.environments);
 
   await assertProtectedWrite(ctx, {
     project,
@@ -633,12 +650,13 @@ export async function restoreCore(
 
   // Authorization: owner, or assigned PM / team lead (parity with
   // accounts.remove — role-only, developers can never restore).
-  await authorizeAccountAccess(ctx, {
+  const { environmentScope } = await authorizeAccountAccess(ctx, {
     userId: args.restoredBy,
     projectId: account.projectId,
     action: "project:delete_account",
     preloadedProject: project,
   });
+  assertWithinEnvironmentScope(environmentScope, account.environments);
 
   await assertProtectedWrite(ctx, {
     project,

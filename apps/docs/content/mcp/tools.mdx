@@ -1,12 +1,29 @@
 ---
 title: Tools
-description: The twenty MCP tools, what each one does, and what it costs.
+description: Every MCP tool, which roles see it, what it does, and what it costs.
 icon: zap
 ---
 
 # Tools
 
-A [signed-in](/mcp/setup) connection gets twenty tools. Your role decides what each one can see and change: the same projects, environments, variables, secret files, shared accounts and documentation you can use in the dashboard. Every value-returning call and every write is audited against you.
+Your role decides which tools a [signed-in](/mcp/setup) connection gets. The agent sees the tools your role can use and no others, in the same projects and environments you can reach in the dashboard. Every value-returning call and every write is audited against you.
+
+## Tools by role
+
+| Role            | Environments            | What the agent can do                                                                                                                     |
+| --------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Owner           | All                     | Every tool, in every project                                                                                                              |
+| Project Manager | All                     | Every tool, in assigned projects                                                                                                          |
+| Team Lead       | All                     | Everything except creating projects and editing project details                                                                           |
+| Editor          | Development and staging | Add, change and trash variables, files and accounts; write and publish pages                                                              |
+| Developer       | Development             | Add variables, files, accounts and page drafts; read and change what they created or were given access to; no deleting them or publishing |
+| Viewer          | All, unless limited     | Read only                                                                                                                                 |
+
+These are the defaults. The list follows a role's permissions, so a role edited or created in the admin panel gets the matching tools by itself, and an environment list set on a person's project assignment applies here too.
+
+- **The list is a convenience, the check is the lock.** Every call checks your role, project and environment again.
+- **A role change applies from the next call.** The tool list itself refreshes when the client reconnects.
+- **In several organizations** you see the tools of all your roles together, and each call is checked against your role in the organization it names.
 
 ## Read tools
 
@@ -27,21 +44,43 @@ A [signed-in](/mcp/setup) connection gets twenty tools. Your role decides what e
 
 ## Write tools
 
-An agent can add and change the same things you can in the dashboard, under your role:
+An agent can add, change and remove the same things you can in the dashboard, under your role:
 
-| Tool                       | What it does                                                                        |
-| -------------------------- | ----------------------------------------------------------------------------------- |
-| `envpilot_create_project`  | Create a project, as the dashboard's New Project does                               |
-| `envpilot_create_variable` | Create a variable with a value in one or more environments                          |
-| `envpilot_update_variable` | Change the value or description of the variable that holds a key in one environment |
-| `envpilot_upload_file`     | Store a secret file at a path, or replace its contents with `replace: true`         |
-| `envpilot_create_account`  | Store a shared account's login                                                      |
+| Tool                        | What it does                                                                                                   |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `envpilot_create_project`   | Create a project, as the dashboard's New Project does                                                          |
+| `envpilot_update_project`   | Change a project's name or description. The slug never changes                                                 |
+| `envpilot_set_variables`    | Create or update up to 200 variables in one environment, the shape of a `.env` file                            |
+| `envpilot_create_variable`  | Create a variable with a value in one or more environments                                                     |
+| `envpilot_update_variable`  | Change the value, description, sensitivity or environments of the variable that holds a key in one environment |
+| `envpilot_delete_variables` | Move up to 100 variables to the trash, or take them out of one environment                                     |
+| `envpilot_upload_file`      | Store a secret file at a path, or replace its contents with `replace: true`                                    |
+| `envpilot_update_file`      | Change a file's path, name, permissions, description or environments                                           |
+| `envpilot_delete_file`      | Move a file to the trash, or take it out of one environment                                                    |
+| `envpilot_create_account`   | Store a shared account's login                                                                                 |
+| `envpilot_update_account`   | Change a shared account's login or details. A new password alone keeps the username                            |
+| `envpilot_delete_account`   | Move a shared account to the trash                                                                             |
+| `envpilot_list_trash`       | What you may restore in a project: names only, never values                                                    |
+| `envpilot_restore`          | Bring one item back from the trash                                                                             |
+| `envpilot_cancel_request`   | Withdraw a change request you filed that is still pending                                                      |
 
 Values, file contents and credentials are encrypted before they are stored, exactly as in the dashboard. In Claude every write tool carries `destructiveHint`, so Claude asks before each one.
 
 ### Protected environments become requests
 
 A write into a [protected environment](/platform/protected-environments) is never applied over MCP. The tool files a change request instead and answers `status: "proposed"` with a `requestId` and a `reviewUrl`. A second person approves it in the dashboard; until then nothing changes. `envpilot_list_requests` shows whether it was applied or rejected. There is no break-glass override over MCP.
+
+### Uploading a whole `.env`
+
+`envpilot_set_variables` creates new keys, updates changed ones and leaves equal ones alone. It never deletes a key you did not send. A key you may not write comes back in `refused` with the reason, and the rest go ahead.
+
+Values passed to a tool are part of the agent's conversation. When the file is on your disk, `envpilot push` uploads it without the agent seeing any value.
+
+### Deleting moves to the trash
+
+Nothing is erased over MCP. A deleted variable, file, account or page stays in the project's trash for 7 days, and `envpilot_restore` brings it back.
+
+A variable or file can cover several environments. Deleting it in one takes it out of that environment and keeps it in the others (`removed_from_environment`). Pass `all_environments: true` to trash it everywhere.
 
 ### Updating a variable changes every environment it covers
 
@@ -51,29 +90,31 @@ A variable can cover several environments with one value. `envpilot_update_varia
 
 `envpilot_upload_file` refuses `.env` and `.env.*` paths: store those values as variables. A path can exist once per environment; when the same path is stored for several environments, pass `environment` to `envpilot_get_file`. File size and count limits are your plan's, the same as the dashboard's.
 
-## Draft tools
+## Documentation tools
 
-An agent can write documentation drafts. Every draft ends at a person:
+| Tool                        | What it does                                                         |
+| --------------------------- | -------------------------------------------------------------------- |
+| `envpilot_create_doc`       | Write a page. Always starts as a **draft**                           |
+| `envpilot_list_doc_drafts`  | The drafts you wrote in a project, newest first                      |
+| `envpilot_update_doc_draft` | Replace, append to, or replace one section of a draft you wrote      |
+| `envpilot_publish_doc`      | Publish a draft you wrote, if your role may publish                  |
+| `envpilot_unpublish_doc`    | Return a published page to draft. Its share links stop working       |
+| `envpilot_delete_doc`       | Trash a draft you wrote, or a published page if your role may delete |
 
-| Tool                        | What it does                                                                    |
-| --------------------------- | ------------------------------------------------------------------------------- |
-| `envpilot_create_doc`       | Propose a documentation page. Always creates a **draft**; a person publishes it |
-| `envpilot_list_doc_drafts`  | The drafts you wrote in a project, newest first                                 |
-| `envpilot_update_doc_draft` | Replace, append to, or replace one section of a draft you wrote                 |
-
-A draft page is invisible to your team, and to every other agent, until a person publishes it. You can read your own drafts back with `envpilot_get_doc`, including the outline whose section ids `replace_section` needs. In Claude the two write tools carry `destructiveHint`, so Claude asks before each one.
-
-Variable requests were only ever available to API keys and were removed with them.
+A draft is invisible to your team, and to every other agent, until it is published. You can read your own drafts back with `envpilot_get_doc`, including the outline whose section ids `replace_section` needs.
 
 ## Documentation tools in detail
 
 ### Drafts are invisible
 
-`envpilot_create_doc` always writes a draft. Nothing over MCP can
-publish. `envpilot_search_docs` never returns drafts, and `envpilot_get_doc`
-returns a draft only to the person who wrote it — anyone else gets "not
-found", even with the id. That gate is what stops a page one agent wrote from
-reaching another agent's context before a person has read it.
+`envpilot_create_doc` always writes a draft. `envpilot_search_docs` never
+returns drafts, and `envpilot_get_doc` returns a draft only to the person who
+wrote it. Anyone else gets "not found", even with the id.
+
+Publishing is a separate call that needs the publish permission, and over MCP
+it works only on a draft you wrote. A teammate's draft is published in the
+dashboard, by someone who has read it. That keeps a page one person's agent
+wrote out of everyone else's agents until its author, or a reviewer, decides.
 
 ### Page count is capped by plan
 
@@ -90,7 +131,7 @@ the rest with `envpilot_update_doc_draft` (`mode: "append"`), or rewrite one
 part with `mode: "replace_section"` and a section id. Every edit re-checks the
 **whole** resulting body, so splitting text across calls cannot slip a secret
 or an injected instruction past the scanner. Published pages cannot be edited
-over MCP.
+over MCP; return one to draft first.
 
 `envpilot_get_doc` returns at most 60,000 characters per call. Pass
 `view: "outline"` for the section list, `section` for one section, and the
@@ -122,21 +163,22 @@ payloads, commit SHAs — pass through untouched.
 
 ## Cost of each call
 
-| Tool                                                                                                                                         | Bucket                        | Audited |
-| -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------- |
-| `list_projects`, `search`, `search_docs`, `get_doc`, `list_doc_drafts`, `list_files`, `list_accounts`, `list_requests`, `list_organizations` | 120/min metadata              | No      |
-| `get_variables`, `get_variable`, `get_account`                                                                                               | 30/min value pulls            | Yes     |
-| `get_file`                                                                                                                                   | File downloads, per person    | Yes     |
-| `create_project`, `create_variable`, `update_variable`, `create_account`                                                                     | 30/min writes, per person     | Yes     |
-| `upload_file`                                                                                                                                | 20/min file uploads           | Yes     |
-| `create_doc`                                                                                                                                 | 30/hour per person, burst 10  | Yes     |
-| `update_doc_draft`                                                                                                                           | 120/hour per person, burst 40 | Yes     |
+| Tool                                                                                                                                                                                                                                                                         | Bucket                        | Audited |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------- |
+| `list_projects`, `search`, `search_docs`, `get_doc`, `list_doc_drafts`, `list_files`, `list_accounts`, `list_requests`, `list_trash`, `list_organizations`                                                                                                                   | 120/min metadata              | No      |
+| `get_variables`, `get_variable`, `get_account`                                                                                                                                                                                                                               | 30/min value pulls            | Yes     |
+| `get_file`                                                                                                                                                                                                                                                                   | File downloads, per person    | Yes     |
+| `create_project`, `update_project`, `set_variables`, `create_variable`, `update_variable`, `delete_variables`, `update_file`, `delete_file`, `create_account`, `update_account`, `delete_account`, `publish_doc`, `unpublish_doc`, `delete_doc`, `restore`, `cancel_request` | 30/min writes, per person     | Yes     |
+| `upload_file`                                                                                                                                                                                                                                                                | 20/min file uploads           | Yes     |
+| `create_doc`                                                                                                                                                                                                                                                                 | 30/hour per person, burst 10  | Yes     |
+| `update_doc_draft`                                                                                                                                                                                                                                                           | 120/hour per person, burst 40 | Yes     |
 
 ## Limits
 
 - A project you cannot see behaves exactly as if it does not exist.
 - `envpilot_search` never returns values, only names and keys.
-- There is no tool that deletes anything, publishes a documentation page, approves a request, or overrides a protected environment.
+- No tool deletes a project, empties the trash, approves a request, or overrides a protected environment. People, roles and permissions are managed in the dashboard.
+- Shared variables are created, changed and deleted in the dashboard.
 - Documentation search is full-text: whole words, with only the last term prefix-matched. It is not a substring match and does not correct typos.
 
 ## Next

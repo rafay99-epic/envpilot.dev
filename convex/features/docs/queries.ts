@@ -3,7 +3,7 @@
  * page view, never a body per list, since these are reactive subscriptions.
  */
 import { v, ConvexError } from "convex/values";
-import { query } from "../../_generated/server";
+import { query, type QueryCtx } from "../../_generated/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import { requireAuthedUser } from "../../lib/identity";
 import {
@@ -262,26 +262,32 @@ export const globalSearch = query({
  */
 export const listTrashed = query({
   args: { projectId: v.id("projects") },
-  handler: async (ctx, args) => {
-    const actor = await requireAuthedUser(ctx);
-    const access = await requireDocAccess(ctx, actor._id, args.projectId);
-
-    // `undefined` sorts first in the index, so the lower bound skips every
-    // live row instead of reading it to filter it out; descending keeps the
-    // NEWEST deletions when a project overflows the cap.
-    const rows = await ctx.db
-      .query("docs")
-      .withIndex("by_project_deleted", (q) =>
-        q.eq("projectId", args.projectId).gt("deletedAt", 0)
-      )
-      .order("desc")
-      .take(MAX_DOC_ROWS);
-
-    return rows
-      .filter((doc) => canDeleteDoc(doc, actor._id, access))
-      .map((doc) => ({ ...toSummary(doc), deletedAt: doc.deletedAt }));
-  },
+  handler: async (ctx, args) =>
+    trashedDocsFor(ctx, (await requireAuthedUser(ctx))._id, args),
 });
+
+export async function trashedDocsFor(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  args: { projectId: Id<"projects"> }
+) {
+  const access = await requireDocAccess(ctx, userId, args.projectId);
+
+  // `undefined` sorts first in the index, so the lower bound skips every
+  // live row instead of reading it to filter it out; descending keeps the
+  // NEWEST deletions when a project overflows the cap.
+  const rows = await ctx.db
+    .query("docs")
+    .withIndex("by_project_deleted", (q) =>
+      q.eq("projectId", args.projectId).gt("deletedAt", 0)
+    )
+    .order("desc")
+    .take(MAX_DOC_ROWS);
+
+  return rows
+    .filter((doc) => canDeleteDoc(doc, userId, access))
+    .map((doc) => ({ ...toSummary(doc), deletedAt: doc.deletedAt }));
+}
 
 /**
  * Full-text search: `docs.search_title` merged with `docContent.search_body`,
