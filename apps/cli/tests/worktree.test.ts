@@ -267,6 +267,19 @@ describe("installing the hook", () => {
     expect(readFileSync(hook(), "utf-8")).toBe(good);
   });
 
+  it.each([
+    ["#!/bin/sh", "installed"],
+    ["#!/usr/bin/env bash", "installed"],
+    ["#!/bin/zsh -e", "installed"],
+    ["#!/usr/bin/env fish", "manual"],
+    ["#!/bin/tcsh", "manual"],
+    ["#!/home/sh/bin/python3", "manual"],
+  ])("%s hook: %s", (shebang, state) => {
+    mkdirSync(join(main, ".git", "hooks"), { recursive: true });
+    writeFileSync(hook(), `${shebang}\necho mine\n`);
+    expect(installWorktreeHook(main).state).toBe(state);
+  });
+
   it("does not put the commit guard in a hook that is not shell", () => {
     mkdirSync(join(main, ".git", "hooks"), { recursive: true });
     const preCommit = join(main, ".git", "hooks", "pre-commit");

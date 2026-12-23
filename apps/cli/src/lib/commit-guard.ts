@@ -162,9 +162,15 @@ function readHook(hookPath: string): string {
   }
 }
 
-/** Our blocks are shell: in a Python or Node hook they would break it. */
+/**
+ * Whether our blocks run in this hook. They are POSIX shell: a Python hook, or
+ * a fish or csh one, would break on them.
+ */
 function isShellHook(content: string): boolean {
-  return !content.startsWith("#!") || /^#!.*sh\b/.test(content);
+  return (
+    !content.startsWith("#!") ||
+    /^#!.*[/\s](?:ba|da|z|k|a)?sh(?:\s|$)/.test(content)
+  );
 }
 
 /**
