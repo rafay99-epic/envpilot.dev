@@ -164,7 +164,7 @@ async function createProject(
     link = "failed";
     linkError = err instanceof Error ? err.message : String(err);
   }
-  const linkCommand = `envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug || project._id}`;
+  const linkCommand = `envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug || project._id} -e ${environment.data}`;
 
   if (options.json) {
     console.log(

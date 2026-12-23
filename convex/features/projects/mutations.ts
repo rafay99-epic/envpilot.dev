@@ -119,7 +119,8 @@ export async function createProjectCore(
   }
 ): Promise<Id<"projects">> {
   {
-    const slug = args.slug ?? slugFromName(args.name);
+    const name = args.name.trim();
+    const slug = args.slug ?? slugFromName(name);
     if (!slug && args.slug === undefined) {
       throw new ConvexError(
         "Choose a slug: the name has no letters or digits to make one from."
@@ -168,13 +169,13 @@ export async function createProjectCore(
     if (existingProject) {
       throw new ConvexError(
         args.slug === undefined
-          ? `Project slug already exists in this organization: "${args.name.trim()}" makes "${slug}". Use another name or choose a slug.`
+          ? `Project slug already exists in this organization: "${name}" makes "${slug}". Use another name or choose a slug.`
           : "Project slug already exists in this organization"
       );
     }
 
     const projectId = await ctx.db.insert("projects", {
-      name: args.name,
+      name,
       slug,
       description: args.description,
       organizationId: args.organizationId,
@@ -202,7 +203,7 @@ export async function createProjectCore(
       projectId,
       userId: actor._id,
       action: "project.created",
-      details: JSON.stringify({ name: args.name, slug }),
+      details: JSON.stringify({ name, slug }),
       createdAt: now,
     });
 
