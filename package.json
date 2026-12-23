@@ -36,8 +36,10 @@
     "typecheck": "turbo typecheck",
     "format:fix": "prettier --write .",
     "check:all": "turbo lint typecheck build && prettier --check .",
-    "test:e2e": "turbo test:e2e --filter=@envpilot/web",
-    "test:unit": "turbo test:unit --filter=@envpilot/web",
+    "test:app": "cd apps/web && bun run test:app",
+    "test:roles": "cd apps/web && bun run test:roles",
+    "test:stack": "cd apps/web && bun run test:stack",
+    "test:unit": "turbo test --filter=@envpilot/web",
     "test:cli": "turbo test --filter=@envpilot/cli",
     "seed": "for m in seed-feature-registry seed-tier-definitions seed-tier-features seed-role-registry; do echo \"Running $m...\"; bunx convex run features/admin/migrations:run \"{\\\"name\\\":\\\"$m\\\"}\" || exit 1; done",
     "setup": "cp -n .env.example .env.local 2>/dev/null; ln -sf ../../.env.local apps/web/.env.local && ln -sf ../../.env.local apps/blog/.env.local && ln -sf ../../.env.local apps/docs/.env.local && echo 'Environment ready — edit .env.local with your values'"

@@ -211,7 +211,7 @@
 - Zod v4 input validation
 - Convex validators for backend args
 - ESLint v9 flat config
-- Playwright E2E tests
+- Role, browser and agent tests on a local stack
 - Real-time updates via Convex WebSocket
 - Full version history on variables
 - Dynamic (not hardcoded) tier/feature-flag system

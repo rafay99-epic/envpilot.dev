@@ -105,7 +105,6 @@ member, not one per variable.
 
 ### Testing
 
-Project-from-template is a core flow, so this needs a Playwright spec in
-`apps/web/tests/e2e/authenticated/` covering the happy path, a template whose
-keys collide with existing variables, and a partial failure. The full local
-suite is the gate of record, since e2e is disabled in CI.
+Project-from-template is a core flow, so this needs tests in `apps/web/tests/`
+covering the happy path, a template whose keys collide with existing
+variables, and a partial failure.

@@ -16,7 +16,7 @@ Envpilot is a secure environment variable management platform with three client 
 | **CLI**            | Commander.js, Zod v4, tsup                            |
 | **VS Code Ext.**   | VS Code Extension API, esbuild                        |
 | **Monorepo**       | Bun workspaces, Turborepo                             |
-| **Testing**        | Playwright (E2E), Vitest (unit)                       |
+| **Testing**        | Playwright (roles and flows), Vitest (unit)           |
 | **Language**       | TypeScript (strict mode)                              |
 
 ## Data Flow

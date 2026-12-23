@@ -32,7 +32,7 @@ scope:mcp:
   - changed-files:
       - any-glob-to-any-file:
           - apps/web/src/app/api/mcp/**
-          - apps/web/tests/e2e/**/*mcp*
+          - apps/web/tests/flows/agents.spec.ts
           - apps/docs/content/mcp/**
 
 scope:ui:

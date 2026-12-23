@@ -37,10 +37,10 @@ All commands are run from the monorepo root with `bun run`.
 
 ## Testing
 
-| Command            | Description                     |
-| ------------------ | ------------------------------- |
-| `bun run test:e2e` | Playwright E2E tests (Chromium) |
-| `bun run test:cli` | Vitest unit tests for CLI       |
+| Command            | Description                               |
+| ------------------ | ----------------------------------------- |
+| `bun run test:app` | Role grid, browser flows and agent checks |
+| `bun run test:cli` | Vitest unit tests for CLI                 |
 
 ## Deployment
 
