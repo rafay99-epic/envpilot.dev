@@ -80,7 +80,7 @@ Values passed to a tool are part of the agent's conversation. When the file is o
 
 Nothing is erased over MCP. A deleted variable, file, account or page stays in the project's trash for 7 days, and `envpilot_restore` brings it back.
 
-A variable or file can cover several environments. Deleting it in one takes it out of that environment and keeps it in the others (`removed_from_environment`). Pass `all_environments: true` to trash it everywhere.
+A variable or file can cover several environments. Deleting it in one takes it out of that environment and keeps it in the others (`removed_from_environment`). Pass `all_environments: true` to trash it in every environment it covers. The same key can also exist as a separate variable with its own value in another environment; that one stays, and the answer lists it in `stillIn`.
 
 ### Updating a variable changes every environment it covers
 

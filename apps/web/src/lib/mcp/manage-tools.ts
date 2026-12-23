@@ -29,6 +29,12 @@ const removeResultShape = {
     .array(z.string())
     .optional()
     .describe("Environments that still have it"),
+  stillIn: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Environments where a separate item with the same key or path, holding its own value, still exists"
+    ),
   requestId: z.string().optional(),
   protectedEnvironments: z.array(z.string()).optional(),
   reviewUrl: z.string().optional(),
@@ -45,7 +51,7 @@ const allEnvironmentsInput = z
   .boolean()
   .optional()
   .describe(
-    "Move it to the trash in every environment it covers, not only the one named"
+    "Move it to the trash in every environment it covers, not only the one named. A separate item with the same key in another environment stays and is listed in stillIn."
   );
 
 const docIdInput = z
@@ -122,7 +128,11 @@ export function registerManageTools(
       outputSchema: {
         created: z.array(z.string()),
         updated: z.array(z.string()),
-        unchanged: z.array(z.string()),
+        unchanged: z
+          .array(z.string())
+          .describe(
+            "Already had this value. A key read from a shared variable stays shared, and its description is not changed."
+          ),
         proposed: z
           .array(z.object({ key: z.string(), requestId: z.string() }))
           .describe("Waiting for a second person's approval"),

@@ -57,6 +57,8 @@ import {
 import { trashedDocsFor } from "../docs/queries";
 import { checkBooleanFeature } from "../featureRegistry/gates";
 import {
+  filePathConflictMessage,
+  findFilePathConflicts,
   normalizeFileMode,
   normalizeFileName,
   normalizeFilePath,
@@ -89,7 +91,6 @@ import { vaultCreate } from "../vault/vault";
 import { consumeRateLimit } from "./helpers";
 import { requireAgentVisibleProject } from "./oauth";
 import {
-  assertKnownEnvironments,
   assertNoPendingUpdate,
   deleteVaultObject,
   findAccount,
@@ -194,7 +195,12 @@ async function propose(
 }
 
 const removeResultValidator = v.union(
-  v.object({ status: v.literal("trashed") }),
+  v.object({
+    status: v.literal("trashed"),
+    // Where a separate item with the same key or path still exists. It has
+    // its own value, so deleting this one never touches it.
+    stillIn: v.optional(v.array(v.string())),
+  }),
   // The row covers other environments, which keep it.
   v.object({
     status: v.literal("removed_from_environment"),
@@ -207,6 +213,12 @@ const removeResultValidator = v.union(
   })
 );
 type RemoveResult = Infer<typeof removeResultValidator>;
+
+function trashedResult(stillIn: string[]): RemoveResult {
+  return stillIn.length > 0
+    ? { status: "trashed", stillIn }
+    : { status: "trashed" };
+}
 
 /** Why one entry was refused, in words a person may read. */
 function refusalReason(error: unknown): string {
@@ -545,15 +557,21 @@ export const _planSetVariables = internalQuery({
           targets.push({ key: entry.key, target: null });
           continue;
         }
-        const writable = await requireVariableAccess(
+        const access = await requireVariableAccess(
           ctx,
           user._id,
           row,
-          "write",
+          "read",
           project
         ).catch(() => null);
-        if (!writable) {
-          throw new ConvexError("You have no write access to this key");
+        if (access !== "write") {
+          // Someone who may create learns a key is taken either way, as in
+          // the dashboard. For anyone else a hidden key reads as missing.
+          throw new ConvexError(
+            access === null && !canCreate
+              ? "Your role cannot create variables"
+              : "You have no write access to this key"
+          );
         }
         const isProtected =
           protectedEnvironmentsIn(project, row.environments).length > 0;
@@ -753,7 +771,24 @@ export const _deleteVariables = internalMutation({
           variableId: variable._id,
           deletedBy: user._id,
         });
-        result = { status: "trashed" };
+        const others: string[] = [];
+        for (const row of await ctx.db
+          .query("environmentVariables")
+          .withIndex("by_project_and_key", (q) =>
+            q.eq("projectId", project._id).eq("key", key)
+          )
+          .take(50)) {
+          if (row.deletedAt !== undefined) continue;
+          const readable = await requireVariableAccess(
+            ctx,
+            user._id,
+            row,
+            "read",
+            project
+          ).catch(() => null);
+          if (readable) others.push(...row.environments);
+        }
+        result = trashedResult(others);
       }
       results.push({ key, result });
     }
@@ -838,6 +873,26 @@ export const _updateFile = internalMutation({
       touchedEnvironments(file.environments, changes.environments)
     );
     if (protectedEnvironments.length > 0) {
+      // The core checks these when the request is applied. Checked here too,
+      // so nobody reviews a change that could never land.
+      const { environmentScope } = await authorizeFileAccess(ctx, {
+        userId: user._id,
+        projectId: project._id,
+        action: "project:read",
+        preloadedProject: project,
+      });
+      const path = changes.path ?? file.path;
+      const environments = changes.environments ?? file.environments;
+      assertWithinEnvironmentScope(environmentScope, environments);
+      const clashes = await findFilePathConflicts(ctx, {
+        projectId: project._id,
+        path,
+        environments,
+        excludeFileId: file._id,
+      });
+      if (clashes.length > 0) {
+        throw new ConvexError(filePathConflictMessage(path, clashes));
+      }
       return await propose(ctx, user, project, protectedEnvironments, {
         resourceType: "file",
         kind: "update",
@@ -942,7 +997,24 @@ export const _deleteFile = internalMutation({
       };
     }
     await removeFileCore(ctx, { fileId: file._id, deletedBy: user._id });
-    return { status: "trashed" };
+    const others: string[] = [];
+    for (const row of await ctx.db
+      .query("projectFiles")
+      .withIndex("by_project_and_path", (q) =>
+        q.eq("projectId", project._id).eq("path", file.path)
+      )
+      .take(50)) {
+      if (row.deletedAt !== undefined) continue;
+      const readable = await requireFileAccess(
+        ctx,
+        user._id,
+        row,
+        "read",
+        project
+      ).catch(() => null);
+      if (readable) others.push(...row.environments);
+    }
+    return trashedResult(others);
   },
 });
 

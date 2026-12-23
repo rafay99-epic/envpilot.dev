@@ -1185,7 +1185,9 @@ export async function deletedVariablesFor(
         variable.appliesTo,
         "project.variables.delete"
       )
-        .then(() => true)
+        .then(({ environmentScope: scope }) =>
+          isEnvironmentScopeAllowed(scope, variable.environments)
+        )
         .catch(() => false);
       if (!canRestore) continue;
       rows.push({
