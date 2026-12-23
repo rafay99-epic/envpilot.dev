@@ -18,15 +18,16 @@ Transport is Streamable HTTP. Auth is an OAuth access token from the Envpilot si
 
 ## What an agent can do
 
-| Can                                                                   | Cannot                                            |
-| --------------------------------------------------------------------- | ------------------------------------------------- |
-| List the projects you can see                                         | Delete anything                                   |
-| Read variables, secret files and shared accounts you can read         | Read outside your role's projects or environments |
-| Create variables, files and accounts; update variables; replace files | Write a protected environment without approval    |
-| Search project names and variable **keys**                            | See variable **values** through search            |
-| Read and write documentation **drafts**                               | Publish a page                                    |
+| Can, when your role allows it                        | Cannot                                            |
+| ---------------------------------------------------- | ------------------------------------------------- |
+| Create projects and edit their details               | Delete a project                                  |
+| Read variables, secret files and shared accounts     | Read outside your role's projects or environments |
+| Add and change them, one at a time or a whole `.env` | Write a protected environment without approval    |
+| Move them to the trash and restore them for 7 days   | Empty the trash                                   |
+| Search project names and variable **keys**           | See variable **values** through search            |
+| Write documentation, and publish the pages you wrote | Publish a teammate's draft, or approve a request  |
 
-The agent does what your role allows, nothing more. A write into a [protected environment](/platform/protected-environments) becomes a change request that a second person approves, and documentation stays a draft until a person publishes it.
+The agent sees only the tools your role can use. A viewer's agent has no tool that writes; a developer's has no tool that deletes variables. See [Tools by role](/mcp/tools#tools-by-role). A write into a [protected environment](/platform/protected-environments) becomes a change request that a second person approves.
 
 ## Getting connected
 
@@ -38,7 +39,7 @@ The agent does what your role allows, nothing more. A write into a [protected en
 
 - **Pro plan only**, re-checked on every call — a downgrade stops the agent immediately.
 - **A connection acts as you.** Your role decides what it sees; there is no way yet to give it less.
-- **Rate limits apply per person**: 120/min metadata, 30/min value pulls, 30/min variable and account writes, 20/min file uploads. See [Tools](/mcp/tools#cost-of-each-call).
+- **Rate limits apply per person**: 120/min metadata, 30/min value pulls, 30/min writes, 20/min file uploads. See [Tools](/mcp/tools#cost-of-each-call).
 - **Every value-returning call and every write is audited** against your user.
 
 ## Next

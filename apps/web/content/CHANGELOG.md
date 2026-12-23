@@ -15,6 +15,24 @@
 
 <!-- entry -->
 ---
+title: Your agent gets the tools your role allows
+version: v1.76.0
+date: 2026-12-24
+types: [feature, security]
+---
+
+The MCP server now shows each person the tools their role can use, and it can do much more of the day-to-day work.
+
+- **Tools by role.** A viewer's agent can only read. A developer's can add things in development but has no tool to delete variables or publish pages. Project managers and owners get everything. Custom roles work the same way.
+- **Upload a whole `.env`** in one call, change files, accounts and project details, and publish the pages you wrote.
+- **Delete safely.** Deleting moves things to the trash, and the agent can restore them for 7 days. It cannot empty the trash or delete a project.
+- Changes to a protected environment still wait for a second person, and an agent can never approve them.
+- **Fixed:** the trash, and deleting or restoring by id, now respect the environments a person is limited to.
+
+Reconnect your MCP client to see the new list. Details: [Tools by role](https://docs.envpilot.dev/mcp/tools#tools-by-role).
+
+<!-- entry -->
+---
 title: New git worktrees get their secrets by themselves
 version: v1.25.0
 date: 2026-12-23

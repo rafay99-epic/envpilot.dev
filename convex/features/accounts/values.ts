@@ -200,6 +200,18 @@ export async function createAccountAs(
   return { accountId };
 }
 
+const updateWithCredentialsArgs = {
+  accountId: v.id("projectAccounts"),
+  name: v.optional(v.string()),
+  websiteUrl: v.optional(v.string()),
+  username: v.optional(v.string()),
+  password: v.optional(v.string()),
+  description: v.optional(v.string()),
+  environments: v.optional(v.array(v.string())),
+  override: v.optional(v.boolean()),
+  source: v.optional(sourceValidator),
+};
+
 /**
  * Replaces the WorkOS Vault read/update path of PATCH /api/accounts/[id]. When
  * both username and password are present the credentials are rewritten IN PLACE
@@ -212,162 +224,159 @@ export async function createAccountAs(
  * metadata-only.
  */
 export const updateWithCredentials = action({
-  args: {
-    accountId: v.id("projectAccounts"),
-    name: v.optional(v.string()),
-    websiteUrl: v.optional(v.string()),
-    username: v.optional(v.string()),
-    password: v.optional(v.string()),
-    description: v.optional(v.string()),
-    environments: v.optional(v.array(v.string())),
-    override: v.optional(v.boolean()),
-    source: v.optional(sourceValidator),
-  },
+  args: updateWithCredentialsArgs,
   returns: accountWriteResultValidator,
-  handler: async (ctx, args): Promise<AccountWriteResult> => {
-    const userId = await requireCurrentUserId(ctx);
+  handler: async (ctx, args): Promise<AccountWriteResult> =>
+    updateAccountAs(ctx, await requireCurrentUserId(ctx), args),
+});
 
-    const credentialsChanged =
-      args.username !== undefined && args.password !== undefined;
+/** The update pipeline for an already-verified person; see createAccountAs. */
+export async function updateAccountAs(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  args: ObjectType<typeof updateWithCredentialsArgs>
+): Promise<AccountWriteResult> {
+  const credentialsChanged =
+    args.username !== undefined && args.password !== undefined;
 
-    // Resolve the account + its vaultRef and verify access server-side. Require
-    // WRITE when rotating credentials so the request is rejected BEFORE any
-    // vault write; metadata-only stays on READ (the mutation still enforces
-    // write and no vault write happens).
-    const account = await ctx.runQuery(internal.features.accounts.queries.get, {
+  // Resolve the account + its vaultRef and verify access server-side. Require
+  // WRITE when rotating credentials so the request is rejected BEFORE any
+  // vault write; metadata-only stays on READ (the mutation still enforces
+  // write and no vault write happens).
+  const account = await ctx.runQuery(internal.features.accounts.queries.get, {
+    accountId: args.accountId,
+    userId,
+    minimumAccess: credentialsChanged ? "write" : "read",
+  });
+
+  const protectedEnvs: string[] = await ctx.runQuery(
+    internal.features.changeRequests.queries.protectedEnvironmentsForWrite,
+    {
+      projectId: account.projectId,
       accountId: args.accountId,
-      userId,
-      minimumAccess: credentialsChanged ? "write" : "read",
-    });
-
-    const protectedEnvs: string[] = await ctx.runQuery(
-      internal.features.changeRequests.queries.protectedEnvironmentsForWrite,
-      {
-        projectId: account.projectId,
-        accountId: args.accountId,
-        environments: args.environments,
-      }
-    );
-
-    if (protectedEnvs.length > 0 && args.override === true) {
-      // Break-glass rewrites the LIVE credentials in place, so authorize it
-      // before the vault write rather than compensating afterwards.
-      await assertCanOverrideProtection(ctx, userId, account.projectId);
+      environments: args.environments,
     }
+  );
 
-    // A pending proposal must never touch the live credentials, so the
-    // protected path seals them into a NEW vault object and stages it;
-    // apply swaps the pointer and destroys the old object.
-    if (protectedEnvs.length > 0 && args.override !== true) {
-      let stagedVaultRef: string | undefined;
-      if (credentialsChanged) {
-        const project = await ctx.runQuery(
-          internal.features.projects.queries._getById,
-          { projectId: account.projectId }
-        );
-        if (!project) {
-          throw new Error("Project not found");
-        }
-        const staged = await ctx.runAction(
-          internal.features.vault.vault.createSecret,
-          {
-            name: `account:${args.name ?? account.name}:${Date.now()}`,
-            value: serializeAccountVault(args.username!, args.password!),
-            organizationId: project.organizationId,
-            projectId: account.projectId,
-            environment: "account",
-          }
-        );
-        stagedVaultRef = staged.id;
-      }
+  if (protectedEnvs.length > 0 && args.override === true) {
+    // Break-glass rewrites the LIVE credentials in place, so authorize it
+    // before the vault write rather than compensating afterwards.
+    await assertCanOverrideProtection(ctx, userId, account.projectId);
+  }
 
-      try {
-        const requestId: Id<"changeRequests"> = await ctx.runMutation(
-          internal.features.changeRequests.mutations.createStaged,
-          {
-            projectId: account.projectId,
-            resourceType: "account",
-            kind: "update",
-            targetId: args.accountId,
-            environments: touchedEnvironments(
-              account.environments,
-              args.environments
-            ),
-            payload: JSON.stringify({
-              name: args.name,
-              websiteUrl: args.websiteUrl,
-              description: args.description,
-              environments: args.environments,
-            }),
-            vaultRef: stagedVaultRef,
-            label: args.name ?? account.name,
-            source: args.source ?? "web",
-          }
-        );
-        return { requested: true as const, requestId };
-      } catch (error) {
-        if (stagedVaultRef) {
-          await ctx
-            .runAction(internal.features.vault.vault.deleteSecret, {
-              vaultRef: stagedVaultRef,
-            })
-            .catch(() => {});
-        }
-        throw error;
-      }
-    }
-
-    let previousVaultValue: string | null = null;
-    let updatedVersionId: string | undefined;
+  // A pending proposal must never touch the live credentials, so the
+  // protected path seals them into a NEW vault object and stages it;
+  // apply swaps the pointer and destroys the old object.
+  if (protectedEnvs.length > 0 && args.override !== true) {
+    let stagedVaultRef: string | undefined;
     if (credentialsChanged) {
-      previousVaultValue = await ctx.runAction(
-        internal.features.vault.vault.readSecret,
-        {
-          vaultRef: account.vaultRef,
-        }
+      const project = await ctx.runQuery(
+        internal.features.projects.queries._getById,
+        { projectId: account.projectId }
       );
-      const updated = await ctx.runAction(
-        internal.features.vault.vault.updateSecret,
+      if (!project) {
+        throw new Error("Project not found");
+      }
+      const staged = await ctx.runAction(
+        internal.features.vault.vault.createSecret,
         {
-          vaultRef: account.vaultRef,
+          name: `account:${args.name ?? account.name}:${Date.now()}`,
           value: serializeAccountVault(args.username!, args.password!),
+          organizationId: project.organizationId,
+          projectId: account.projectId,
+          environment: "account",
         }
       );
-      updatedVersionId = updated.versionId;
+      stagedVaultRef = staged.id;
     }
 
     try {
-      await ctx.runMutation(api.features.accounts.mutations.update, {
-        accountId: args.accountId,
-        userId,
-        name: args.name,
-        websiteUrl: args.websiteUrl,
-        description: args.description,
-        environments: args.environments,
-        credentialsChanged,
-        override: args.override,
-      });
-    } catch (mutationError) {
-      // Compensating rollback: restore the prior credentials so a failed
-      // request does not leave the account's vault value mutated. Guard it with
-      // the version we just wrote (version_check): if a concurrent update has
-      // since moved the object forward, the rollback is rejected rather than
-      // clobbering that newer value (lost-update).
-      if (previousVaultValue !== null) {
-        try {
-          await ctx.runAction(internal.features.vault.vault.updateSecret, {
-            vaultRef: account.vaultRef,
-            value: previousVaultValue,
-            versionCheck: updatedVersionId,
-          });
-        } catch {
-          // Best-effort — either a version conflict (a newer write won, keep
-          // it) or a transient failure; surfaced via the original error below.
+      const requestId: Id<"changeRequests"> = await ctx.runMutation(
+        internal.features.changeRequests.mutations.createStaged,
+        {
+          projectId: account.projectId,
+          resourceType: "account",
+          kind: "update",
+          targetId: args.accountId,
+          environments: touchedEnvironments(
+            account.environments,
+            args.environments
+          ),
+          payload: JSON.stringify({
+            name: args.name,
+            websiteUrl: args.websiteUrl,
+            description: args.description,
+            environments: args.environments,
+          }),
+          vaultRef: stagedVaultRef,
+          label: args.name ?? account.name,
+          source: args.source ?? "web",
+          requestedBy: userId,
         }
+      );
+      return { requested: true as const, requestId };
+    } catch (error) {
+      if (stagedVaultRef) {
+        await ctx
+          .runAction(internal.features.vault.vault.deleteSecret, {
+            vaultRef: stagedVaultRef,
+          })
+          .catch(() => {});
       }
-      throw mutationError;
+      throw error;
     }
+  }
 
-    return { accountId: args.accountId };
-  },
-});
+  let previousVaultValue: string | null = null;
+  let updatedVersionId: string | undefined;
+  if (credentialsChanged) {
+    previousVaultValue = await ctx.runAction(
+      internal.features.vault.vault.readSecret,
+      {
+        vaultRef: account.vaultRef,
+      }
+    );
+    const updated = await ctx.runAction(
+      internal.features.vault.vault.updateSecret,
+      {
+        vaultRef: account.vaultRef,
+        value: serializeAccountVault(args.username!, args.password!),
+      }
+    );
+    updatedVersionId = updated.versionId;
+  }
+
+  try {
+    await ctx.runMutation(internal.features.accounts.mutations._updateFor, {
+      accountId: args.accountId,
+      userId,
+      name: args.name,
+      websiteUrl: args.websiteUrl,
+      description: args.description,
+      environments: args.environments,
+      credentialsChanged,
+      override: args.override,
+    });
+  } catch (mutationError) {
+    // Compensating rollback: restore the prior credentials so a failed
+    // request does not leave the account's vault value mutated. Guard it with
+    // the version we just wrote (version_check): if a concurrent update has
+    // since moved the object forward, the rollback is rejected rather than
+    // clobbering that newer value (lost-update).
+    if (previousVaultValue !== null) {
+      try {
+        await ctx.runAction(internal.features.vault.vault.updateSecret, {
+          vaultRef: account.vaultRef,
+          value: previousVaultValue,
+          versionCheck: updatedVersionId,
+        });
+      } catch {
+        // Best-effort — either a version conflict (a newer write won, keep
+        // it) or a transient failure; surfaced via the original error below.
+      }
+    }
+    throw mutationError;
+  }
+
+  return { accountId: args.accountId };
+}

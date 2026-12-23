@@ -1,11 +1,12 @@
 /**
- * Writes. `publish` is the ONLY function that sets `status: "published"`, and
- * it is a dashboard mutation behind a real user identity — everything an
- * agent can reach produces a draft. That gate is what stops a prompt-injected
- * page from reaching another agent. Every write runs `scanDocBody` first.
+ * Writes. `publishCore` is the ONLY function that sets `status: "published"`.
+ * It needs the publish capability, and over MCP the caller may publish only a
+ * page they wrote (api/oauthManage.ts), so an agent never publishes text its
+ * person has not had in front of them. Every write runs `scanDocBody` first.
  */
 import { v, ConvexError } from "convex/values";
-import { mutation } from "../../_generated/server";
+import { mutation, type MutationCtx } from "../../_generated/server";
+import type { Id } from "../../_generated/dataModel";
 import { requireAuthedUser } from "../../lib/identity";
 import { createAuditLog } from "../../lib/audit";
 import { createBody, setContentStatus, writeBody } from "./content";
@@ -210,164 +211,188 @@ export const update = mutation({
  */
 export const publish = mutation({
   args: { docId: v.id("docs") },
-  handler: async (ctx, args) => {
-    const actor = await requireAuthedUser(ctx);
-    const doc = await ctx.db.get(args.docId);
-    if (!doc || doc.deletedAt !== undefined) {
-      throw new ConvexError("Document not found");
-    }
-    const access = await requireDocAccess(ctx, actor._id, doc.projectId);
-    await requireDocsFeature(ctx, access.project.organizationId);
-    if (!canPublishDoc(access)) {
-      throw new ConvexError("Your role cannot publish documentation pages");
-    }
-    if (doc.status === "published") return { slug: doc.slug };
-
-    const now = Date.now();
-    await ctx.db.patch(doc._id, {
-      status: "published",
-      publishedAt: now,
-      publishedBy: actor._id,
-      updatedAt: now,
-    });
-    // Search index filters on this; a stale value hides published pages or
-    // exposes drafts.
-    await setContentStatus(ctx, doc._id, "published");
-
-    await createAuditLog(ctx, {
-      organizationId: access.project.organizationId,
-      projectId: doc.projectId,
-      userId: actor._id,
-      action: "doc.published",
-      details: { title: doc.title, slug: doc.slug, module: doc.module },
-    });
-
-    return { slug: doc.slug };
-  },
+  handler: async (ctx, args) =>
+    publishCore(ctx, (await requireAuthedUser(ctx))._id, args),
 });
+
+export async function publishCore(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  args: { docId: Id<"docs"> }
+) {
+  const doc = await ctx.db.get(args.docId);
+  if (!doc || doc.deletedAt !== undefined) {
+    throw new ConvexError("Document not found");
+  }
+  const access = await requireDocAccess(ctx, userId, doc.projectId);
+  await requireDocsFeature(ctx, access.project.organizationId);
+  if (!canPublishDoc(access)) {
+    throw new ConvexError("Your role cannot publish documentation pages");
+  }
+  if (doc.status === "published") return { slug: doc.slug };
+
+  const now = Date.now();
+  await ctx.db.patch(doc._id, {
+    status: "published",
+    publishedAt: now,
+    publishedBy: userId,
+    updatedAt: now,
+  });
+  // Search index filters on this; a stale value hides published pages or
+  // exposes drafts.
+  await setContentStatus(ctx, doc._id, "published");
+
+  await createAuditLog(ctx, {
+    organizationId: access.project.organizationId,
+    projectId: doc.projectId,
+    userId: userId,
+    action: "doc.published",
+    details: { title: doc.title, slug: doc.slug, module: doc.module },
+  });
+
+  return { slug: doc.slug };
+}
 
 /** Return a published page to draft without editing it. */
 export const unpublish = mutation({
   args: { docId: v.id("docs") },
-  handler: async (ctx, args) => {
-    const actor = await requireAuthedUser(ctx);
-    const doc = await ctx.db.get(args.docId);
-    if (!doc || doc.deletedAt !== undefined) {
-      throw new ConvexError("Document not found");
-    }
-    const access = await requireDocAccess(ctx, actor._id, doc.projectId);
-    await requireDocsFeature(ctx, access.project.organizationId);
-    if (!canPublishDoc(access)) {
-      throw new ConvexError("Your role cannot change a page's published state");
-    }
-    if (doc.status === "draft") return { slug: doc.slug };
-
-    const now = Date.now();
-    await ctx.db.patch(doc._id, {
-      status: "draft",
-      publishedAt: undefined,
-      publishedBy: undefined,
-      updatedAt: now,
-    });
-    await setContentStatus(ctx, doc._id, "draft");
-
-    // Returning a page to draft has to take its shares with it. The gate
-    // chain would refuse them anyway, but a revoked row stops advertising
-    // itself as live access in the sender's list and the recipient's inbox.
-    const revoked = await revokeSharesForDoc(ctx, doc._id, actor._id, now);
-
-    await createAuditLog(ctx, {
-      organizationId: access.project.organizationId,
-      projectId: doc.projectId,
-      userId: actor._id,
-      action: "doc.updated",
-      details: {
-        title: doc.title,
-        slug: doc.slug,
-        returnedToDraft: true,
-        sharesRevoked: revoked,
-      },
-    });
-
-    return { slug: doc.slug };
-  },
+  handler: async (ctx, args) =>
+    unpublishCore(ctx, (await requireAuthedUser(ctx))._id, args),
 });
+
+export async function unpublishCore(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  args: { docId: Id<"docs"> }
+) {
+  const doc = await ctx.db.get(args.docId);
+  if (!doc || doc.deletedAt !== undefined) {
+    throw new ConvexError("Document not found");
+  }
+  const access = await requireDocAccess(ctx, userId, doc.projectId);
+  await requireDocsFeature(ctx, access.project.organizationId);
+  if (!canPublishDoc(access)) {
+    throw new ConvexError("Your role cannot change a page's published state");
+  }
+  if (doc.status === "draft") return { slug: doc.slug };
+
+  const now = Date.now();
+  await ctx.db.patch(doc._id, {
+    status: "draft",
+    publishedAt: undefined,
+    publishedBy: undefined,
+    updatedAt: now,
+  });
+  await setContentStatus(ctx, doc._id, "draft");
+
+  // Returning a page to draft has to take its shares with it. The gate
+  // chain would refuse them anyway, but a revoked row stops advertising
+  // itself as live access in the sender's list and the recipient's inbox.
+  const revoked = await revokeSharesForDoc(ctx, doc._id, userId, now);
+
+  await createAuditLog(ctx, {
+    organizationId: access.project.organizationId,
+    projectId: doc.projectId,
+    userId: userId,
+    action: "doc.updated",
+    details: {
+      title: doc.title,
+      slug: doc.slug,
+      returnedToDraft: true,
+      sharesRevoked: revoked,
+    },
+  });
+
+  return { slug: doc.slug };
+}
 
 /** Soft delete — recoverable from the project Trash until the purge cron. */
 export const remove = mutation({
   args: { docId: v.id("docs") },
-  handler: async (ctx, args) => {
-    const actor = await requireAuthedUser(ctx);
-    const doc = await ctx.db.get(args.docId);
-    if (!doc || doc.deletedAt !== undefined) {
-      throw new ConvexError("Document not found");
-    }
-    const access = await requireDocAccess(ctx, actor._id, doc.projectId);
-    await requireDocsFeature(ctx, access.project.organizationId);
-    if (!canDeleteDoc(doc, actor._id, access)) {
-      throw new ConvexError("Your role cannot delete documentation pages");
-    }
-
-    const now = Date.now();
-    await ctx.db.patch(doc._id, {
-      deletedAt: now,
-      updatedAt: now,
-    });
-
-    // Same reason as unpublish: a trashed page must not leave live-looking
-    // grants behind, on either audience.
-    const revoked = await revokeSharesForDoc(ctx, doc._id, actor._id, now);
-
-    await createAuditLog(ctx, {
-      organizationId: access.project.organizationId,
-      projectId: doc.projectId,
-      userId: actor._id,
-      action: "doc.deleted",
-      details: { title: doc.title, slug: doc.slug, sharesRevoked: revoked },
-    });
-
-    return { ok: true };
-  },
+  handler: async (ctx, args) =>
+    removeCore(ctx, (await requireAuthedUser(ctx))._id, args),
 });
+
+export async function removeCore(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  args: { docId: Id<"docs"> }
+) {
+  const doc = await ctx.db.get(args.docId);
+  if (!doc || doc.deletedAt !== undefined) {
+    throw new ConvexError("Document not found");
+  }
+  const access = await requireDocAccess(ctx, userId, doc.projectId);
+  await requireDocsFeature(ctx, access.project.organizationId);
+  if (!canDeleteDoc(doc, userId, access)) {
+    throw new ConvexError("Your role cannot delete documentation pages");
+  }
+
+  const now = Date.now();
+  await ctx.db.patch(doc._id, {
+    deletedAt: now,
+    updatedAt: now,
+  });
+
+  // Same reason as unpublish: a trashed page must not leave live-looking
+  // grants behind, on either audience.
+  const revoked = await revokeSharesForDoc(ctx, doc._id, userId, now);
+
+  await createAuditLog(ctx, {
+    organizationId: access.project.organizationId,
+    projectId: doc.projectId,
+    userId: userId,
+    action: "doc.deleted",
+    details: { title: doc.title, slug: doc.slug, sharesRevoked: revoked },
+  });
+
+  return { ok: true };
+}
 
 /** Restores as a DRAFT — the content has not been reviewed since deletion. */
 export const restore = mutation({
   args: { docId: v.id("docs") },
-  handler: async (ctx, args) => {
-    const actor = await requireAuthedUser(ctx);
-    const doc = await ctx.db.get(args.docId);
-    if (!doc || doc.deletedAt === undefined) {
-      throw new ConvexError("Document not found in trash");
-    }
-    const access = await requireDocAccess(ctx, actor._id, doc.projectId);
-    await requireDocsFeature(ctx, access.project.organizationId);
-    if (!canDeleteDoc(doc, actor._id, access)) {
-      throw new ConvexError("Your role cannot restore documentation pages");
-    }
-    // Restoring re-occupies a slot, so it is bounded like a create.
-    await requireDocCapacity(ctx, access.project, doc.projectId);
-
-    // The slug may have been taken while this row sat in the trash.
-    const slug = await uniqueSlug(ctx, doc.projectId, doc.slug, doc._id);
-
-    await ctx.db.patch(doc._id, {
-      deletedAt: undefined,
-      status: "draft",
-      publishedAt: undefined,
-      publishedBy: undefined,
-      slug,
-      updatedAt: Date.now(),
-    });
-    await setContentStatus(ctx, doc._id, "draft");
-
-    await createAuditLog(ctx, {
-      organizationId: access.project.organizationId,
-      projectId: doc.projectId,
-      userId: actor._id,
-      action: "doc.restored",
-      details: { title: doc.title, slug },
-    });
-
-    return { slug };
-  },
+  handler: async (ctx, args) =>
+    restoreCore(ctx, (await requireAuthedUser(ctx))._id, args),
 });
+
+export async function restoreCore(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  args: { docId: Id<"docs"> }
+) {
+  const doc = await ctx.db.get(args.docId);
+  if (!doc || doc.deletedAt === undefined) {
+    throw new ConvexError("Document not found in trash");
+  }
+  const access = await requireDocAccess(ctx, userId, doc.projectId);
+  await requireDocsFeature(ctx, access.project.organizationId);
+  if (!canDeleteDoc(doc, userId, access)) {
+    throw new ConvexError("Your role cannot restore documentation pages");
+  }
+  // Restoring re-occupies a slot, so it is bounded like a create.
+  await requireDocCapacity(ctx, access.project, doc.projectId);
+
+  // The slug may have been taken while this row sat in the trash.
+  const slug = await uniqueSlug(ctx, doc.projectId, doc.slug, doc._id);
+
+  await ctx.db.patch(doc._id, {
+    deletedAt: undefined,
+    status: "draft",
+    publishedAt: undefined,
+    publishedBy: undefined,
+    slug,
+    updatedAt: Date.now(),
+  });
+  await setContentStatus(ctx, doc._id, "draft");
+
+  await createAuditLog(ctx, {
+    organizationId: access.project.organizationId,
+    projectId: doc.projectId,
+    userId: userId,
+    action: "doc.restored",
+    details: { title: doc.title, slug },
+  });
+
+  return { slug };
+}

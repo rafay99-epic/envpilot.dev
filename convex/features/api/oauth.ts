@@ -623,7 +623,7 @@ export const getDoc = action({
   },
 });
 
-async function requireAgentVisibleProject(
+export async function requireAgentVisibleProject(
   ctx: QueryCtx,
   userId: Id<"users">,
   doc: Doc<"docs"> | null

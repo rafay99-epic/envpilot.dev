@@ -341,57 +341,65 @@ export const getDeleted = query({
       expiresAt: v.number(),
     })
   ),
-  handler: async (ctx, args) => {
-    const user = await requireAuthedUser(ctx);
-
-    const project = await ctx.db.get(args.projectId);
-    if (!project || project.deletedAt) {
-      return [];
-    }
-
-    // Only roles that can delete/restore see trashed files — but RETURN empty
-    // rather than throw. The trash page renders variables, accounts, and files
-    // together and gates its loading state on all three queries resolving; a
-    // throwing query here leaves the whole page stuck on its spinner for
-    // anyone without this capability, instead of just hiding one section.
-    // Mirrors accounts.getDeleted exactly.
-    try {
-      await authorizeFileAccess(ctx, {
-        userId: user._id,
-        projectId: args.projectId,
-        action: "project:delete_file",
-        preloadedProject: project,
-      });
-    } catch {
-      return [];
-    }
-
-    const retentionMs = PURGE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
-    const cutoff = Date.now() - retentionMs;
-
-    const rows = await ctx.db
-      .query("projectFiles")
-      .withIndex("by_project_deleted", (q) =>
-        q.eq("projectId", args.projectId).gt("deletedAt", cutoff)
-      )
-      .collect();
-
-    return rows
-      .filter(
-        (f): f is Doc<"projectFiles"> & { deletedAt: number } =>
-          f.deletedAt !== undefined
-      )
-      .map((f) => ({
-        _id: f._id,
-        name: f.name,
-        path: f.path,
-        size: f.size,
-        environments: f.environments,
-        deletedAt: f.deletedAt,
-        expiresAt: f.deletedAt + retentionMs,
-      }));
-  },
+  handler: async (ctx, args) =>
+    deletedFilesFor(ctx, (await requireAuthedUser(ctx))._id, args),
 });
+
+/** One project's trashed files this person may restore. */
+export async function deletedFilesFor(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  args: { projectId: Id<"projects"> }
+) {
+  const project = await ctx.db.get(args.projectId);
+  if (!project || project.deletedAt) {
+    return [];
+  }
+
+  // Only roles that can delete/restore see trashed files — but RETURN empty
+  // rather than throw. The trash page renders variables, accounts, and files
+  // together and gates its loading state on all three queries resolving; a
+  // throwing query here leaves the whole page stuck on its spinner for
+  // anyone without this capability, instead of just hiding one section.
+  // Mirrors accounts.getDeleted exactly.
+  let environmentScope: string[] | undefined;
+  try {
+    ({ environmentScope } = await authorizeFileAccess(ctx, {
+      userId: userId,
+      projectId: args.projectId,
+      action: "project:delete_file",
+      preloadedProject: project,
+    }));
+  } catch {
+    return [];
+  }
+
+  const retentionMs = PURGE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const cutoff = Date.now() - retentionMs;
+
+  const rows = await ctx.db
+    .query("projectFiles")
+    .withIndex("by_project_deleted", (q) =>
+      q.eq("projectId", args.projectId).gt("deletedAt", cutoff)
+    )
+    .collect();
+
+  return rows
+    .filter(
+      (f): f is Doc<"projectFiles"> & { deletedAt: number } =>
+        f.deletedAt !== undefined &&
+        isEnvironmentScopeAllowed(environmentScope, f.environments)
+    )
+    .map((f) => ({
+      _id: f._id,
+      name: f.name,
+      path: f.path,
+      size: f.size,
+      environments: f.environments,
+      deletedAt: f.deletedAt,
+      expiresAt: f.deletedAt + retentionMs,
+    }));
+}
 
 /** Active grants on a file, for the permission drawer. */
 export const listPermissions = query({

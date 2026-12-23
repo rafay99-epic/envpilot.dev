@@ -50,11 +50,11 @@ The core rule for machine credentials is simple: **a machine credential never wr
 
 GitHub Action keys are the strict case: they read a single project's variables, plus its [secret files](/action/secret-files) if the key was explicitly given the `files` resource.
 
-The MCP server signs an agent in as a person, so it reads what that person's role allows and writes nothing but documentation drafts, which a person publishes. Agents used to file variable requests with an API key; that path was removed when MCP moved to sign-in. See [Agent requests](/mcp/agent-requests).
+The MCP server signs an agent in as a person, so it sees the tools that person's role can use and nothing else. Writes into a protected environment wait for a second person, and deleting only moves things to the trash. Agents used to file variable requests with an API key; that path was removed when MCP moved to sign-in. See [Agent requests](/mcp/agent-requests).
 
 ## Limits of this model
 
-- **No machine credential can write a secret.** There is no endpoint, tool, or flag that changes this.
+- **No API key can write a secret.** There is no endpoint or flag that changes this. An agent on the MCP server is signed in as a person, so it follows that person's role instead.
 - **Scope is immutable** on an API key — widening access means minting a replacement.
 - **Human surfaces need a browser** for the device flow; a headless machine cannot sign in as a person.
 - **Machine surfaces are Pro-gated** (`public_api`, `mcp_server`) and re-checked per request.

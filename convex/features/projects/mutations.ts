@@ -1,4 +1,4 @@
-import { v, ConvexError } from "convex/values";
+import { v, ConvexError, type ObjectType } from "convex/values";
 import { mutation, type MutationCtx } from "../../_generated/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import {
@@ -220,67 +220,75 @@ export const create = mutation({
   },
 });
 
+const projectUpdateArgs = {
+  projectId: v.id("projects"),
+  name: v.optional(v.string()),
+  description: v.optional(v.string()),
+  icon: v.optional(v.string()),
+  color: v.optional(v.string()),
+  vscodeAutoUnsyncOnClose: v.optional(v.boolean()),
+};
+
 export const update = mutation({
-  args: {
-    projectId: v.id("projects"),
-    name: v.optional(v.string()),
-    description: v.optional(v.string()),
-    icon: v.optional(v.string()),
-    color: v.optional(v.string()),
-    vscodeAutoUnsyncOnClose: v.optional(v.boolean()),
-  },
+  args: projectUpdateArgs,
   returns: v.id("projects"),
-  handler: async (ctx, args) => {
-    const actor = await requireAuthedUser(ctx);
-    validateProjectInput(args);
-
-    // Authorization: org admins or project managers can update
-    await assertProjectAction(ctx, actor._id, args.projectId, "project:update");
-
-    const now = Date.now();
-    const { projectId, ...updates } = args;
-
-    const project = await ctx.db.get(projectId);
-    if (!project || project.deletedAt) {
-      throw new ConvexError("Project not found");
-    }
-
-    if (updates.vscodeAutoUnsyncOnClose !== undefined) {
-      const gate = await checkBooleanFeature(
-        ctx.db,
-        project.organizationId,
-        "vscode_unsync_customization"
-      );
-      if (!gate.allowed) {
-        throw new ConvexError(
-          "Customizing VS Code unsync-on-close requires a Pro plan."
-        );
-      }
-    }
-
-    const updateData: Record<string, unknown> = { updatedAt: now };
-    if (updates.name !== undefined) updateData.name = updates.name;
-    if (updates.description !== undefined)
-      updateData.description = updates.description;
-    if (updates.icon !== undefined) updateData.icon = updates.icon;
-    if (updates.color !== undefined) updateData.color = updates.color;
-    if (updates.vscodeAutoUnsyncOnClose !== undefined)
-      updateData.vscodeAutoUnsyncOnClose = updates.vscodeAutoUnsyncOnClose;
-
-    await ctx.db.patch(projectId, updateData);
-
-    await ctx.db.insert("auditLogs", {
-      organizationId: project.organizationId,
-      projectId,
-      userId: actor._id,
-      action: "project.updated",
-      details: JSON.stringify(updates),
-      createdAt: now,
-    });
-
-    return projectId;
-  },
+  handler: async (ctx, args) =>
+    updateProjectCore(ctx, await requireAuthedUser(ctx), args),
 });
+
+export async function updateProjectCore(
+  ctx: MutationCtx,
+  actor: Doc<"users">,
+  args: ObjectType<typeof projectUpdateArgs>
+): Promise<Id<"projects">> {
+  validateProjectInput(args);
+
+  // Authorization: org admins or project managers can update
+  await assertProjectAction(ctx, actor._id, args.projectId, "project:update");
+
+  const now = Date.now();
+  const { projectId, ...updates } = args;
+
+  const project = await ctx.db.get(projectId);
+  if (!project || project.deletedAt) {
+    throw new ConvexError("Project not found");
+  }
+
+  if (updates.vscodeAutoUnsyncOnClose !== undefined) {
+    const gate = await checkBooleanFeature(
+      ctx.db,
+      project.organizationId,
+      "vscode_unsync_customization"
+    );
+    if (!gate.allowed) {
+      throw new ConvexError(
+        "Customizing VS Code unsync-on-close requires a Pro plan."
+      );
+    }
+  }
+
+  const updateData: Record<string, unknown> = { updatedAt: now };
+  if (updates.name !== undefined) updateData.name = updates.name;
+  if (updates.description !== undefined)
+    updateData.description = updates.description;
+  if (updates.icon !== undefined) updateData.icon = updates.icon;
+  if (updates.color !== undefined) updateData.color = updates.color;
+  if (updates.vscodeAutoUnsyncOnClose !== undefined)
+    updateData.vscodeAutoUnsyncOnClose = updates.vscodeAutoUnsyncOnClose;
+
+  await ctx.db.patch(projectId, updateData);
+
+  await ctx.db.insert("auditLogs", {
+    organizationId: project.organizationId,
+    projectId,
+    userId: actor._id,
+    action: "project.updated",
+    details: JSON.stringify(updates),
+    createdAt: now,
+  });
+
+  return projectId;
+}
 
 /**
  * Set or clear a member's override of the project's unsync-on-close default.

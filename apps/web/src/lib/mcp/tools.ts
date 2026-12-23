@@ -1,24 +1,21 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { Id } from "@convex/_generated/dataModel";
-import { sanitizeConvexError } from "@/lib/error-messages";
-import { createLogger } from "@/lib/logger";
-import { mcpBackend, type McpBackend } from "./backend";
-
-type ToolResult = {
-  content: [{ type: "text"; text: string }];
-  structuredContent?: Record<string, unknown>;
-  isError?: true;
-};
-
-const log = createLogger("mcp");
-
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "https://www.envpilot.dev";
-
-const environmentEnum = z
-  .enum(["development", "staging", "production"])
-  .describe("Exact environment name: development | staging | production");
+import { registerManageTools } from "./manage-tools";
+import {
+  docReviewUrl,
+  environmentEnum,
+  environmentsInput,
+  organizationInput,
+  projectInput,
+  requestsUrl,
+  run,
+  structured,
+  textOnly,
+  writeAnnotations,
+  writeResult,
+  writeResultShape,
+} from "./tool-kit";
 
 const variableShape = {
   key: z.string(),
@@ -46,13 +43,6 @@ const draftResultShape = {
   reviewUrl: z.string(),
 };
 
-const organizationInput = z
-  .string()
-  .optional()
-  .describe(
-    "Organization slug, for accounts that belong to more than one organization."
-  );
-
 const clientRefInput = z
   .string()
   .max(200)
@@ -61,93 +51,23 @@ const clientRefInput = z
     "Idempotency key chosen by the caller. A repeat call with the same value returns the first result instead of creating a duplicate."
   );
 
-function structured<T extends Record<string, unknown>>(data: T): ToolResult {
-  return {
-    content: [{ type: "text", text: JSON.stringify(data) }],
-    structuredContent: data,
-  };
-}
-
-function textOnly(data: unknown): ToolResult {
-  return { content: [{ type: "text", text: JSON.stringify(data) }] };
-}
-
-function toolError(err: unknown): ToolResult {
-  const message =
-    err instanceof Error ? sanitizeConvexError(err) : "Request failed";
-  return { isError: true, content: [{ type: "text", text: message }] };
-}
-
-function docReviewUrl(projectSlug: string, docSlug: string): string {
-  return `${APP_URL}/dashboard/projects/${encodeURIComponent(projectSlug)}/docs/${encodeURIComponent(docSlug)}`;
-}
-
-function requestsUrl(projectSlug: string): string {
-  return `${APP_URL}/dashboard/projects/${encodeURIComponent(projectSlug)}/requests`;
-}
-
-const environmentsInput = z
-  .array(environmentEnum)
-  .min(1)
-  .describe("Environments this applies to, e.g. ['development']");
-
-// Writes into a protected environment are never applied directly over MCP:
-// they become a change request a second person approves.
-const writeResultShape = {
-  status: z.enum(["created", "updated", "proposed"]),
-  requestId: z.string().optional(),
-  protectedEnvironments: z.array(z.string()).optional(),
-  reviewUrl: z
-    .string()
-    .optional()
-    .describe("Where a person approves a proposed change"),
-};
-
-type ConvexWriteResult =
-  | { status: "created" | "updated" }
-  | {
-      status: "proposed";
-      requestId: string;
-      protectedEnvironments: string[];
-    };
-
-function writeResult(projectSlug: string, result: ConvexWriteResult) {
-  return result.status === "proposed"
-    ? { ...result, reviewUrl: requestsUrl(projectSlug) }
-    : { status: result.status };
-}
-
-// Connector review rules: anything not read-only is marked destructive.
-const writeAnnotations = {
-  readOnlyHint: false,
-  destructiveHint: true,
-  idempotentHint: false,
-} as const;
-
-export function registerMcpTools(server: McpServer): void {
-  const run = async (
-    tool: string,
-    authInfo: AuthInfo | undefined,
-    fn: (backend: McpBackend) => Promise<ToolResult>
-  ): Promise<ToolResult> => {
-    const started = performance.now();
-    let result: ToolResult;
-    try {
-      if (!authInfo) throw new Error("Missing or invalid credentials.");
-      result = await fn(mcpBackend(authInfo.token));
-    } catch (err) {
-      result = toolError(err);
-    }
-    log.info("tool_call", {
-      tool,
-      duration_ms: Math.round(performance.now() - started),
-      result_chars: result.content[0].text.length,
-      is_error: result.isError === true,
-    });
-    return result;
+/**
+ * Registers the MCP tools. `visible` limits them to the ones a role can use
+ * (tool-access.ts); without it every tool is registered.
+ */
+export function registerMcpTools(
+  server: McpServer,
+  visible?: ReadonlySet<string>
+): void {
+  const registerTool: McpServer["registerTool"] = (name, config, callback) => {
+    const tool = server.registerTool(name, config, callback);
+    if (visible && !visible.has(name)) tool.disable();
+    return tool;
   };
 
-  server.registerTool(
+  registerManageTools(registerTool);
+
+  registerTool(
     "envpilot_list_projects",
     {
       title: "List Projects",
@@ -171,7 +91,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_create_project",
     {
       title: "Create Project",
@@ -205,7 +125,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_get_variables",
     {
       title: "Get Variables",
@@ -213,7 +133,7 @@ export function registerMcpTools(server: McpServer): void {
         "Returns environment variables for one project and environment, plus inaccessibleKeys: variables that match the filters but this connection has no grant to read. A non-empty inaccessibleKeys means the result is incomplete, so a .env written from it would be missing those keys. Filters by exact keys or a key prefix. With metadata_only, returns keys and metadata without decrypting values, and environment becomes optional. Value reads are recorded in the audit log.",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
         environment: environmentEnum
           .optional()
           .describe(
@@ -253,7 +173,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_get_variable",
     {
       title: "Get Variable",
@@ -261,7 +181,7 @@ export function registerMcpTools(server: McpServer): void {
         "Returns one environment variable by exact key in a project and environment, or variable: null when the key is not visible to this connection. The read is recorded in the audit log.",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
         environment: environmentEnum,
         key: z.string().describe("Exact variable key"),
       },
@@ -280,7 +200,7 @@ export function registerMcpTools(server: McpServer): void {
       })
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_search",
     {
       title: "Search Envpilot",
@@ -320,7 +240,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_search_docs",
     {
       title: "Search Project Documentation",
@@ -328,7 +248,7 @@ export function registerMcpTools(server: McpServer): void {
         "Searches a project's published documentation by title, body text and module name. Returns page metadata without bodies. Whole-word match with the last term prefix-matched. Drafts are never returned.",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
         query: z
           .string()
           .optional()
@@ -356,7 +276,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_list_doc_drafts",
     {
       title: "List My Documentation Drafts",
@@ -364,7 +284,7 @@ export function registerMcpTools(server: McpServer): void {
         "Lists the unpublished drafts you wrote in a project, newest first (at most 100). Read one with envpilot_get_doc and edit it with envpilot_update_doc_draft. Drafts by other people are never listed.",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
       },
       outputSchema: { drafts: z.array(z.object(docSummaryShape)) },
       annotations: { readOnlyHint: true },
@@ -380,7 +300,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_get_doc",
     {
       title: "Get a Documentation Page",
@@ -420,7 +340,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_create_doc",
     {
       title: "Propose a Documentation Page",
@@ -428,7 +348,7 @@ export function registerMcpTools(server: McpServer): void {
         "Creates a DRAFT documentation page in a project. A person reviews and publishes drafts in the Envpilot dashboard; until then the page is invisible to the team and to other agents. Pages that contain credential material or instructions aimed at AI tools are rejected. For long pages, create with the first part and add the rest with envpilot_update_doc_draft. Returns the draft id and its review URL.",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
         module: z
           .string()
           .describe("Sidebar grouping, e.g. 'E-Commerce Platform'"),
@@ -475,7 +395,7 @@ export function registerMcpTools(server: McpServer): void {
       })
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_update_doc_draft",
     {
       title: "Edit a Documentation Draft",
@@ -519,7 +439,7 @@ export function registerMcpTools(server: McpServer): void {
       })
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_create_variable",
     {
       title: "Create Variable",
@@ -527,7 +447,7 @@ export function registerMcpTools(server: McpServer): void {
         "Creates an environment variable with a value in one or more environments. The same key may exist in other environments as a separate variable, but never twice in one environment. Your role and environment scope apply, exactly as in the dashboard. A protected environment is never written directly: the call files a change request (status=proposed) that a second person approves in the dashboard.",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
         key: z
           .string()
           .describe(
@@ -563,19 +483,25 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_update_variable",
     {
       title: "Update Variable",
       description:
-        "Changes the value and/or description of the variable that holds a key in one environment. If that variable also covers other environments, they change too; the response lists them. Requires write access to the variable. A protected environment is never written directly: the call files a change request (status=proposed).",
+        "Changes the variable that holds a key in one environment: its value, description, sensitivity, or which environments it covers. If that variable also covers other environments, they change too; the response lists them. Requires write access to the variable. A protected environment is never written directly: the call files a change request (status=proposed).",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
         environment: environmentEnum,
         key: z.string().describe("Exact variable key"),
         value: z.string().optional().describe("New secret value"),
         description: z.string().optional().describe("New description"),
+        sensitive: z.boolean().optional().describe("Mask it in the dashboard"),
+        new_environments: environmentsInput
+          .optional()
+          .describe(
+            "The full set of environments it covers afterwards. Omit to leave it unchanged."
+          ),
       },
       outputSchema: {
         ...writeResultShape,
@@ -594,6 +520,8 @@ export function registerMcpTools(server: McpServer): void {
           key: args.key,
           value: args.value,
           description: args.description,
+          isSensitive: args.sensitive,
+          environments: args.new_environments,
         });
         return structured({
           ...writeResult(args.project, updated.result),
@@ -602,7 +530,7 @@ export function registerMcpTools(server: McpServer): void {
       })
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_list_files",
     {
       title: "List Secret Files",
@@ -610,7 +538,7 @@ export function registerMcpTools(server: McpServer): void {
         "Lists a project's secret files (certificates, keys, service-account JSON and similar) with path, size, sha256, environments and your access. Never returns contents.",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
         environment: environmentEnum
           .optional()
           .describe("Only files in this environment"),
@@ -644,7 +572,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_get_file",
     {
       title: "Get Secret File",
@@ -652,7 +580,7 @@ export function registerMcpTools(server: McpServer): void {
         "Returns one secret file's contents by path. Text comes back as utf8; binary content as base64 (see encoding). Pass environment when the same path is stored for several environments. The read is recorded in the audit log.",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
         path: z
           .string()
           .describe(
@@ -683,7 +611,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_upload_file",
     {
       title: "Upload Secret File",
@@ -691,7 +619,7 @@ export function registerMcpTools(server: McpServer): void {
         "Stores a secret file (certificate, private key, service-account JSON and similar) at a path in one or more environments. Contents are encrypted before they are stored. Env files (.env, .env.*) are refused: store their values as variables. With replace=true, replaces the contents of the file already at that path. A protected environment is never written directly: the call files a change request (status=proposed).",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
         path: z
           .string()
           .describe("Path relative to the project root, e.g. certs/ca.pem"),
@@ -747,7 +675,7 @@ export function registerMcpTools(server: McpServer): void {
       })
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_list_accounts",
     {
       title: "List Shared Accounts",
@@ -755,7 +683,7 @@ export function registerMcpTools(server: McpServer): void {
         "Lists a project's shared accounts (logins for third-party services) with name, website, environments and your access. Never returns credentials; use envpilot_get_account for those.",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
       },
       outputSchema: {
         accounts: z.array(
@@ -784,7 +712,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_get_account",
     {
       title: "Get Shared Account",
@@ -792,7 +720,7 @@ export function registerMcpTools(server: McpServer): void {
         "Returns the username and password of one shared account by exact name. The read is recorded in the audit log.",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
         name: z.string().describe("Exact account name"),
       },
       outputSchema: {
@@ -816,7 +744,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_create_account",
     {
       title: "Create Shared Account",
@@ -824,7 +752,7 @@ export function registerMcpTools(server: McpServer): void {
         "Stores a shared account (a login for a third-party service) in one or more environments. Credentials are encrypted before they are stored. A protected environment is never written directly: the call files a change request (status=proposed).",
       inputSchema: {
         organization: organizationInput,
-        project: z.string().describe("Project slug"),
+        project: projectInput,
         name: z
           .string()
           .min(1)
@@ -861,7 +789,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_list_requests",
     {
       title: "List My Change Requests",
@@ -910,7 +838,7 @@ export function registerMcpTools(server: McpServer): void {
       )
   );
 
-  server.registerTool(
+  registerTool(
     "envpilot_list_organizations",
     {
       title: "List Organizations",

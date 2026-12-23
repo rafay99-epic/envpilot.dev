@@ -40,7 +40,34 @@ type VariableEdit = {
   key: string;
   value?: string;
   description?: string;
+  isSensitive?: boolean;
+  environments?: string[];
 };
+type VariableEntry = {
+  key: string;
+  value: string;
+  description?: string;
+  isSensitive?: boolean;
+};
+type FileEdit = {
+  path: string;
+  environment?: string;
+  newPath?: string;
+  name?: string;
+  mode?: string;
+  description?: string;
+  environments?: string[];
+};
+type AccountEdit = {
+  name: string;
+  newName?: string;
+  username?: string;
+  password?: string;
+  websiteUrl?: string;
+  description?: string;
+  environments?: string[];
+};
+export type TrashType = "variable" | "file" | "account" | "doc";
 type NewFile = {
   path: string;
   content: string;
@@ -178,6 +205,89 @@ export function mcpBackend(token: string) {
         token,
         ...args,
       }),
+
+    setVariables: (
+      args: OrgProject & { environment: string; variables: VariableEntry[] }
+    ) =>
+      convex.action(api.features.api.oauthManage.setVariables, {
+        token,
+        ...args,
+      }),
+
+    deleteVariables: (
+      args: OrgProject & {
+        environment: string;
+        keys: string[];
+        allEnvironments?: boolean;
+      }
+    ) =>
+      convex.action(api.features.api.oauthManage.deleteVariables, {
+        token,
+        ...args,
+      }),
+
+    updateFile: (args: OrgProject & FileEdit) =>
+      convex.action(api.features.api.oauthManage.updateFile, {
+        token,
+        ...args,
+      }),
+
+    deleteFile: (
+      args: OrgProject & {
+        path: string;
+        environment?: string;
+        allEnvironments?: boolean;
+      }
+    ) =>
+      convex.action(api.features.api.oauthManage.deleteFile, {
+        token,
+        ...args,
+      }),
+
+    updateAccount: (args: OrgProject & AccountEdit) =>
+      convex.action(api.features.api.oauthManage.updateAccount, {
+        token,
+        ...args,
+      }),
+
+    deleteAccount: (args: OrgProject & { name: string }) =>
+      convex.action(api.features.api.oauthManage.deleteAccount, {
+        token,
+        ...args,
+      }),
+
+    changeDocState: (args: {
+      docId: Id<"docs">;
+      action: "publish" | "unpublish" | "delete";
+    }) =>
+      convex.action(api.features.api.oauthManage.changeDocState, {
+        token,
+        ...args,
+      }),
+
+    updateProject: (
+      args: OrgProject & { name?: string; description?: string }
+    ) =>
+      convex.action(api.features.api.oauthManage.updateProject, {
+        token,
+        ...args,
+      }),
+
+    listTrash: (args: OrgProject) =>
+      convex.action(api.features.api.oauthManage.listTrash, { token, ...args }),
+
+    restore: (args: OrgProject & { type: TrashType; id: string }) =>
+      convex.action(api.features.api.oauthManage.restore, { token, ...args }),
+
+    cancelRequest: (args: { requestId: string }) =>
+      convex.action(api.features.api.oauthManage.cancelRequest, {
+        token,
+        ...args,
+      }),
+
+    /** Capabilities this person holds; tool-access.ts turns them into tools. */
+    toolAccess: () =>
+      convex.action(api.features.api.oauthManage.toolAccess, { token }),
 
     listOrganizations: () =>
       convex.action(api.features.api.oauthResources.listOrganizations, {

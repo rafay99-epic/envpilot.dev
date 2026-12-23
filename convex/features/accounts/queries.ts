@@ -256,42 +256,54 @@ export const getDeleted = query({
   },
   handler: async (ctx, args) => {
     const caller = await getAuthedUser(ctx);
-    if (!caller) return [];
+    return caller ? deletedAccountsFor(ctx, caller._id, args) : [];
+  },
+});
 
-    const project = await ctx.db.get(args.projectId);
-    if (!project || project.deletedAt) {
-      return [];
-    }
+/** One project's trashed accounts this person may restore, newest first. */
+export async function deletedAccountsFor(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  args: { projectId: Id<"projects"> }
+) {
+  const project = await ctx.db.get(args.projectId);
+  if (!project || project.deletedAt) {
+    return [];
+  }
 
-    try {
-      await authorizeAccountAccess(ctx, {
-        userId: caller._id,
-        projectId: args.projectId,
-        action: "project:delete_account",
-        preloadedProject: project,
-      });
-    } catch {
-      return [];
-    }
+  let environmentScope: string[] | undefined;
+  try {
+    ({ environmentScope } = await authorizeAccountAccess(ctx, {
+      userId: userId,
+      projectId: args.projectId,
+      action: "project:delete_account",
+      preloadedProject: project,
+    }));
+  } catch {
+    return [];
+  }
 
-    const cutoff = Date.now() - PURGE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const cutoff = Date.now() - PURGE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
-    // by_project_deleted reads exactly this project's soft-deleted rows in
-    // the restore window — see variables.getDeleted for the ordering note.
-    // desc: newest deletions first so the 100-row cap drops the oldest.
-    const deletedAccounts = await ctx.db
-      .query("projectAccounts")
-      .withIndex("by_project_deleted", (q) =>
-        q.eq("projectId", args.projectId).gte("deletedAt", cutoff)
-      )
-      .order("desc")
-      .take(100);
+  // by_project_deleted reads exactly this project's soft-deleted rows in
+  // the restore window — see variables.getDeleted for the ordering note.
+  // desc: newest deletions first so the 100-row cap drops the oldest.
+  const deletedAccounts = await ctx.db
+    .query("projectAccounts")
+    .withIndex("by_project_deleted", (q) =>
+      q.eq("projectId", args.projectId).gte("deletedAt", cutoff)
+    )
+    .order("desc")
+    .take(100);
 
-    return deletedAccounts.map((account) => ({
+  return deletedAccounts
+    .filter((account) =>
+      isEnvironmentScopeAllowed(environmentScope, account.environments)
+    )
+    .map((account) => ({
       _id: account._id,
       name: account.name,
       environments: account.environments,
       deletedAt: account.deletedAt as number,
     }));
-  },
-});
+}

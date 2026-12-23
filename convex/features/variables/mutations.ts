@@ -1,4 +1,4 @@
-import { v, ConvexError } from "convex/values";
+import { v, ConvexError, type Infer } from "convex/values";
 import {
   mutation,
   internalMutation,
@@ -427,6 +427,14 @@ export const reserveBatchCreate = internalMutation({
   },
 });
 
+export const batchVariableValidator = v.object({
+  key: v.string(),
+  vaultRef: v.string(),
+  description: v.optional(v.string()),
+  environments: v.array(v.string()),
+  isSensitive: v.optional(v.boolean()),
+});
+
 /**
  * Persist a whole batch of already-encrypted variables in ONE transaction.
  *
@@ -442,87 +450,88 @@ export const createMany = internalMutation({
   args: {
     projectId: v.id("projects"),
     createdBy: v.id("users"),
-    variables: v.array(
-      v.object({
-        key: v.string(),
-        vaultRef: v.string(),
-        description: v.optional(v.string()),
-        environments: v.array(v.string()),
-        isSensitive: v.optional(v.boolean()),
-      })
-    ),
+    variables: v.array(batchVariableValidator),
   },
   returns: v.array(v.id("environmentVariables")),
-  handler: async (ctx, args) => {
-    if (args.variables.length === 0) return [];
-    if (args.variables.length > MAX_BATCH_VARIABLES) {
-      throw new ConvexError(
-        `A single batch may contain at most ${MAX_BATCH_VARIABLES} variables.`
-      );
-    }
-
-    const project = await ctx.db.get(args.projectId);
-    // Shared variables are created one at a time through features/shared,
-    // which checks every project they reach.
-    if (!project || project.deletedAt || isWorkspace(project)) {
-      throw new ConvexError("Project not found");
-    }
-
-    // Resolve authorization and the tier context ONCE for the whole batch.
-    const auth = await authorizeVariableAccess(ctx, {
-      userId: args.createdBy,
-      projectId: args.projectId,
-      action: "project:create_variable",
-      preloadedProject: project,
-    });
-    const gate = await resolveOrgGateContext(ctx.db, project.organizationId);
-
-    // Admit or refuse the whole batch against the per-project tier limit.
-    // Checking per row would admit rows until the limit bound and then throw
-    // mid-loop, which is the same partial-apply failure this path exists to
-    // remove.
-    const varCheck = await checkCountedLimit(
-      ctx.db,
-      project.organizationId,
-      "max_variables_per_project",
-      (limit) => countActiveVariables(ctx.db, args.projectId, limit),
-      gate,
-      args.variables.length
-    );
-    if (!varCheck.allowed) {
-      throw new ConvexError(varCheck.reason!);
-    }
-
-    // In-batch clashes first, for a message that names the offending key.
-    // createCore re-checks each row against the database as it goes, which
-    // also catches rows inserted earlier in this very loop — that is the
-    // race-safe backstop, this is the good error.
-    const internalClashes = findBatchInternalConflicts(args.variables);
-    if (internalClashes.length > 0) {
-      const first = internalClashes[0]!;
-      throw new ConvexError(
-        `This batch defines "${first.key}" more than once for environment(s): ${first.clashes.join(", ")}. The same key is allowed only across non-overlapping environments.`
-      );
-    }
-
-    const batch: BatchCreateContext = { project, auth, gate };
-    const created: Id<"environmentVariables">[] = [];
-    for (const variable of args.variables) {
-      created.push(
-        await createCore(
-          ctx,
-          {
-            ...variable,
-            projectId: args.projectId,
-            createdBy: args.createdBy,
-          },
-          batch
-        )
-      );
-    }
-    return created;
-  },
+  handler: async (ctx, args) => createManyCore(ctx, args),
 });
+
+export async function createManyCore(
+  ctx: MutationCtx,
+  args: {
+    projectId: Id<"projects">;
+    createdBy: Id<"users">;
+    variables: Infer<typeof batchVariableValidator>[];
+  }
+): Promise<Id<"environmentVariables">[]> {
+  if (args.variables.length === 0) return [];
+  if (args.variables.length > MAX_BATCH_VARIABLES) {
+    throw new ConvexError(
+      `A single batch may contain at most ${MAX_BATCH_VARIABLES} variables.`
+    );
+  }
+
+  const project = await ctx.db.get(args.projectId);
+  // Shared variables are created one at a time through features/shared,
+  // which checks every project they reach.
+  if (!project || project.deletedAt || isWorkspace(project)) {
+    throw new ConvexError("Project not found");
+  }
+
+  // Resolve authorization and the tier context ONCE for the whole batch.
+  const auth = await authorizeVariableAccess(ctx, {
+    userId: args.createdBy,
+    projectId: args.projectId,
+    action: "project:create_variable",
+    preloadedProject: project,
+  });
+  const gate = await resolveOrgGateContext(ctx.db, project.organizationId);
+
+  // Admit or refuse the whole batch against the per-project tier limit.
+  // Checking per row would admit rows until the limit bound and then throw
+  // mid-loop, which is the same partial-apply failure this path exists to
+  // remove.
+  const varCheck = await checkCountedLimit(
+    ctx.db,
+    project.organizationId,
+    "max_variables_per_project",
+    (limit) => countActiveVariables(ctx.db, args.projectId, limit),
+    gate,
+    args.variables.length
+  );
+  if (!varCheck.allowed) {
+    throw new ConvexError(varCheck.reason!);
+  }
+
+  // In-batch clashes first, for a message that names the offending key.
+  // createCore re-checks each row against the database as it goes, which
+  // also catches rows inserted earlier in this very loop — that is the
+  // race-safe backstop, this is the good error.
+  const internalClashes = findBatchInternalConflicts(args.variables);
+  if (internalClashes.length > 0) {
+    const first = internalClashes[0]!;
+    throw new ConvexError(
+      `This batch defines "${first.key}" more than once for environment(s): ${first.clashes.join(", ")}. The same key is allowed only across non-overlapping environments.`
+    );
+  }
+
+  const batch: BatchCreateContext = { project, auth, gate };
+  const created: Id<"environmentVariables">[] = [];
+  for (const variable of args.variables) {
+    created.push(
+      await createCore(
+        ctx,
+        {
+          ...variable,
+          projectId: args.projectId,
+          createdBy: args.createdBy,
+        },
+        batch
+      )
+    );
+  }
+  return created;
+}
 
 export async function updateCore(
   ctx: MutationCtx,
@@ -952,13 +961,14 @@ export async function removeCore(
 
   // Authorization: owner, or assigned PM / team lead. A shared row needs
   // the delete right in every project it reaches.
-  await assertRowCapability(
+  const { environmentScope } = await assertRowCapability(
     ctx,
     args.deletedBy,
     project,
     variable.appliesTo,
     "project.variables.delete"
   );
+  assertWithinEnvironmentScope(environmentScope, variable.environments);
 
   const protectedEnvs = await assertProtectedWrite(ctx, {
     project,
@@ -1063,6 +1073,103 @@ export async function removeCore(
  * clobbered by a stale client-side array. Refuses to detach the last
  * environment (use remove — trash — for that).
  */
+export async function detachEnvironmentCore(
+  ctx: MutationCtx,
+  args: {
+    variableId: Id<"environmentVariables">;
+    environment: string;
+    actorId: Id<"users">;
+    override?: boolean;
+  }
+) {
+  const variable = await ctx.db.get(args.variableId);
+  if (!variable || variable.deletedAt !== undefined) {
+    throw new ConvexError("Variable not found");
+  }
+  const project = await ctx.db.get(variable.projectId);
+  if (!project) {
+    throw new ConvexError("Project not found");
+  }
+
+  const { environmentScope } = await assertRowCapability(
+    ctx,
+    args.actorId,
+    project,
+    variable.appliesTo,
+    "project.variables.delete"
+  );
+  assertWithinEnvironmentScope(environmentScope, variable.environments);
+
+  const protectedEnvs = await assertProtectedWrite(ctx, {
+    project,
+    envs: variable.environments,
+    actorId: args.actorId,
+    resourceType: "variable",
+    targetId: args.variableId,
+    override: args.override,
+    reach: [reachOf(variable.appliesTo)],
+  });
+
+  if (!variable.environments.includes(args.environment)) {
+    throw new ConvexError(
+      `${variable.key} is not in ${args.environment} (current: ${variable.environments.join(", ")})`
+    );
+  }
+  if (variable.environments.length === 1) {
+    throw new ConvexError(
+      `${variable.key} exists only in ${args.environment} — delete it instead`
+    );
+  }
+
+  const now = Date.now();
+  const environments = variable.environments.filter(
+    (env) => env !== args.environment
+  );
+  await ctx.db.patch(args.variableId, { environments, updatedAt: now });
+
+  await createAuditLog(ctx, {
+    organizationId: project.organizationId,
+    projectId: variable.projectId,
+    variableId: args.variableId,
+    userId: args.actorId,
+    action: "variable.updated",
+    details: {
+      key: variable.key,
+      removedEnvironment: args.environment,
+      environments,
+    },
+    involvesSensitiveData: variable.isSensitive,
+    resourceType: "variable",
+  });
+
+  if (args.override && protectedEnvs.length > 0) {
+    await createAuditLog(ctx, {
+      organizationId: project.organizationId,
+      projectId: variable.projectId,
+      variableId: args.variableId,
+      userId: args.actorId,
+      action: "change.overridden",
+      resourceType: "variable",
+      details: {
+        key: variable.key,
+        environments: variable.environments,
+        kind: "detach_environment",
+      },
+    });
+  }
+
+  // The variable's environment set moved, so pending proposals against it
+  // no longer describe the resource they were filed for.
+  await cancelPendingForTarget(
+    ctx,
+    args.variableId,
+    args.actorId,
+    "target environment detached"
+  );
+
+  return args.variableId;
+}
+
 export const removeFromEnvironment = mutation({
   args: {
     variableId: v.id("environmentVariables"),
@@ -1071,92 +1178,7 @@ export const removeFromEnvironment = mutation({
   },
   handler: async (ctx, args) => {
     const actor = await requireAuthedUser(ctx);
-
-    const variable = await ctx.db.get(args.variableId);
-    if (!variable || variable.deletedAt !== undefined) {
-      throw new ConvexError("Variable not found");
-    }
-    const project = await ctx.db.get(variable.projectId);
-    if (!project) {
-      throw new ConvexError("Project not found");
-    }
-
-    await assertRowCapability(
-      ctx,
-      actor._id,
-      project,
-      variable.appliesTo,
-      "project.variables.delete"
-    );
-
-    const protectedEnvs = await assertProtectedWrite(ctx, {
-      project,
-      envs: variable.environments,
-      actorId: actor._id,
-      resourceType: "variable",
-      targetId: args.variableId,
-      override: args.override,
-      reach: [reachOf(variable.appliesTo)],
-    });
-
-    if (!variable.environments.includes(args.environment)) {
-      throw new ConvexError(
-        `${variable.key} is not in ${args.environment} (current: ${variable.environments.join(", ")})`
-      );
-    }
-    if (variable.environments.length === 1) {
-      throw new ConvexError(
-        `${variable.key} exists only in ${args.environment} — delete it instead`
-      );
-    }
-
-    const now = Date.now();
-    const environments = variable.environments.filter(
-      (env) => env !== args.environment
-    );
-    await ctx.db.patch(args.variableId, { environments, updatedAt: now });
-
-    await createAuditLog(ctx, {
-      organizationId: project.organizationId,
-      projectId: variable.projectId,
-      variableId: args.variableId,
-      userId: actor._id,
-      action: "variable.updated",
-      details: {
-        key: variable.key,
-        removedEnvironment: args.environment,
-        environments,
-      },
-      involvesSensitiveData: variable.isSensitive,
-      resourceType: "variable",
-    });
-
-    if (args.override && protectedEnvs.length > 0) {
-      await createAuditLog(ctx, {
-        organizationId: project.organizationId,
-        projectId: variable.projectId,
-        variableId: args.variableId,
-        userId: actor._id,
-        action: "change.overridden",
-        resourceType: "variable",
-        details: {
-          key: variable.key,
-          environments: variable.environments,
-          kind: "detach_environment",
-        },
-      });
-    }
-
-    // The variable's environment set moved, so pending proposals against it
-    // no longer describe the resource they were filed for.
-    await cancelPendingForTarget(
-      ctx,
-      args.variableId,
-      actor._id,
-      "target environment detached"
-    );
-
-    return args.variableId;
+    return detachEnvironmentCore(ctx, { ...args, actorId: actor._id });
   },
 });
 
@@ -1210,7 +1232,7 @@ export const bulkDelete = mutation({
     }
 
     // Authorization: owner, or assigned PM / team lead
-    await authorizeVariableAccess(ctx, {
+    const { environmentScope } = await authorizeVariableAccess(ctx, {
       userId: actor._id,
       projectId: firstVariable.projectId,
       action: "project:delete_variable",
@@ -1237,6 +1259,7 @@ export const bulkDelete = mutation({
       if (variable.projectId !== firstVariable.projectId) {
         throw new Error("All variables must belong to the same project");
       }
+      assertWithinEnvironmentScope(environmentScope, variable.environments);
 
       const protectedEnvs = await assertProtectedWrite(ctx, {
         project,
@@ -1358,13 +1381,14 @@ export async function restoreCore(
 
   // Authorization: owner, or assigned PM / team lead. A shared row needs
   // it in every project it will reach again.
-  await assertRowCapability(
+  const { environmentScope } = await assertRowCapability(
     ctx,
     args.restoredBy,
     project,
     variable.appliesTo,
     "project.variables.delete"
   );
+  assertWithinEnvironmentScope(environmentScope, variable.environments);
 
   const protectedEnvs = await assertProtectedWrite(ctx, {
     project,

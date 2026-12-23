@@ -587,98 +587,127 @@ export const detachEnvironment = mutation({
     remaining: v.array(v.string()),
   }),
   handler: async (ctx, args) => {
-    const now = Date.now();
     const userId = (await requireAuthedUser(ctx))._id;
+    return detachEnvironmentCore(ctx, { ...args, userId });
+  },
+});
 
-    const file = await ctx.db.get(args.fileId);
-    if (!file || file.deletedAt) {
-      throw new ConvexError("File not found");
-    }
-    const project = await ctx.db.get(file.projectId);
-    if (!project) {
-      throw new ConvexError("Project not found");
-    }
+export async function detachEnvironmentCore(
+  ctx: MutationCtx,
+  args: {
+    fileId: Id<"projectFiles">;
+    environment: string;
+    userId: Id<"users">;
+    override?: boolean;
+  }
+): Promise<{ remaining: string[] }> {
+  const now = Date.now();
+  const userId = args.userId;
 
-    await requireFileAccess(ctx, userId, file, "write", project);
+  const file = await ctx.db.get(args.fileId);
+  if (!file || file.deletedAt) {
+    throw new ConvexError("File not found");
+  }
+  const project = await ctx.db.get(file.projectId);
+  if (!project) {
+    throw new ConvexError("Project not found");
+  }
 
-    await assertProtectedWrite(ctx, {
-      project,
-      envs: file.environments,
-      actorId: userId,
-      resourceType: "file",
-      targetId: args.fileId,
-      override: args.override,
+  // Whoever may trash the whole file may also take it out of one environment.
+  const writable = await requireFileAccess(
+    ctx,
+    userId,
+    file,
+    "write",
+    project
+  ).catch(() => null);
+  if (!writable) {
+    const { environmentScope } = await authorizeFileAccess(ctx, {
+      userId,
+      projectId: file.projectId,
+      action: "project:delete_file",
+      preloadedProject: project,
     });
+    assertWithinEnvironmentScope(environmentScope, file.environments);
+  }
 
-    if (!file.environments.includes(args.environment)) {
-      throw new ConvexError(
-        `"${file.path}" is not in ${args.environment} — nothing to remove`
-      );
-    }
-    const remaining = file.environments.filter((e) => e !== args.environment);
-    if (remaining.length === 0) {
-      throw new ConvexError(
-        `"${file.path}" belongs only to ${args.environment}. Delete the file instead of leaving it with no environment.`
-      );
-    }
+  await assertProtectedWrite(ctx, {
+    project,
+    envs: file.environments,
+    actorId: userId,
+    resourceType: "file",
+    targetId: args.fileId,
+    override: args.override,
+  });
 
-    await ctx.db.patch(args.fileId, {
+  if (!file.environments.includes(args.environment)) {
+    throw new ConvexError(
+      `"${file.path}" is not in ${args.environment} — nothing to remove`
+    );
+  }
+  const remaining = file.environments.filter((e) => e !== args.environment);
+  if (remaining.length === 0) {
+    throw new ConvexError(
+      `"${file.path}" belongs only to ${args.environment}. Delete the file instead of leaving it with no environment.`
+    );
+  }
+
+  await ctx.db.patch(args.fileId, {
+    environments: remaining,
+    version: file.version + 1,
+    lastModifiedBy: userId,
+    updatedAt: now,
+  });
+
+  await createAuditLog(ctx, {
+    organizationId: project.organizationId,
+    projectId: file.projectId,
+    userId,
+    action: "file.updated",
+    details: {
+      fileId: args.fileId,
+      fileName: file.name,
+      path: file.path,
+      detachedEnvironment: args.environment,
       environments: remaining,
-      version: file.version + 1,
-      lastModifiedBy: userId,
-      updatedAt: now,
-    });
+      previousVersion: file.version,
+      newVersion: file.version + 1,
+    },
+    // Same as every other secret-file lifecycle write. Detaching an
+    // environment revokes a whole environment's access to this file, so
+    // omitting it hid the change from sensitive-action audit reporting.
+    involvesSensitiveData: true,
+    resourceType: "file",
+  });
 
+  if (args.override && isProtectedWrite(project, file.environments)) {
     await createAuditLog(ctx, {
       organizationId: project.organizationId,
       projectId: file.projectId,
       userId,
-      action: "file.updated",
+      action: "change.overridden",
+      resourceType: "file",
       details: {
         fileId: args.fileId,
         fileName: file.name,
         path: file.path,
-        detachedEnvironment: args.environment,
-        environments: remaining,
-        previousVersion: file.version,
-        newVersion: file.version + 1,
+        environments: file.environments,
+        kind: "update",
       },
-      // Same as every other secret-file lifecycle write. Detaching an
-      // environment revokes a whole environment's access to this file, so
-      // omitting it hid the change from sensitive-action audit reporting.
-      involvesSensitiveData: true,
-      resourceType: "file",
     });
+  }
 
-    if (args.override && isProtectedWrite(project, file.environments)) {
-      await createAuditLog(ctx, {
-        organizationId: project.organizationId,
-        projectId: file.projectId,
-        userId,
-        action: "change.overridden",
-        resourceType: "file",
-        details: {
-          fileId: args.fileId,
-          fileName: file.name,
-          path: file.path,
-          environments: file.environments,
-          kind: "update",
-        },
-      });
-    }
+  // The file survives, but proposals written against the detached
+  // environment no longer describe a write anyone can apply.
+  await cancelPendingForTarget(
+    ctx,
+    args.fileId,
+    userId,
+    "target environment detached"
+  );
 
-    // The file survives, but proposals written against the detached
-    // environment no longer describe a write anyone can apply.
-    await cancelPendingForTarget(
-      ctx,
-      args.fileId,
-      userId,
-      "target environment detached"
-    );
-
-    return { remaining };
-  },
-});
+  return { remaining };
+}
 
 /** Metadata-only edit. Never touches the blob or the vault object. */
 export async function updateCore(
@@ -876,12 +905,13 @@ export async function removeCore(
   }
 
   // Role-only, no grant fallback — parity with accounts.remove.
-  await authorizeFileAccess(ctx, {
+  const { environmentScope } = await authorizeFileAccess(ctx, {
     userId: deletedBy,
     projectId: file.projectId,
     action: "project:delete_file",
     preloadedProject: project,
   });
+  assertWithinEnvironmentScope(environmentScope, file.environments);
 
   await assertProtectedWrite(ctx, {
     project,
@@ -1013,12 +1043,13 @@ export async function restoreCore(
     throw new ConvexError("Project not found");
   }
 
-  await authorizeFileAccess(ctx, {
+  const { environmentScope } = await authorizeFileAccess(ctx, {
     userId: restoredBy,
     projectId: file.projectId,
     action: "project:delete_file",
     preloadedProject: project,
   });
+  assertWithinEnvironmentScope(environmentScope, file.environments);
 
   await assertProtectedWrite(ctx, {
     project,

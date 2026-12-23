@@ -32,7 +32,10 @@ import {
   verifyOAuthToken,
   type OAuthPrincipal,
 } from "../../lib/mcpOAuth";
-import { protectedEnvironmentsIn } from "../../lib/protection";
+import {
+  protectedEnvironmentsIn,
+  touchedEnvironments,
+} from "../../lib/protection";
 import { checkBooleanFeature } from "../featureRegistry/gates";
 import { createProjectCore } from "../projects/mutations";
 import { createAccountAs, type AccountWriteResult } from "../accounts/values";
@@ -63,9 +66,9 @@ import { requireOrgProject } from "./oauth";
  * is minted (file uploads keep their own per-user `fileUpload` bucket).
  */
 
-const organizationArg = v.optional(v.string());
+export const organizationArg = v.optional(v.string());
 
-const writeResultValidator = v.union(
+export const writeResultValidator = v.union(
   v.object({ status: v.literal("created") }),
   v.object({ status: v.literal("updated") }),
   v.object({
@@ -74,7 +77,7 @@ const writeResultValidator = v.union(
     protectedEnvironments: v.array(v.string()),
   })
 );
-type WriteResult =
+export type WriteResult =
   | { status: "created" | "updated" }
   | {
       status: "proposed";
@@ -82,13 +85,13 @@ type WriteResult =
       protectedEnvironments: string[];
     };
 
-type ResolvedProject = {
+export type ResolvedProject = {
   userId: Id<"users">;
   organizationId: Id<"organizations">;
   projectId: Id<"projects">;
 };
 
-async function resolveProject(
+export async function resolveProject(
   ctx: QueryCtx,
   args: { workosId: string; organization?: string; projectSlug: string }
 ): Promise<{ user: Doc<"users">; project: Doc<"projects"> }> {
@@ -106,13 +109,13 @@ async function resolveProject(
   return { user, project };
 }
 
-const projectArgs = {
+export const projectArgs = {
   workosId: v.string(),
   organization: organizationArg,
   projectSlug: v.string(),
 };
 
-async function deleteVaultObject(ctx: ActionCtx, vaultRef: string) {
+export async function deleteVaultObject(ctx: ActionCtx, vaultRef: string) {
   await ctx
     .runAction(internal.features.vault.vault.deleteSecret, { vaultRef })
     .catch(() => {
@@ -130,7 +133,7 @@ async function deleteVaultObject(ctx: ActionCtx, vaultRef: string) {
  * matched a protected "production": the write APPLIED instead of becoming a
  * change request, and landed a row no reader ever resolves.
  */
-function assertKnownEnvironments(environments: readonly string[]): void {
+export function assertKnownEnvironments(environments: readonly string[]): void {
   const unknown = unknownEnvironments(environments);
   if (unknown.length === 0) return;
   const names = unknown.map((name) => `"${name}"`).join(", ");
@@ -139,7 +142,7 @@ function assertKnownEnvironments(environments: readonly string[]): void {
   );
 }
 
-async function startWrite(
+export async function startWrite(
   ctx: ActionCtx,
   token: string,
   environments?: readonly string[]
@@ -291,6 +294,9 @@ export const updateVariable = action({
     key: v.string(),
     value: v.optional(v.string()),
     description: v.optional(v.string()),
+    isSensitive: v.optional(v.boolean()),
+    // The environments the variable covers afterwards; omitted = unchanged.
+    environments: v.optional(v.array(v.string())),
   },
   returns: v.object({
     result: writeResultValidator,
@@ -300,10 +306,18 @@ export const updateVariable = action({
     ctx,
     args
   ): Promise<{ result: WriteResult; environments: string[] }> => {
-    if (args.value === undefined && args.description === undefined) {
-      throw new ConvexError("Pass a new value, a new description, or both");
+    if (
+      args.value === undefined &&
+      args.description === undefined &&
+      args.isSensitive === undefined &&
+      args.environments === undefined
+    ) {
+      throw new ConvexError("Pass at least one thing to change");
     }
-    const principal = await startWrite(ctx, args.token, [args.environment]);
+    const principal = await startWrite(ctx, args.token, [
+      args.environment,
+      ...(args.environments ?? []),
+    ]);
     const target: ResolvedProject & {
       variableId: Id<"environmentVariables">;
       environments: string[];
@@ -316,6 +330,7 @@ export const updateVariable = action({
         projectSlug: args.projectSlug,
         environment: args.environment,
         key: args.key,
+        newEnvironments: args.environments,
       }
     );
 
@@ -341,7 +356,11 @@ export const updateVariable = action({
             kind: "update",
             targetId: target.variableId,
             environments: target.environments,
-            payload: JSON.stringify({ description: args.description }),
+            payload: JSON.stringify({
+              description: args.description,
+              isSensitive: args.isSensitive,
+              environments: args.environments,
+            }),
             vaultRef,
             label: args.key,
             source: "mcp",
@@ -362,6 +381,8 @@ export const updateVariable = action({
         updatedBy: target.userId,
         vaultRef,
         description: args.description,
+        isSensitive: args.isSensitive,
+        environments: args.environments,
         changeReason: "Updated over MCP",
       });
       return {
@@ -375,9 +396,53 @@ export const updateVariable = action({
   },
 });
 
-/** Finds the one variable that holds `key` in `environment`, writable by the user. */
+/**
+ * The one variable that holds `key` in `environment`, or a "no variable"
+ * refusal. A variable this person cannot read answers exactly like a missing
+ * one, so the error never confirms that a key exists.
+ */
+export async function findVariable(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  project: Doc<"projects">,
+  environment: string,
+  key: string
+): Promise<{
+  variable: Doc<"environmentVariables">;
+  access: "read" | "write";
+}> {
+  const candidates = await ctx.db
+    .query("environmentVariables")
+    .withIndex("by_project_and_key", (q) =>
+      q.eq("projectId", project._id).eq("key", key)
+    )
+    .take(50);
+  // Per-environment uniqueness means at most one active row matches.
+  const variable = candidates.find(
+    (row) =>
+      row.deletedAt === undefined && row.environments.includes(environment)
+  );
+  const access = variable
+    ? await requireVariableAccess(ctx, userId, variable, "read", project).catch(
+        () => null
+      )
+    : null;
+  if (!variable || !access) {
+    throw new ConvexError(
+      `No variable "${key}" in ${environment} for this project`
+    );
+  }
+  return { variable, access };
+}
+
+/** Finds the variable to update and refuses what the update would refuse. */
 export const _preflightVariableUpdate = internalQuery({
-  args: { ...projectArgs, environment: v.string(), key: v.string() },
+  args: {
+    ...projectArgs,
+    environment: v.string(),
+    key: v.string(),
+    newEnvironments: v.optional(v.array(v.string())),
+  },
   handler: async (
     ctx,
     args
@@ -389,49 +454,50 @@ export const _preflightVariableUpdate = internalQuery({
     }
   > => {
     const { user, project } = await resolveProject(ctx, args);
-    const candidates = await ctx.db
-      .query("environmentVariables")
-      .withIndex("by_project_and_key", (q) =>
-        q.eq("projectId", project._id).eq("key", args.key)
-      )
-      .take(50);
-    // Per-environment uniqueness means at most one active row matches.
-    const variable = candidates.find(
-      (row) =>
-        row.deletedAt === undefined &&
-        row.environments.includes(args.environment)
+    const { variable, access } = await findVariable(
+      ctx,
+      user._id,
+      project,
+      args.environment,
+      args.key
     );
-    // A variable this person cannot read answers exactly like a missing one,
-    // so the error never confirms that a key exists.
-    const access = variable
-      ? await requireVariableAccess(
-          ctx,
-          user._id,
-          variable,
-          "read",
-          project
-        ).catch(() => null)
-      : null;
-    if (!variable || !access) {
-      throw new ConvexError(
-        `No variable "${args.key}" in ${args.environment} for this project`
-      );
-    }
     if (access !== "write") {
       throw new ConvexError(
         `Your role cannot change "${args.key}" in this project`
       );
     }
+    if (args.newEnvironments) {
+      if (args.newEnvironments.length === 0) {
+        throw new ConvexError("Pass at least one environment");
+      }
+      const { environmentScope } = await authorizeVariableAccess(ctx, {
+        userId: user._id,
+        projectId: project._id,
+        action: "project:read",
+        preloadedProject: project,
+      });
+      assertWithinEnvironmentScope(environmentScope, args.newEnvironments);
+      const clashes = await findEnvironmentConflicts(ctx, {
+        projectId: project._id,
+        key: args.key,
+        environments: args.newEnvironments,
+        excludeVariableId: variable._id,
+      });
+      if (clashes.length > 0) {
+        throw new ConvexError(environmentConflictMessage(args.key, clashes));
+      }
+    }
+    const protectedEnvironments = protectedEnvironmentsIn(
+      project,
+      touchedEnvironments(variable.environments, args.newEnvironments)
+    );
     return {
       userId: user._id,
       organizationId: project.organizationId,
       projectId: project._id,
       variableId: variable._id,
-      environments: variable.environments,
-      protectedEnvironments: protectedEnvironmentsIn(
-        project,
-        variable.environments
-      ),
+      environments: args.newEnvironments ?? variable.environments,
+      protectedEnvironments,
     };
   },
 });
@@ -500,7 +566,7 @@ export const _listFiles = internalQuery({
  * `environment` to pick. Files the person cannot read are skipped, so a
  * missing file and an unreadable one answer the same way.
  */
-async function findFileAtPath(
+export async function findFileAtPath(
   ctx: QueryCtx,
   userId: Id<"users">,
   project: Doc<"projects">,
@@ -861,27 +927,7 @@ export const getAccount = action({
       }
     );
 
-    let credentials: { username: string; password: string };
-    try {
-      const parsed: unknown = JSON.parse(
-        await vaultReadWithRetry(account.vaultRef)
-      );
-      if (
-        typeof parsed !== "object" ||
-        parsed === null ||
-        !("username" in parsed) ||
-        !("password" in parsed) ||
-        typeof parsed.username !== "string" ||
-        typeof parsed.password !== "string"
-      ) {
-        throw new Error("malformed");
-      }
-      credentials = { username: parsed.username, password: parsed.password };
-    } catch {
-      throw new ConvexError(
-        `Failed to decrypt "${account.name}". Transient vault errors are retryable.`
-      );
-    }
+    const credentials = await readCredentials(account.vaultRef, account.name);
 
     await ctx.runMutation(
       internal.features.api.oauthResources._recordAccountRead,
@@ -900,37 +946,75 @@ export const getAccount = action({
   },
 });
 
+export async function readCredentials(
+  vaultRef: string,
+  name: string
+): Promise<{ username: string; password: string }> {
+  try {
+    const parsed: unknown = JSON.parse(await vaultReadWithRetry(vaultRef));
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      !("username" in parsed) ||
+      !("password" in parsed) ||
+      typeof parsed.username !== "string" ||
+      typeof parsed.password !== "string"
+    ) {
+      throw new Error("malformed");
+    }
+    return { username: parsed.username, password: parsed.password };
+  } catch {
+    throw new ConvexError(
+      `Failed to decrypt "${name}". Transient vault errors are retryable.`
+    );
+  }
+}
+
+/** The one readable account with this name. An unreadable one reads as missing. */
+export async function findAccount(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  project: Doc<"projects">,
+  name: string
+): Promise<{ account: Doc<"projectAccounts">; access: "read" | "write" }> {
+  const matches = (
+    await ctx.db
+      .query("projectAccounts")
+      .withIndex("by_project_and_name", (q) =>
+        q.eq("projectId", project._id).eq("name", name)
+      )
+      .take(20)
+  ).filter((account) => account.deletedAt === undefined);
+  const readable: {
+    account: Doc<"projectAccounts">;
+    access: "read" | "write";
+  }[] = [];
+  for (const account of matches) {
+    const access = await requireAccountAccess(
+      ctx,
+      userId,
+      account,
+      "read",
+      project
+    ).catch(() => null);
+    if (access) readable.push({ account, access });
+  }
+  if (readable.length === 0) {
+    throw new ConvexError(`No account named "${name}"`);
+  }
+  if (readable.length > 1) {
+    throw new ConvexError(
+      `Several accounts are named "${name}". Rename one in the dashboard to use it here.`
+    );
+  }
+  return readable[0];
+}
+
 export const _readableAccount = internalQuery({
   args: { ...projectArgs, name: v.string() },
   handler: async (ctx, args) => {
     const { user, project } = await resolveProject(ctx, args);
-    const matches = (
-      await ctx.db
-        .query("projectAccounts")
-        .withIndex("by_project_and_name", (q) =>
-          q.eq("projectId", project._id).eq("name", args.name)
-        )
-        .take(20)
-    ).filter((account) => account.deletedAt === undefined);
-    // An account the person cannot read reads as missing.
-    const readable: Doc<"projectAccounts">[] = [];
-    for (const account of matches) {
-      try {
-        await requireAccountAccess(ctx, user._id, account, "read", project);
-        readable.push(account);
-      } catch {
-        // Not visible to this person.
-      }
-    }
-    if (readable.length === 0) {
-      throw new ConvexError(`No account named "${args.name}"`);
-    }
-    if (readable.length > 1) {
-      throw new ConvexError(
-        `Several accounts are named "${args.name}". Rename one in the dashboard to read it here.`
-      );
-    }
-    const account = readable[0];
+    const { account } = await findAccount(ctx, user._id, project, args.name);
     return {
       accountId: account._id,
       userId: user._id,

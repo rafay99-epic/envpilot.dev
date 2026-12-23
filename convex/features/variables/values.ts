@@ -131,7 +131,7 @@ async function sharedValuesFor(
 }
 
 /** Does `value` equal the stored plaintext? By keyed hash when both exist. */
-async function matchesStored(
+export async function matchesStored(
   ctx: ActionCtx,
   organizationId: Id<"organizations">,
   value: string,

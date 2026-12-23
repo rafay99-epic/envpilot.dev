@@ -435,7 +435,9 @@ export async function fileChangeRequest(
           .filter((q) =>
             q.and(
               q.eq(q.field("label"), args.label),
-              q.eq(q.field("kind"), args.kind)
+              q.eq(q.field("kind"), args.kind),
+              // A variable and an account may share a name.
+              q.eq(q.field("resourceType"), args.resourceType)
             )
           )
           .first();
@@ -450,6 +452,17 @@ export async function fileChangeRequest(
     if (duplicate.requestedBy !== actor._id) {
       throw new ConvexError(
         `There is already a pending ${args.kind} request for ${args.label}. Wait for it to be reviewed, or cancel it first.`
+      );
+    }
+    // An agent reads "proposed" as "my new value is waiting". Returning the
+    // older request would drop that value without a word, so refuse. Inside
+    // the transaction, so two overlapping calls cannot both slip past.
+    if (
+      args.source === "mcp" &&
+      (args.kind === "create" || args.kind === "update")
+    ) {
+      throw new ConvexError(
+        `A change to "${args.label}" is already waiting for review (request ${duplicate._id}). Cancel that request first, or wait for it.`
       );
     }
     // The requester's own refile is idempotent, so a partially filed CLI push
@@ -741,58 +754,63 @@ async function notifyRequester(
 export const cancel = mutation({
   args: { requestId: v.id("changeRequests") },
   returns: v.id("changeRequests"),
-  handler: async (ctx, args) => {
-    const actor = await requireAuthedUser(ctx);
-
-    const request = await ctx.db.get(args.requestId);
-    if (!request) {
-      throw new ConvexError("Change request not found");
-    }
-    if (request.requestedBy !== actor._id) {
-      const project = await ctx.db.get(request.projectId);
-      if (!project) {
-        throw new ConvexError("Project not found");
-      }
-      await assertRequestCapability(
-        ctx,
-        actor._id,
-        request,
-        project,
-        "project.protection.approve"
-      );
-    }
-    if (request.status !== "pending") {
-      throw new ConvexError(
-        `Only pending change requests can be canceled (current: ${request.status})`
-      );
-    }
-
-    const now = Date.now();
-    await ctx.db.patch(args.requestId, {
-      status: "canceled",
-      reviewedBy: request.requestedBy === actor._id ? undefined : actor._id,
-      reviewedAt: now,
-      updatedAt: now,
-    });
-    await purgeStaged(ctx, request);
-    await createAuditLog(ctx, {
-      organizationId: request.organizationId,
-      projectId: request.projectId,
-      userId: actor._id,
-      action: "change.canceled",
-      details: {
-        requestId: args.requestId,
-        resourceType: request.resourceType,
-        kind: request.kind,
-        environments: request.environments,
-        label: request.label,
-        targetId: request.targetId,
-      },
-    });
-
-    return args.requestId;
-  },
+  handler: async (ctx, args) =>
+    cancelCore(ctx, (await requireAuthedUser(ctx))._id, args),
 });
+
+export async function cancelCore(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  args: { requestId: Id<"changeRequests"> }
+): Promise<Id<"changeRequests">> {
+  const request = await ctx.db.get(args.requestId);
+  if (!request) {
+    throw new ConvexError("Change request not found");
+  }
+  if (request.requestedBy !== userId) {
+    const project = await ctx.db.get(request.projectId);
+    if (!project) {
+      throw new ConvexError("Project not found");
+    }
+    await assertRequestCapability(
+      ctx,
+      userId,
+      request,
+      project,
+      "project.protection.approve"
+    );
+  }
+  if (request.status !== "pending") {
+    throw new ConvexError(
+      `Only pending change requests can be canceled (current: ${request.status})`
+    );
+  }
+
+  const now = Date.now();
+  await ctx.db.patch(args.requestId, {
+    status: "canceled",
+    reviewedBy: request.requestedBy === userId ? undefined : userId,
+    reviewedAt: now,
+    updatedAt: now,
+  });
+  await purgeStaged(ctx, request);
+  await createAuditLog(ctx, {
+    organizationId: request.organizationId,
+    projectId: request.projectId,
+    userId: userId,
+    action: "change.canceled",
+    details: {
+      requestId: args.requestId,
+      resourceType: request.resourceType,
+      kind: request.kind,
+      environments: request.environments,
+      label: request.label,
+      targetId: request.targetId,
+    },
+  });
+
+  return args.requestId;
+}
 
 export const cancelForTarget = internalMutation({
   args: { targetId: v.string(), reason: v.string() },
