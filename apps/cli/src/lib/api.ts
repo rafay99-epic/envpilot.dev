@@ -380,6 +380,16 @@ const refs = {
   getProject: fnRef<"query", { projectId: string }, ProjectRow | null>(
     "features/projects/queries:getById"
   ),
+  createProject: fnRef<
+    "mutation",
+    {
+      organizationId: string;
+      name: string;
+      slug?: string;
+      description?: string;
+    },
+    string
+  >("features/projects/mutations:create"),
   listVariablesWithAccess: fnRef<
     "query",
     { projectId: string; limit?: number },
@@ -801,6 +811,16 @@ export class APIClient {
         };
       })
     );
+  }
+
+  /** Create a project; the server makes the slug when none is given. */
+  async createProject(input: {
+    organizationId: string;
+    name: string;
+    slug?: string;
+    description?: string;
+  }): Promise<Project> {
+    return this.getProject(await convexMutation(refs.createProject, input));
   }
 
   /** Get a single project (metadata) by id. */

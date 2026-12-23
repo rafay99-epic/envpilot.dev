@@ -172,6 +172,40 @@ export function registerMcpTools(server: McpServer): void {
   );
 
   server.registerTool(
+    "envpilot_create_project",
+    {
+      title: "Create Project",
+      description:
+        "Creates a project in an organization, the same as the dashboard's New Project. Your role must allow creating projects, and your plan's project limit applies. The slug is built from the name unless you pass one; it must be unique in the organization.",
+      inputSchema: {
+        organization: organizationInput,
+        name: z.string().min(1).max(100).describe("Project name"),
+        slug: z
+          .string()
+          .regex(/^[a-z0-9-]{1,50}$/)
+          .optional()
+          .describe(
+            "Lowercase letters, digits and hyphens (default: from name)"
+          ),
+        description: z.string().max(500).optional(),
+      },
+      outputSchema: { name: z.string(), slug: z.string() },
+      annotations: writeAnnotations,
+    },
+    (args, extra) =>
+      run("envpilot_create_project", extra.authInfo, async (b) =>
+        structured(
+          await b.createProject({
+            organization: args.organization,
+            name: args.name,
+            slug: args.slug,
+            description: args.description,
+          })
+        )
+      )
+  );
+
+  server.registerTool(
     "envpilot_get_variables",
     {
       title: "Get Variables",

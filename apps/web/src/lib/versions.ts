@@ -14,8 +14,8 @@
  * device-flow auth cutover broke every pre-1.12.1 CLI / pre-1.7.2 extension).
  */
 export const APP_VERSIONS = {
-  web: "1.73.0",
-  cli: "1.23.3",
+  web: "1.74.0",
+  cli: "1.24.0",
   extension: "1.17.3",
   // JetBrains plugin: `latest` must track what is live on the Marketplace,
   // or the plugin's /api/version poll tells every user they are current.
