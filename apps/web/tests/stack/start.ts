@@ -36,7 +36,8 @@ const WEB_DIR = path.resolve(import.meta.dirname, "../..");
 const REPO = path.resolve(WEB_DIR, "../..");
 const COPY = path.join(tmpdir(), "envpilot-test-stack");
 const WITH_WEB = process.argv[2] !== "backend";
-const API_KEY = "sk_test_local";
+/** The fake WorkOS never looks at it; the app only needs it to be set. */
+const PLACEHOLDER = "local-test";
 
 const children: ChildProcess[] = [];
 function stop(code: number): never {
@@ -89,7 +90,7 @@ const WEB_ENV: Record<string, string> = {
   NEXT_PUBLIC_APP_URL: WEB_URL,
   WORKOS_REDIRECT_URI: `${WEB_URL}/callback`,
   WORKOS_CLIENT_ID,
-  WORKOS_API_KEY: API_KEY,
+  WORKOS_API_KEY: PLACEHOLDER,
   WORKOS_COOKIE_PASSWORD: "local-test-cookie-password-32-characters",
   WORKOS_API_HOSTNAME: new URL(WORKOS_URL).hostname,
   WORKOS_API_PORT: new URL(WORKOS_URL).port,
@@ -232,7 +233,7 @@ async function startConvex(): Promise<void> {
   writeFileSync(
     path.join(COPY, "stack.env"),
     Object.entries({
-      WORKOS_API_KEY: API_KEY,
+      WORKOS_API_KEY: PLACEHOLDER,
       WORKOS_CLIENT_ID,
       DISABLE_EMAILS: "true",
       VALUE_HASH_SECRET: "local-test",
