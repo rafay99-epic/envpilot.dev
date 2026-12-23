@@ -19,7 +19,6 @@ import {
   isSharedHolder,
   isWorkspace,
   reaches,
-  visibleReach,
 } from "../../lib/projectKind";
 import {
   assertRowCapability,
@@ -27,6 +26,7 @@ import {
   getVariableAccessIn,
   isEnvironmentScopeAllowed,
   loadCallerVariableAccess,
+  projectsShowingRow,
   variableAccessFor,
   type CallerVariableAccess,
   normalizeOrgRole,
@@ -91,8 +91,8 @@ export const listByProject = query({
 /**
  * Shared rows for an org-wide list or search: each live holder row that
  * reaches at least one of `projects` and that the caller may read, once.
- * `via` is the first such project, which gives the row a real page to link
- * to; the row itself is labelled with the holder's name. Evaluated in memory
+ * `showing` is every such project; the first gives the row a real page to
+ * link to, and the row itself is labelled with the holder's name. Evaluated in memory
  * from the caller's preloaded access (`liveProjectIds` = the organization's
  * active projects, what an every-project row reaches), so a large holder
  * costs no reads per row.
@@ -102,13 +102,17 @@ function sharedRowsVisibleIn<P extends { _id: Id<"projects"> }>(
   liveProjectIds: readonly Id<"projects">[],
   rows: readonly Doc<"environmentVariables">[],
   projects: readonly P[]
-): { row: Doc<"environmentVariables">; via: P; access: "write" | "read" }[] {
+): {
+  row: Doc<"environmentVariables">;
+  showing: P[];
+  access: "write" | "read";
+}[] {
   const live = new Set(liveProjectIds);
   const out = [];
   for (const row of rows) {
     if (row.deletedAt !== undefined) continue;
-    const via = projects.find((project) => reaches(row.appliesTo, project._id));
-    if (!via) continue;
+    const showing = projectsShowingRow(caller, row, projects);
+    if (showing.length === 0) continue;
     const access = variableAccessFor(
       caller,
       row,
@@ -117,7 +121,7 @@ function sharedRowsVisibleIn<P extends { _id: Id<"projects"> }>(
         : row.appliesTo.filter((id) => live.has(id))
     );
     if (access === null) continue;
-    out.push({ row, via, access });
+    out.push({ row, showing, access });
   }
   return out;
 }
@@ -206,10 +210,10 @@ export const listOrgVariablesWithAccessPaginated = query({
       /** Shared rows only: which projects read this value. */
       shared?: {
         everyProject: boolean;
-        /** The ones the caller can open; `hiddenCount` is the others. */
+        /** Where the caller sees this row; `hiddenCount` is the others. */
         projects: { _id: Id<"projects">; name: string }[];
         hiddenCount: number;
-        /** A project the caller can open that reads it. */
+        /** The first of `projects`, to open the row through. */
         viaProjectId: Id<"projects">;
       };
     };
@@ -265,8 +269,7 @@ export const listOrgVariablesWithAccessPaginated = query({
         actor._id,
         args.organizationId
       );
-      const openable = new Set(accessibleProjects.map((p) => p._id));
-      for (const { row, via, access } of caller
+      for (const { row, showing, access } of caller
         ? sharedRowsVisibleIn(
             caller,
             liveProjects.map((p) => p._id),
@@ -275,6 +278,9 @@ export const listOrgVariablesWithAccessPaginated = query({
           )
         : []) {
         const { vaultRef, ...metadata } = row;
+        const reachCount = liveProjects.filter((project) =>
+          reaches(row.appliesTo, project._id)
+        ).length;
         page.push({
           ...metadata,
           vaultRef,
@@ -285,11 +291,12 @@ export const listOrgVariablesWithAccessPaginated = query({
           projectRole,
           canManagePermissions: false,
           projectName: holder.name,
-          projectSlug: via.slug,
+          projectSlug: showing[0].slug,
           shared: {
             everyProject: row.appliesTo === undefined,
-            ...visibleReach(row.appliesTo, liveProjects, openable),
-            viaProjectId: via._id,
+            projects: showing.map(({ _id, name }) => ({ _id, name })),
+            hiddenCount: reachCount - showing.length,
+            viaProjectId: showing[0]._id,
           },
         });
       }
@@ -1024,7 +1031,7 @@ export const globalSearchWithAccess = query({
           // tag-only search would otherwise miss rows whose tags were new.
           await preloadTags(chunk);
           const matching = chunk.filter(matchesSearch);
-          for (const { row, via } of sharedRowsVisibleIn(
+          for (const { row, showing } of sharedRowsVisibleIn(
             caller,
             liveProjectIds,
             matching,
@@ -1038,8 +1045,8 @@ export const globalSearchWithAccess = query({
               isSensitive: row.isSensitive,
               tags: resolvedTags.length > 0 ? resolvedTags : undefined,
               projectName: holder.name,
-              projectSlug: via.slug,
-              projectColor: via.color,
+              projectSlug: showing[0].slug,
+              projectColor: showing[0].color,
               organizationName: org.name,
             });
             if (results.length >= RESULT_LIMIT) break;

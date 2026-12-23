@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Id } from "@convex/_generated/dataModel";
-import { visibleReach } from "@convex/lib/projectKind";
+import {
+  projectsShowingRow,
+  type CallerVariableAccess,
+} from "@convex/lib/authz";
+import { SEEDED_CUSTOM_PROFILES } from "@convex/lib/roleProfiles";
 import {
   isUsedIn,
   listOrgVariables,
@@ -182,20 +186,38 @@ describe("rowRights", () => {
   });
 });
 
-describe("visibleReach", () => {
-  const live = [project("api"), project("web"), project("secret-launch")];
-  const openable = new Set([project("web")._id]);
+describe("projectsShowingRow", () => {
+  const caller = (environments: Record<string, string[]>) =>
+    ({
+      profile: SEEDED_CUSTOM_PROFILES.editor,
+      assignments: new Map(
+        Object.entries(environments).map(([id, scope]) => [
+          id,
+          { environments: scope },
+        ])
+      ),
+      grants: new Map(),
+    }) as unknown as CallerVariableAccess;
+  const staging = {
+    ...shared("TOKEN", ["web", "api"], ["staging"]),
+    appliesTo: undefined,
+  };
 
-  it("never names a project the reader cannot open", () => {
-    expect(visibleReach(undefined, live, openable)).toEqual({
-      projects: [project("web")],
-      hiddenCount: 2,
-    });
+  it("leaves out a project whose environments hide the row", () => {
+    const editor = caller({ web: ["development"], api: ["staging"] });
+    const found = projectsShowingRow(editor, staging, [
+      project("web"),
+      project("api"),
+    ]);
+    expect(found).toEqual([project("api")]);
   });
 
-  it("counts only live projects the row reaches", () => {
-    const reach = [project("web")._id, project("api")._id, project("gone")._id];
-    expect(visibleReach(reach, live, openable).hiddenCount).toBe(1);
+  it("leaves out a project the row does not reach", () => {
+    const row = { ...staging, appliesTo: [project("web")._id] };
+    const editor = caller({ web: ["staging"], api: ["staging"] });
+    expect(
+      projectsShowingRow(editor, row, [project("web"), project("api")])
+    ).toEqual([project("web")]);
   });
 });
 

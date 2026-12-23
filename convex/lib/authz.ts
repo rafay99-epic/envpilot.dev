@@ -17,7 +17,7 @@ import {
 } from "./roleProfiles";
 export { effectiveEnvironments } from "./roleProfiles";
 import type { OrgAction, ProjectAction } from "./capabilities";
-import { isSharedHolder, reachedProjects } from "./projectKind";
+import { isSharedHolder, reachedProjects, reaches } from "./projectKind";
 
 // ─── Unified role model ───────────────────────────────────────────────────────
 //
@@ -1075,6 +1075,23 @@ export function variableAccessFor(
   });
   if (levels.every((level) => level === "write")) return "write";
   return levels.some((level) => level !== null) ? "read" : null;
+}
+
+/**
+ * The projects, out of the caller's own, through which they can read a shared
+ * row. A project can be theirs and still not count: their environments there
+ * may not include the row's.
+ */
+export function projectsShowingRow<P extends { _id: Id<"projects"> }>(
+  caller: CallerVariableAccess,
+  row: Pick<Doc<"environmentVariables">, "_id" | "environments" | "appliesTo">,
+  projects: readonly P[]
+): P[] {
+  return projects.filter(
+    ({ _id }) =>
+      reaches(row.appliesTo, _id) &&
+      variableAccessFor(caller, row, [_id]) !== null
+  );
 }
 
 /**

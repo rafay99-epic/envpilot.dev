@@ -197,19 +197,3 @@ export async function assertLiveReach(
     throw new ConvexError("One of the picked projects is not available.");
   }
 }
-
-/**
- * The projects a shared row reaches, for someone who can open only some of
- * them: those by name, the rest as a number.
- */
-export function visibleReach<P extends Pick<Doc<"projects">, "_id" | "name">>(
-  appliesTo: readonly Id<"projects">[] | undefined,
-  liveProjects: readonly P[],
-  openable: ReadonlySet<Id<"projects">>
-): { projects: { _id: Id<"projects">; name: string }[]; hiddenCount: number } {
-  const reached = liveProjects.filter((p) => reaches(appliesTo, p._id));
-  const projects = reached
-    .filter((p) => openable.has(p._id))
-    .map(({ _id, name }) => ({ _id, name }));
-  return { projects, hiddenCount: reached.length - projects.length };
-}
