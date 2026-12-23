@@ -75,10 +75,12 @@ async function writeEnvironment(
     say(`${name} is not in .gitignore, so it was not written.`);
     return;
   }
-  if (exists(path)) {
+  const isAlreadyHere = () => {
+    if (!exists(path)) return false;
     say(`${name} is already here, so it was left alone.`);
-    return;
-  }
+    return true;
+  };
+  if (isAlreadyHere()) return;
 
   const api = createAPIClient();
   const responses = await Promise.all(
@@ -103,7 +105,7 @@ async function writeEnvironment(
     );
     return;
   }
-  if (exists(path)) return;
+  if (isAlreadyHere()) return;
   writeEnvFile(path, values, { sort: true });
 
   // Several projects can share one file: the strictest one decides.

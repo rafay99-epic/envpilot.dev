@@ -26,6 +26,7 @@ import {
   addToGitignore,
   unlinkedMainCheckout,
   ensureEnvInGitignore,
+  unignoredEnvFiles,
   findLocalConfigDir,
   findProjectConfigDir,
   getActiveProject,
@@ -1041,14 +1042,15 @@ function envIgnoredCheck(
   fixesApplied: string[]
 ): CheckResult {
   const id = "hygiene.gitignore-env";
-  const label = ".env ignored by git";
+  const label = "Env files ignored by git";
   if (!isGitRepo(root)) return skip(id, label, "not a git repository");
-  if (gitignoreHas(root, ".env")) return { id, label, status: "pass" };
+  const missing = unignoredEnvFiles(root).join(", ");
+  if (!missing) return { id, label, status: "pass" };
 
   if (options.fix) {
     ensureEnvInGitignore(root);
-    if (gitignoreHas(root, ".env")) {
-      fixesApplied.push(`added .env to ${join(root, ".gitignore")}`);
+    if (unignoredEnvFiles(root).length === 0) {
+      fixesApplied.push(`added ${missing} to ${join(root, ".gitignore")}`);
       return { id, label, status: "pass", detail: "added by --fix" };
     }
   }
@@ -1056,7 +1058,7 @@ function envIgnoredCheck(
     id,
     label,
     status: "warn",
-    detail: `.gitignore in ${root} does not list .env`,
+    detail: `git would pick up ${missing} in ${root}`,
     fix: "envpilot doctor --fix",
   };
 }

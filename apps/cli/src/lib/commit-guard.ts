@@ -295,7 +295,7 @@ export function worktreeHookState(directory?: string): WorktreeHookState {
       ? { state: "missing", hookPath }
       : { state: "installed", hookPath, ours };
   }
-  if (content.includes("envpilot hook post-checkout")) {
+  if (/^(?!\s*#).*envpilot hook post-checkout/m.test(content)) {
     return { state: "installed", hookPath, ours: false };
   }
   return ours

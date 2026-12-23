@@ -22,7 +22,7 @@ import {
   type ProjectConfigV2,
   type ProjectEntry,
 } from "../types/index.js";
-import { findRepoRoot, mainCheckoutOf } from "./worktree.js";
+import { findRepoRoot, isIgnored, mainCheckoutOf } from "./worktree.js";
 
 // Project config file name
 export const CONFIG_FILE_NAME = ".envpilot";
@@ -431,29 +431,36 @@ export function addToGitignore(
   atomicWriteFileSync(gitignorePath, newContent);
 }
 
-/**
- * Ensure .env is in .gitignore
- */
-export function ensureEnvInGitignore(directory: string = process.cwd()): void {
+/** Every env file the CLI can write. */
+const ENV_FILES = [".env", ".env.local", ".env.staging", ".env.production"];
+
+/** Which of them git would pick up here. A pattern such as `.env*` counts. */
+export function unignoredEnvFiles(directory: string): string[] {
   const gitignorePath = join(directory, ".gitignore");
+  const lines = existsSync(gitignorePath)
+    ? readFileSync(gitignorePath, "utf-8")
+        .split("\n")
+        .map((line) => line.trim())
+    : [];
+  return ENV_FILES.filter(
+    (name) =>
+      !lines.includes(name) && !isIgnored(join(directory, name), directory)
+  );
+}
 
-  if (!existsSync(gitignorePath)) {
-    atomicWriteFileSync(gitignorePath, ".env\n.env.local\n");
-    return;
-  }
-
-  const content = readFileSync(gitignorePath, "utf-8");
-  const lines = content.split("\n");
-
-  if (lines.some((line) => line.trim() === ".env")) {
-    return;
-  }
-
-  const newContent = content.endsWith("\n")
-    ? content + ".env\n"
-    : content + "\n.env\n";
-
-  atomicWriteFileSync(gitignorePath, newContent);
+/** Add the env files git does not ignore yet to .gitignore. */
+export function ensureEnvInGitignore(directory: string = process.cwd()): void {
+  const missing = unignoredEnvFiles(directory);
+  if (missing.length === 0) return;
+  const gitignorePath = join(directory, ".gitignore");
+  const content = existsSync(gitignorePath)
+    ? readFileSync(gitignorePath, "utf-8")
+    : "";
+  const separator = content === "" || content.endsWith("\n") ? "" : "\n";
+  atomicWriteFileSync(
+    gitignorePath,
+    `${content}${separator}${missing.join("\n")}\n`
+  );
 }
 
 const TEMPLATE_SUFFIXES = [".example", ".sample", ".template", ".dist"];

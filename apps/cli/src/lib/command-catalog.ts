@@ -362,7 +362,7 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description:
       'Print secrets for eval or redirection (eval "$(envpilot export)").',
     argv: ["export"],
-    args: "[--env <environment>] [--project <name-or-id>] [--format <format>]",
+    args: "[--env <environment>] [--project <name-or-id>] [--organization <id>] [--format <format>] [--allow-partial] [--no-cache]",
     examples: [
       ["export"],
       ["export", "--format", "env"],

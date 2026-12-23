@@ -23,6 +23,7 @@ import {
 import {
   addToGitignore,
   deleteProjectConfig,
+  ensureEnvInGitignore,
   findProjectConfigDir,
   readProjectConfigV2,
   unlinkedMainCheckout,
@@ -147,6 +148,25 @@ it("ignores a link where it was saved, not where the command ran", () => {
   expect(existsSync(join(web, ".gitignore"))).toBe(false);
 });
 
+describe("keeping env files out of git", () => {
+  const ignore = (content: string) => {
+    writeFileSync(join(main, ".gitignore"), content);
+    ensureEnvInGitignore(main);
+    ensureEnvInGitignore(main);
+    return readFileSync(join(main, ".gitignore"), "utf-8");
+  };
+
+  it("adds every env file the CLI writes, once", () => {
+    expect(ignore("node_modules\n.env")).toBe(
+      "node_modules\n.env\n.env.local\n.env.staging\n.env.production\n"
+    );
+  });
+
+  it("adds nothing when a pattern covers them", () => {
+    expect(ignore(".env*\n")).toBe(".env*\n");
+  });
+});
+
 it("knows when only the worktree is linked, not the main checkout", () => {
   git(main, "worktree", "add", "-q", tree);
   writeProjectConfigV2(config("p1", entry("p1", "development")), tree);
@@ -265,6 +285,13 @@ describe("installing the hook", () => {
     expect(worktreeHookState(main).state).toBe("missing");
     installWorktreeHook(main);
     expect(readFileSync(hook(), "utf-8")).toBe(good);
+  });
+
+  it("does not take a commented-out line for an installed hook", () => {
+    mkdirSync(join(main, ".git", "hooks"), { recursive: true });
+    writeFileSync(hook(), "#!/bin/sh\n# envpilot hook post-checkout\n");
+    installWorktreeHook(main);
+    expect(readFileSync(hook(), "utf-8")).toContain("WORKTREE_START");
   });
 
   it.each([
