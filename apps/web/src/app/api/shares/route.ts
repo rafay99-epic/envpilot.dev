@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@workos-inc/authkit-nextjs";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { z } from "zod";
@@ -43,6 +43,7 @@ export async function POST(request: Request) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const body = await request.json();
     const validation = createShareSchema.safeParse(body);
@@ -56,12 +57,7 @@ export async function POST(request: Request) {
     const data = validation.data;
 
     // Resolve Convex user
-    const convexUser = await convex.query(
-      api.features.users.users.getByWorkosId,
-      {
-        workosId: user.id,
-      }
-    );
+    const convexUser = await authed.query(api.features.users.users.me, {});
     if (!convexUser) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
@@ -73,7 +69,7 @@ export async function POST(request: Request) {
     // share (feature gating + rate limiting) in one composed Convex action;
     // the ciphertext crypto now lives in Convex, never in the web app.
     const expiresAt = Date.now() + data.ttlMs;
-    const result = await createAuthedConvexClient(accessToken!).action(
+    const result = await authed.action(
       api.features.variables.share.createWithPayload,
       {
         token,
@@ -150,6 +146,7 @@ export async function GET(request: Request) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { searchParams } = new URL(request.url);
     const variableId = searchParams.get("variableId");
@@ -162,17 +159,12 @@ export async function GET(request: Request) {
     }
 
     // Resolve Convex user to verify they have access
-    const convexUser = await convex.query(
-      api.features.users.users.getByWorkosId,
-      {
-        workosId: user.id,
-      }
-    );
+    const convexUser = await authed.query(api.features.users.users.me, {});
     if (!convexUser) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    const shares = await createAuthedConvexClient(accessToken!).query(
+    const shares = await authed.query(
       api.features.sharing.queries.listByVariable,
       {
         variableId: variableId as Id<"environmentVariables">,

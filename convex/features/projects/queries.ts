@@ -24,7 +24,7 @@ import { listWithStatsCore, listForUserCore } from "./helpers";
  * roles without the assignment bypass need an explicit projectMembers row.
  * Mirrors listWithStatsCore's visibility rule.
  */
-async function canViewProject(
+export async function canViewProject(
   ctx: Parameters<typeof getActiveMembership>[0],
   userId: Id<"users">,
   project: Doc<"projects">

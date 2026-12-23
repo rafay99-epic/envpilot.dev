@@ -3,6 +3,7 @@
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
+import { useAuthReady } from "./useAuthReady";
 
 /**
  * Hook for listing organizations for the current user
@@ -79,8 +80,9 @@ export function useOrganizationMemberCount(
 
 /** Authenticated organization lookup for dashboard slug routes. */
 export function useOrganizationBySlug(slug: string | undefined) {
+  const authReady = useAuthReady();
   return useQuery(
     api.features.organizations.queries.getBySlugForCurrentUser,
-    slug ? { slug } : "skip"
+    slug && authReady ? { slug } : "skip"
   );
 }

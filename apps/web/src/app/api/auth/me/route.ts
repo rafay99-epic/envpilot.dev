@@ -2,7 +2,7 @@ import { withAuth } from "@workos-inc/authkit-nextjs";
 import { connection } from "next/server";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import type { AuthUser, Organization } from "@/lib/auth";
@@ -29,16 +29,11 @@ export async function GET(request: Request) {
         { status: 401 }
       );
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
-    const convexUser = await getOrCreateConvexUser(convex, {
-      id: user.id,
-      email: user.email,
-      firstName: user.firstName ?? null,
-      lastName: user.lastName ?? null,
-      profilePictureUrl: user.profilePictureUrl ?? null,
-    });
+    const convexUser = await getOrCreateConvexUser(authed, user.id);
 
-    const organizations = (await createAuthedConvexClient(accessToken!).query(
+    const organizations = (await authed.query(
       api.features.organizations.queries.listForUser,
       {}
     )) as OrganizationWithMembershipRole[];
@@ -78,7 +73,7 @@ export async function GET(request: Request) {
     // map that getResolvedFeaturesBatch used to compute (~60 docs/org).
     const [orgTiers, perms] = await Promise.all([
       organizations.length > 0
-        ? convex.query(api.features.featureRegistry.queries.getOrgTiersBatch, {
+        ? authed.query(api.features.featureRegistry.queries.getOrgTiersBatch, {
             organizationIds: organizations.map(
               (o) => o._id as Id<"organizations">
             ),

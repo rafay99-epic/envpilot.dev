@@ -19,6 +19,7 @@ import {
 } from "../../lib/authz";
 import { requireAuthedUser, getAuthedUser } from "../../lib/identity";
 import { voidTombstones } from "./tombstones";
+import { notifyMemberUpdate } from "./notifications";
 import { createAuditLog } from "../../lib/audit";
 
 /**
@@ -381,6 +382,12 @@ export const accept = mutation({
           : "all",
       }),
       createdAt: now,
+    });
+
+    await notifyMemberUpdate(ctx, {
+      organizationId: invitation.organizationId,
+      subjectUserId: actor._id,
+      updateType: "added",
     });
 
     return invitation.organizationId;

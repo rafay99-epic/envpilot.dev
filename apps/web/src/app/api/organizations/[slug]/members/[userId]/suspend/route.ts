@@ -1,6 +1,6 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { NextResponse } from "next/server";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import { z } from "zod";
@@ -38,6 +38,7 @@ export async function POST(request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { slug, userId } = await params;
     if (!CONVEX_ID_PATTERN.test(userId)) {
@@ -47,7 +48,7 @@ export async function POST(request: Request, { params }: RouteParams) {
       );
     }
 
-    const resolved = await resolveOrgBySlug(convex, slug);
+    const resolved = await resolveOrgBySlug(authed, slug);
     if (!resolved) {
       return NextResponse.json(
         { error: "Organization not found" },
@@ -65,9 +66,7 @@ export async function POST(request: Request, { params }: RouteParams) {
       );
     }
 
-    const client = createAuthedConvexClient(accessToken!);
-
-    const result = await client.mutation(
+    const result = await authed.mutation(
       api.features.organizations.securityHold.suspendMemberAccess,
       {
         organizationId,
@@ -90,7 +89,7 @@ export async function POST(request: Request, { params }: RouteParams) {
     // would be the worst outcome here.
     const sweep = await Promise.all(
       (parsed.data.revokeCredentials ?? []).map((cred) =>
-        client
+        authed
           .mutation(api.features.api.keys.revoke, {
             keyId: cred.id as Id<"apiKeys">,
           })
@@ -140,6 +139,7 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { slug, userId } = await params;
     if (!CONVEX_ID_PATTERN.test(userId)) {
@@ -149,7 +149,7 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
       );
     }
 
-    const resolved = await resolveOrgBySlug(convex, slug);
+    const resolved = await resolveOrgBySlug(authed, slug);
     if (!resolved) {
       return NextResponse.json(
         { error: "Organization not found" },
@@ -157,7 +157,7 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
       );
     }
 
-    const result = await createAuthedConvexClient(accessToken!).mutation(
+    const result = await authed.mutation(
       api.features.organizations.securityHold.reinstateMemberAccess,
       {
         organizationId: resolved.organizationId,

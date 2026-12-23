@@ -2,15 +2,17 @@
 
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
+import { useAuthReady } from "./useAuthReady";
 import { Id } from "@convex/_generated/dataModel";
 
 /**
  * Hook to get all members of a project
  */
 export function useProjectMembers(projectId: Id<"projects"> | undefined) {
+  const authReady = useAuthReady();
   const members = useQuery(
     api.features.projects.members.listByProject,
-    projectId ? { projectId } : "skip"
+    projectId && authReady ? { projectId } : "skip"
   );
 
   return {

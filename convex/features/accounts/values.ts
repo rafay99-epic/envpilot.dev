@@ -234,7 +234,7 @@ export const updateWithCredentials = action({
     // WRITE when rotating credentials so the request is rejected BEFORE any
     // vault write; metadata-only stays on READ (the mutation still enforces
     // write and no vault write happens).
-    const account = await ctx.runQuery(api.features.accounts.queries.get, {
+    const account = await ctx.runQuery(internal.features.accounts.queries.get, {
       accountId: args.accountId,
       userId,
       minimumAccess: credentialsChanged ? "write" : "read",

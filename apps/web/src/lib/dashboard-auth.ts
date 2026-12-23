@@ -4,7 +4,7 @@ import { withAuth } from "@workos-inc/authkit-nextjs";
 import { io } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import type { AuthUser, Organization, RoleMeta } from "@/lib/auth";
 import { getOrCreateConvexUser } from "@/lib/convex-helpers";
@@ -55,16 +55,12 @@ export async function loadDashboardAuth(): Promise<DashboardAuthSeed> {
     redirect("/sign-in");
   }
 
+  const authed = createAuthedConvexClient(accessToken!);
+
   // ─── STEP 2: Critical — Convex user sync ──────────────────────────────
   let convexUser;
   try {
-    convexUser = await getOrCreateConvexUser(convex, {
-      id: user.id,
-      email: user.email,
-      firstName: user.firstName ?? null,
-      lastName: user.lastName ?? null,
-      profilePictureUrl: user.profilePictureUrl ?? null,
-    });
+    convexUser = await getOrCreateConvexUser(authed, user.id);
   } catch (err) {
     log.error("convex_user_sync_failed", { userId: user.id }, err);
     return {
@@ -99,21 +95,21 @@ export async function loadDashboardAuth(): Promise<DashboardAuthSeed> {
     // client falls back to /api/auth/me. Passing `actions` into the
     // AuthProvider is what lets the client SKIP its mount-time
     // /api/auth/me refetch — without it, every hard load duplicated this
-    // entire chain (getByWorkosId + listForUser + tiers + permissions).
+    // entire chain (users.me + listForUser + tiers + permissions).
     const [orgList, tierByGuess, permsByGuess] = await Promise.all([
-      createAuthedConvexClient(accessToken!).query(
+      authed.query(
         api.features.organizations.queries.listForUser,
         {}
       ) as Promise<OrganizationWithMembershipRole[]>,
       preferredOrgIdTyped
-        ? convex
+        ? authed
             .query(api.features.featureRegistry.queries.getOrgTiersBatch, {
               organizationIds: [preferredOrgIdTyped],
             })
             .catch(() => null)
         : Promise.resolve(null),
       preferredOrgIdTyped
-        ? createAuthedConvexClient(accessToken!)
+        ? authed
             .query(api.features.auth.queries.getMyPermissions, {
               organizationId: preferredOrgIdTyped,
             })
