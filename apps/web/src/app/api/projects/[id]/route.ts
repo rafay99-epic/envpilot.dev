@@ -1,6 +1,6 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { NextResponse } from "next/server";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { z } from "zod";
@@ -43,12 +43,12 @@ export async function GET(request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     // Sync the Convex user BEFORE any identity-authed query — a first-time
     // WorkOS session has no users row yet, so authed queries would fail
     // server-side before the row is created.
-    const convexUser = await getOrCreateConvexUser(convex, user);
-    const authed = createAuthedConvexClient(accessToken!);
+    const convexUser = await getOrCreateConvexUser(authed, user.id);
 
     // Get the project
     const project = await authed.query(api.features.projects.queries.getById, {
@@ -108,6 +108,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const body = await request.json();
     const validation = updateProjectSchema.safeParse(body);
@@ -120,8 +121,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     }
 
     // Sync the user before the identity-protected lookup.
-    await getOrCreateConvexUser(convex, user);
-    const authed = createAuthedConvexClient(accessToken!);
+    await getOrCreateConvexUser(authed, user.id);
     const existingProject = await authed.query(
       api.features.projects.queries.getById,
       {
@@ -164,12 +164,9 @@ export async function PATCH(request: Request, { params }: RouteParams) {
       vscodeAutoUnsyncOnClose,
     });
 
-    const project = await createAuthedConvexClient(accessToken!).query(
-      api.features.projects.queries.getById,
-      {
-        projectId: id as Id<"projects">,
-      }
-    );
+    const project = await authed.query(api.features.projects.queries.getById, {
+      projectId: id as Id<"projects">,
+    });
 
     return NextResponse.json({ project });
   } catch (error) {
@@ -189,11 +186,11 @@ export async function DELETE(request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     // getById requires a verified identity. Using the unauthenticated singleton
     // here made every delete fail before it reached the mutation.
-    await getOrCreateConvexUser(convex, user);
-    const authed = createAuthedConvexClient(accessToken!);
+    await getOrCreateConvexUser(authed, user.id);
     const existingProject = await authed.query(
       api.features.projects.queries.getById,
       {

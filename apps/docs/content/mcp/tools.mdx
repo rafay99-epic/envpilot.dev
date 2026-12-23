@@ -1,12 +1,12 @@
 ---
 title: Tools
-description: The nineteen MCP tools, what each one does, and what it costs.
+description: The twenty MCP tools, what each one does, and what it costs.
 icon: zap
 ---
 
 # Tools
 
-A [signed-in](/mcp/setup) connection gets nineteen tools. Your role decides what each one can see and change: the same projects, environments, variables, secret files, shared accounts and documentation you can use in the dashboard. Every value-returning call and every write is audited against you.
+A [signed-in](/mcp/setup) connection gets twenty tools. Your role decides what each one can see and change: the same projects, environments, variables, secret files, shared accounts and documentation you can use in the dashboard. Every value-returning call and every write is audited against you.
 
 ## Read tools
 
@@ -31,6 +31,7 @@ An agent can add and change the same things you can in the dashboard, under your
 
 | Tool                       | What it does                                                                        |
 | -------------------------- | ----------------------------------------------------------------------------------- |
+| `envpilot_create_project`  | Create a project, as the dashboard's New Project does                               |
 | `envpilot_create_variable` | Create a variable with a value in one or more environments                          |
 | `envpilot_update_variable` | Change the value or description of the variable that holds a key in one environment |
 | `envpilot_upload_file`     | Store a secret file at a path, or replace its contents with `replace: true`         |
@@ -126,7 +127,7 @@ payloads, commit SHAs — pass through untouched.
 | `list_projects`, `search`, `search_docs`, `get_doc`, `list_doc_drafts`, `list_files`, `list_accounts`, `list_requests`, `list_organizations` | 120/min metadata              | No      |
 | `get_variables`, `get_variable`, `get_account`                                                                                               | 30/min value pulls            | Yes     |
 | `get_file`                                                                                                                                   | File downloads, per person    | Yes     |
-| `create_variable`, `update_variable`, `create_account`                                                                                       | 30/min writes, per person     | Yes     |
+| `create_project`, `create_variable`, `update_variable`, `create_account`                                                                     | 30/min writes, per person     | Yes     |
 | `upload_file`                                                                                                                                | 20/min file uploads           | Yes     |
 | `create_doc`                                                                                                                                 | 30/hour per person, burst 10  | Yes     |
 | `update_doc_draft`                                                                                                                           | 120/hour per person, burst 40 | Yes     |

@@ -1,6 +1,6 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { NextRequest, NextResponse } from "next/server";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { z } from "zod";
@@ -27,9 +27,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { slug } = await params;
-    const resolved = await resolveOrgBySlug(convex, slug);
+    const resolved = await resolveOrgBySlug(authed, slug);
 
     if (!resolved) {
       return NextResponse.json(
@@ -54,21 +55,16 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     // Kept for its side effect: it ensures the caller has a Convex user row
     // before the mutation resolves their identity. The returned row is no
     // longer needed, because the self-transfer check moved into the mutation.
-    await getOrCreateConvexUser(convex, user);
+    await getOrCreateConvexUser(authed, user.id);
 
     // Authorization is enforced in the Convex mutation (assertOrgAction),
     // which also resolves the target address. There is deliberately no public
     // email lookup to call here: one would let any signed-in account probe
     // arbitrary addresses.
 
-    // Get org details for email notifications
-    const org = await convex.query(api.features.organizations.queries.getById, {
-      organizationId,
-    });
-
     // Execute the transfer. Denials come back as values, so the status code
     // is decided here rather than by matching an error message.
-    const result = await createAuthedConvexClient(accessToken!).mutation(
+    const result = await authed.mutation(
       api.features.organizations.mutations.transferOwnership,
       { organizationId, targetUserEmail }
     );
@@ -83,47 +79,6 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
             { error: "You cannot transfer ownership to yourself" },
             { status: 400 }
           );
-    }
-
-    const orgName = org?.name || "the organization";
-    const previousOwnerName =
-      user.firstName && user.lastName
-        ? `${user.firstName} ${user.lastName}`
-        : user.email;
-
-    // Send email to new owner (non-blocking)
-    try {
-      await convex.action(api.features.emails.emails.sendOrgTransferEmail, {
-        to: targetUserEmail,
-        organizationName: orgName,
-        previousOwnerName,
-        orgSlug: slug,
-      });
-    } catch (emailErr) {
-      log.error(
-        "org_transfer_email_failed",
-        { organizationId, targetUserEmail },
-        emailErr
-      );
-    }
-
-    // Send confirmation to previous owner (non-blocking)
-    try {
-      await convex.action(
-        api.features.emails.emails.sendOrgTransferConfirmationEmail,
-        {
-          to: user.email,
-          organizationName: orgName,
-          newOwnerEmail: targetUserEmail,
-          orgSlug: slug,
-        }
-      );
-    } catch (emailErr) {
-      log.error(
-        "org_transfer_confirmation_email_failed",
-        { organizationId, previousOwnerEmail: user.email },
-        emailErr
-      );
     }
 
     return NextResponse.json({

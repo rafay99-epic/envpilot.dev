@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
+import { useAuthReady } from "./useAuthReady";
 import { Id } from "@convex/_generated/dataModel";
 import { useTierStore } from "@/stores/tier-store";
 import { useAuthContext } from "@/components/auth";
@@ -101,9 +102,10 @@ export function useExtendedUsageSync() {
   const { organization } = useAuthContext();
   const orgId = organization?.id as Id<"organizations"> | undefined;
 
+  const authReady = useAuthReady();
   const usageData = useQuery(
     api.features.billing.tierLimits.getExtendedUsage,
-    orgId ? { organizationId: orgId } : "skip"
+    orgId && authReady ? { organizationId: orgId } : "skip"
   );
 
   const { setUsageData } = useTierStore();

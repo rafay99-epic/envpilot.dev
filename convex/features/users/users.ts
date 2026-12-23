@@ -1,34 +1,48 @@
-import { v } from "convex/values";
-import { internal } from "../../_generated/api";
-import { internalQuery, mutation, query } from "../../_generated/server";
-import { requireAuthedUser } from "../../lib/identity";
+import { v, ConvexError } from "convex/values";
+import { api, internal } from "../../_generated/api";
+import {
+  action,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+} from "../../_generated/server";
+import type { Doc } from "../../_generated/dataModel";
+import { getAuthedUser, requireAuthedUser } from "../../lib/identity";
 import { assertOrgAction } from "../../lib/authz";
 
 /**
  * User Queries and Mutations
  */
 
-/**
- * Public on purpose: API routes call getOrCreateConvexUser through the shared
- * UNAUTHENTICATED client before any Convex identity exists, and
- * dashboard-auth reads ban state off the result. Both take an identifier the
- * caller already holds, so neither is enumerable. Convex-side callers use
- * _getByWorkosId below instead.
- */
-export const getById = query({
-  args: { userId: v.id("users") },
-  handler: async (ctx, args) => {
-    return await ctx.db.get(args.userId);
-  },
+/** The signed-in caller's own row, or null before their first sync. */
+export const me = query({
+  args: {},
+  handler: async (ctx) => getAuthedUser(ctx),
 });
 
+/**
+ * Superseded by `me`. Kept for one release: web servers and open tabs from
+ * before it still call this, some without a session. A signed-in caller can
+ * only ask about themselves, and without a session nothing personal comes
+ * back: just what those servers need to let someone in or turn them away.
+ */
 export const getByWorkosId = query({
   args: { workosId: v.string() },
   handler: async (ctx, args) => {
-    return await ctx.db
+    const identity = await ctx.auth.getUserIdentity();
+    if (identity && identity.subject !== args.workosId) return null;
+    const user = await ctx.db
       .query("users")
       .withIndex("by_workos_id", (q) => q.eq("workosId", args.workosId))
       .first();
+    if (!user || identity) return user;
+    return {
+      _id: user._id,
+      workosId: user.workosId,
+      isBanned: user.isBanned,
+      banReason: user.banReason,
+    };
   },
 });
 
@@ -55,7 +69,57 @@ export const listAllForLoopsBackfill = internalQuery({
   },
 });
 
-export const upsert = mutation({
+/**
+ * Create or refresh the caller's row from WorkOS. The id comes from the
+ * verified session and the profile from the WorkOS API, never from the
+ * caller: admin access and invitations are both decided by this email.
+ */
+export const syncFromWorkos = action({
+  args: {},
+  handler: async (ctx): Promise<Doc<"users"> | null> => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) {
+      throw new ConvexError(
+        "Unauthenticated: no verified user identity on request"
+      );
+    }
+    const profile = await fetchWorkosUser(identity.subject);
+    await ctx.runMutation(internal.features.users.users._upsert, {
+      workosId: identity.subject,
+      email: profile.email,
+      name:
+        [profile.first_name, profile.last_name].filter(Boolean).join(" ") ||
+        undefined,
+      avatarUrl: profile.profile_picture_url || undefined,
+    });
+    return ctx.runQuery(api.features.users.users.me, {});
+  },
+});
+
+type WorkosUser = {
+  email: string;
+  first_name?: string | null;
+  last_name?: string | null;
+  profile_picture_url?: string | null;
+};
+
+async function fetchWorkosUser(workosId: string): Promise<WorkosUser> {
+  const apiKey = process.env.WORKOS_API_KEY;
+  if (!apiKey) throw new Error("WORKOS_API_KEY is not set in Convex");
+  const response = await fetch(
+    `https://api.workos.com/user_management/users/${encodeURIComponent(workosId)}`,
+    { headers: { Authorization: `Bearer ${apiKey}` } }
+  );
+  if (!response.ok) {
+    throw new Error(`WorkOS user lookup failed (${response.status})`);
+  }
+  const user = (await response.json()) as Partial<WorkosUser>;
+  if (!user.email) throw new Error("WorkOS user has no email");
+  return { ...user, email: user.email };
+}
+
+/** Internal: a public caller could put any email on any row. */
+export const _upsert = internalMutation({
   args: {
     workosId: v.string(),
     email: v.string(),

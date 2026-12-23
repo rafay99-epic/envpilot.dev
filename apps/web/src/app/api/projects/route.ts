@@ -1,6 +1,6 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { NextResponse } from "next/server";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import {
@@ -46,13 +46,13 @@ export async function GET(request: Request) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { searchParams } = new URL(request.url);
     const organizationId = searchParams.get("organizationId");
 
     // Ensure the `users` row exists so the session JWT resolves server-side.
-    await getOrCreateConvexUser(convex, user);
-    const authed = createAuthedConvexClient(accessToken!);
+    await getOrCreateConvexUser(authed, user.id);
 
     if (organizationId) {
       // Verify user is a member of the requested organization
@@ -101,6 +101,7 @@ export async function POST(request: Request) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const body = await request.json();
     const validation = createProjectSchema.safeParse(body);
@@ -113,13 +114,13 @@ export async function POST(request: Request) {
     }
 
     // Ensure the `users` row exists so the session JWT resolves server-side.
-    await getOrCreateConvexUser(convex, user);
+    await getOrCreateConvexUser(authed, user.id);
 
     const { name, slug, description, organizationId, icon, color } =
       validation.data;
 
     // Authorization is enforced in the Convex mutation (assertOrgAction + team_lead setting check)
-    const projectId = await createAuthedConvexClient(accessToken!).mutation(
+    const projectId = await authed.mutation(
       api.features.projects.mutations.create,
       {
         name,
@@ -131,12 +132,9 @@ export async function POST(request: Request) {
       }
     );
 
-    const project = await createAuthedConvexClient(accessToken!).query(
-      api.features.projects.queries.getById,
-      {
-        projectId,
-      }
-    );
+    const project = await authed.query(api.features.projects.queries.getById, {
+      projectId,
+    });
 
     return NextResponse.json({ project }, { status: 201 });
   } catch (error) {

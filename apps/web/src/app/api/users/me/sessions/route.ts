@@ -1,6 +1,6 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { NextResponse } from "next/server";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import { getOrCreateConvexUser } from "@/lib/convex-helpers";
 import { revokeWorkosSessions } from "@/lib/workos-sessions";
@@ -16,10 +16,11 @@ export async function GET() {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     // Ensure the `users` row exists so the session JWT resolves server-side.
-    await getOrCreateConvexUser(convex, user);
-    const sessions = await createAuthedConvexClient(accessToken!).query(
+    await getOrCreateConvexUser(authed, user.id);
+    const sessions = await authed.query(
       api.features.users.users.getOwnSessions,
       {}
     );
@@ -45,10 +46,11 @@ export async function DELETE() {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     // Ensure the `users` row exists so the session JWT resolves server-side.
-    await getOrCreateConvexUser(convex, user);
-    const result = await createAuthedConvexClient(accessToken!).mutation(
+    await getOrCreateConvexUser(authed, user.id);
+    const result = await authed.mutation(
       api.features.users.users.revokeOwnSessions,
       {}
     );

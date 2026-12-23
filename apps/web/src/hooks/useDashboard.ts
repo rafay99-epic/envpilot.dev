@@ -2,6 +2,7 @@
 
 import { useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
+import { useAuthReady } from "./useAuthReady";
 import { Id } from "@convex/_generated/dataModel";
 
 /**
@@ -35,9 +36,10 @@ export function useProjects(
 export function useDashboardStats(
   organizationId: Id<"organizations"> | undefined
 ) {
+  const authReady = useAuthReady();
   const stats = useQuery(
     api.features.dashboard.dashboard.getStats,
-    organizationId ? { organizationId } : "skip"
+    organizationId && authReady ? { organizationId } : "skip"
   );
 
   return {
@@ -74,9 +76,10 @@ export function useRecentActivity(
 export function useRecentProjects(
   organizationId: Id<"organizations"> | undefined
 ) {
+  const authReady = useAuthReady();
   const projects = useQuery(
     api.features.dashboard.dashboard.getRecentProjects,
-    organizationId ? { organizationId } : "skip"
+    organizationId && authReady ? { organizationId } : "skip"
   );
 
   return {
@@ -91,9 +94,10 @@ export function useRecentProjects(
 export function useTeamMembersQuickView(
   organizationId: Id<"organizations"> | undefined
 ) {
+  const authReady = useAuthReady();
   const members = useQuery(
     api.features.dashboard.dashboard.getTeamMembers,
-    organizationId ? { organizationId } : "skip"
+    organizationId && authReady ? { organizationId } : "skip"
   );
 
   return {
@@ -109,9 +113,10 @@ export function useAnalytics(
   organizationId: Id<"organizations"> | undefined,
   daysBack?: number
 ) {
+  const authReady = useAuthReady();
   const analytics = useQuery(
     api.features.dashboard.dashboard.getAnalytics,
-    organizationId ? { organizationId, daysBack } : "skip"
+    organizationId && authReady ? { organizationId, daysBack } : "skip"
   );
 
   return {
@@ -126,9 +131,10 @@ export function useAnalytics(
 export function useOnboardingStatus(
   organizationId: Id<"organizations"> | undefined
 ) {
+  const authReady = useAuthReady();
   const status = useQuery(
     api.features.dashboard.dashboard.getOnboardingStatus,
-    organizationId ? { organizationId } : "skip"
+    organizationId && authReady ? { organizationId } : "skip"
   );
 
   return {

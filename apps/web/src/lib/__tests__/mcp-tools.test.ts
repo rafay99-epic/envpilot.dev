@@ -38,6 +38,7 @@ describe("MCP tool definitions", () => {
     expect([...registeredTools().keys()].sort()).toEqual([
       "envpilot_create_account",
       "envpilot_create_doc",
+      "envpilot_create_project",
       "envpilot_create_variable",
       "envpilot_get_account",
       "envpilot_get_doc",

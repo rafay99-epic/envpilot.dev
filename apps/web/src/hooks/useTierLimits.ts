@@ -2,6 +2,7 @@
 
 import { useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
+import { useAuthReady } from "./useAuthReady";
 import { Id } from "@convex/_generated/dataModel";
 
 /**
@@ -36,9 +37,10 @@ export function useTierLimitCheck(
   action: TierAction,
   projectId?: Id<"projects">
 ) {
+  const authReady = useAuthReady();
   const data = useQuery(
     api.features.billing.tierLimits.checkTierLimit,
-    organizationId
+    organizationId && authReady
       ? {
           organizationId,
           action,

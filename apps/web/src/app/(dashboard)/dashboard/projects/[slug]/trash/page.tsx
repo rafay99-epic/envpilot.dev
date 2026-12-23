@@ -49,9 +49,7 @@ export default function TrashPage({ params }: TrashPageProps) {
   );
   const deletedAccounts = useQuery(
     api.features.accounts.queries.getDeleted,
-    projectId && convexUserId
-      ? { projectId, userId: convexUserId as Id<"users"> }
-      : "skip"
+    projectArgs
   );
 
   const deletedFiles = useQuery(

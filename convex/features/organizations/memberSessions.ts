@@ -4,6 +4,7 @@ import type { Id } from "../../_generated/dataModel";
 import { requireAuthedUser } from "../../lib/identity";
 import { assertOrgAction, assertCanManageUserAsync } from "../../lib/authz";
 import { createAuditLog } from "../../lib/audit";
+import { notifySessionsRevoked } from "./notifications";
 
 /**
  * Deactivate every active device session (CLI tokens + extension project
@@ -258,6 +259,14 @@ export const revokeMemberCliToken = mutation({
       },
     });
 
+    await notifySessionsRevoked(ctx, {
+      organizationId: args.organizationId,
+      targetUserId: token.userId,
+      revokedBy: actor,
+      revokedType: "cli",
+      revokedCount: 1,
+    });
+
     // The caller (Next.js route with the WorkOS SDK) revokes this WorkOS
     // session server-side so remote sign-out is real.
     return { success: true, sessionId: token.sessionId };
@@ -347,6 +356,14 @@ export const revokeMemberExtensionSession = mutation({
       },
     });
 
+    await notifySessionsRevoked(ctx, {
+      organizationId: args.organizationId,
+      targetUserId: access.userId,
+      revokedBy: actor,
+      revokedType: "extension",
+      revokedCount: 1,
+    });
+
     return { success: true };
   },
 });
@@ -418,6 +435,14 @@ export const revokeAllMemberSessions = mutation({
         revokedExtensionSessions: revokedExtensionCount,
         type: "all",
       },
+    });
+
+    await notifySessionsRevoked(ctx, {
+      organizationId: args.organizationId,
+      targetUserId: args.targetUserId,
+      revokedBy: actor,
+      revokedType: "all",
+      revokedCount: revokedCliCount + revokedExtensionCount,
     });
 
     return {

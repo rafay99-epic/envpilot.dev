@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { loginCommand } from "../commands/login.js";
 import { initCommand } from "../commands/init.js";
+import { projectsCommand } from "../commands/projects.js";
 import { pullCommand } from "../commands/pull.js";
 import { pushCommand } from "../commands/push.js";
 import { switchCommand } from "../commands/switch.js";
@@ -161,6 +162,38 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     keywords: ["link", "directory", "project", "environment"],
     topLevel: true,
     createCommand: () => initCommand,
+  },
+  {
+    id: "projects-create",
+    title: "Create project",
+    category: "Get Started",
+    description: "Create a project and link this directory to it.",
+    argv: ["projects", "create"],
+    args: "<name> [--organization <id-or-slug>] [--slug <slug>] [--description <text>] [--env <environment>] [--no-link] [--json]",
+    examples: [
+      ["projects", "create", "My App"],
+      ["projects", "create", "My App", "--organization", "acme", "--json"],
+    ],
+    websiteSurface:
+      "Same rules as New Project in the dashboard: role, plan limit, unique slug.",
+    notes: [
+      "Links the directory unless it is already linked, or with `--no-link`.",
+      "With `--json` it never prompts, so agents and scripts can use it.",
+    ],
+    keywords: ["new", "create", "project", "agent"],
+  },
+  {
+    id: "projects",
+    title: "Projects",
+    category: "Project",
+    description: "Create projects.",
+    argv: ["projects"],
+    examples: [["projects", "create", "My App"]],
+    websiteSurface: "Mirrors project creation in the dashboard.",
+    notes: ["`envpilot list projects` lists the ones you have."],
+    keywords: ["project", "create"],
+    topLevel: true,
+    createCommand: () => projectsCommand,
   },
   {
     id: "pull",
