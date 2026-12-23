@@ -127,3 +127,10 @@ export function projectsWithOwnValue(
   }
   return result;
 }
+
+/** Where a revealed value is kept: a changed variable gets a new key. */
+export function revealKey(
+  variable: Pick<OrgVariable, "_id" | "version">
+): string {
+  return `${variable._id}:${variable.version}`;
+}

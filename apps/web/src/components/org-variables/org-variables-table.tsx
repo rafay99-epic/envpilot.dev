@@ -16,7 +16,7 @@ import { TerminalBadge } from "@/components/dashboard/terminal-ui";
 import { TagBadge } from "@/components/variables";
 import { formatDateWith } from "@/lib/format";
 import { createLogger } from "@/lib/logger";
-import type { OrgVariable } from "@/lib/org-variables";
+import { revealKey, type OrgVariable } from "@/lib/org-variables";
 import { useTimeZone } from "@/hooks/useTimeZone";
 import { UsedIn } from "./used-in";
 
@@ -100,12 +100,6 @@ export function OrgVariablesTable({
   );
 }
 
-export function revealKey(
-  variable: Pick<OrgVariable, "_id" | "version">
-): string {
-  return `${variable._id}:${variable.version}`;
-}
-
 function VariableRow({
   variable,
   ownValueIn,
@@ -125,7 +119,6 @@ function VariableRow({
   onDelete?: () => void;
   tags?: Array<{ _id: string; name: string; color: string }>;
 }) {
-  const { rotationStatus: rotation } = variable;
   const [isValueVisible, setIsValueVisible] = useState(false);
   const [copied, setCopied] = useState(false);
   const timeZone = useTimeZone();
@@ -182,31 +175,7 @@ function VariableRow({
         <UsedIn variable={variable} ownValueIn={ownValueIn} />
       </td>
       <td className="whitespace-nowrap px-5 py-3">
-        <div className="flex flex-wrap gap-1">
-          {variable.environments.map((env) => (
-            <TerminalBadge key={env} color="green">
-              {env}
-            </TerminalBadge>
-          ))}
-          {rotation === "expiring_soon" && (
-            <TerminalBadge color="amber">expiring</TerminalBadge>
-          )}
-          {rotation === "expired" && (
-            <TerminalBadge color="red">expired</TerminalBadge>
-          )}
-          {variable.rotationFrequencyDays &&
-            variable.rotationFrequencyDays > 0 &&
-            rotation !== "expiring_soon" &&
-            rotation !== "expired" && (
-              <span className="inline-flex items-center gap-1 text-xs text-ink-subtle">
-                <RotateCcw className="h-3 w-3" />
-                {variable.rotationFrequencyDays}d
-              </span>
-            )}
-          {tags?.map((tag) => (
-            <TagBadge key={tag._id} name={tag.name} color={tag.color} />
-          ))}
-        </div>
+        <EnvironmentBadges variable={variable} tags={tags} />
       </td>
       <td className="whitespace-nowrap px-5 py-3 text-sm text-ink-subtle">
         {formatDateWith(variable.updatedAt, UPDATED_AT_OPTIONS, timeZone)}
@@ -268,5 +237,43 @@ function VariableRow({
         </div>
       </td>
     </tr>
+  );
+}
+
+/** Its environments, rotation state and tags. */
+function EnvironmentBadges({
+  variable,
+  tags,
+}: {
+  variable: OrgVariable;
+  tags?: Array<{ _id: string; name: string; color: string }>;
+}) {
+  const { rotationStatus: rotation } = variable;
+  return (
+    <div className="flex flex-wrap gap-1">
+      {variable.environments.map((env) => (
+        <TerminalBadge key={env} color="green">
+          {env}
+        </TerminalBadge>
+      ))}
+      {rotation === "expiring_soon" && (
+        <TerminalBadge color="amber">expiring</TerminalBadge>
+      )}
+      {rotation === "expired" && (
+        <TerminalBadge color="red">expired</TerminalBadge>
+      )}
+      {variable.rotationFrequencyDays &&
+        variable.rotationFrequencyDays > 0 &&
+        rotation !== "expiring_soon" &&
+        rotation !== "expired" && (
+          <span className="inline-flex items-center gap-1 text-xs text-ink-subtle">
+            <RotateCcw className="h-3 w-3" />
+            {variable.rotationFrequencyDays}d
+          </span>
+        )}
+      {tags?.map((tag) => (
+        <TagBadge key={tag._id} name={tag.name} color={tag.color} />
+      ))}
+    </div>
   );
 }

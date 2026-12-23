@@ -4,4 +4,4 @@ export {
   type OrgVariableAction,
 } from "./org-variable-dialogs";
 export { OrgVariablesFilters } from "./org-variables-filters";
-export { OrgVariablesTable, revealKey } from "./org-variables-table";
+export { OrgVariablesTable } from "./org-variables-table";

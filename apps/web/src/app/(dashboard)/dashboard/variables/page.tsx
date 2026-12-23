@@ -19,7 +19,6 @@ import {
   OrgVariableDialogs,
   OrgVariablesFilters,
   OrgVariablesTable,
-  revealKey,
   type OrgVariableAction,
 } from "@/components/org-variables";
 import {
@@ -39,6 +38,7 @@ import { createLogger } from "@/lib/logger";
 import {
   listOrgVariables,
   projectsWithOwnValue,
+  revealKey,
   rowRights,
   type OrgVariable,
   type OrgVariableFilters,
