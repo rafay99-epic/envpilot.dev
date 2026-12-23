@@ -15,6 +15,20 @@
 
 <!-- entry -->
 ---
+title: Every variable on one page
+version: v1.75.0
+date: 2026-12-23
+types: [feature]
+---
+
+The **Variables** page in the sidebar now lists every variable you can see, across all your projects, with a **Used in** column. A variable in one project shows that project's name. A shared one shows how many projects read it: click it for the names, and to see which projects use their own value instead.
+
+- Filter by project, environment or tag, or show only **Shared** variables or the ones in **One project**. Filters and search now cover the whole list, not just the part that had loaded.
+- **Add Variable** works from here: pick a project, then share it with more if you like.
+- Edit or delete a shared variable here and it changes for every project. Filter to one project first to change it only there.
+
+<!-- entry -->
+---
 title: Share one variable across projects from the Add drawer
 version: v1.73.0
 date: 2026-12-21
