@@ -463,8 +463,10 @@ export const getForReview = query({
     const current = await loadCurrent(ctx, request);
 
     // Stale means the proposal no longer describes the resource it was
-    // filed against, so approving it would apply to something else.
+    // filed against, so approving it would apply to something else. Once a
+    // request is decided, its own change is what moved the resource.
     const isStale =
+      request.status === "pending" &&
       request.expectedVersion !== undefined &&
       (current === null || current.version !== request.expectedVersion);
 

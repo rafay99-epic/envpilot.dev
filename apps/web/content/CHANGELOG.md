@@ -15,6 +15,17 @@
 
 <!-- entry -->
 ---
+title: A refusal now tells you why
+version: v1.76.1
+date: 2026-12-24
+types: [fix]
+---
+
+- When your role does not allow something, the dashboard, CLI and editor plugins now show the reason. Many of these used to say only "Server Error".
+- A change request that was approved no longer warns that its target changed after it was filed.
+
+<!-- entry -->
+---
 title: Your agent gets the tools your role allows
 version: v1.76.0
 date: 2026-12-24
