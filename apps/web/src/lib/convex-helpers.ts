@@ -2,17 +2,9 @@ import { ConvexHttpClient } from "convex/browser";
 import { api } from "@convex/_generated/api";
 import type { Id, Doc } from "@convex/_generated/dataModel";
 
-interface WorkOSUser {
-  id: string;
-  email: string;
-  firstName: string | null;
-  lastName: string | null;
-  profilePictureUrl: string | null;
-}
-
 // Short-TTL cache for workosId → user row. ~30 API route handlers call
 // getOrCreateConvexUser at the top of every request, each paying a
-// getByWorkosId query for a row that changes ~never (profile edits only).
+// users.me query for a row that changes ~never (profile edits only).
 // 30s of per-server-instance staleness is harmless: ban/suspend enforcement
 // happens inside Convex on every authed call regardless of this cache.
 // ponytail: module-level Map, cleared by TTL only — the real fix is the
@@ -21,41 +13,28 @@ const userCache = new Map<string, { user: Doc<"users">; expires: number }>();
 const USER_CACHE_TTL_MS = 30_000;
 
 /**
- * Get or create a Convex user from WorkOS user data
+ * The signed-in user's Convex row, created on their first request. The row is
+ * always the token's own: Convex reads the profile from WorkOS itself, so
+ * `workosId` here is only the cache key.
  */
 export async function getOrCreateConvexUser(
-  convex: ConvexHttpClient,
-  workosUser: WorkOSUser
+  authedConvex: ConvexHttpClient,
+  workosId: string
 ): Promise<Doc<"users">> {
-  const cached = userCache.get(workosUser.id);
+  const cached = userCache.get(workosId);
   if (cached && cached.expires > Date.now()) {
     return cached.user;
   }
 
-  let convexUser = await convex.query(api.features.users.users.getByWorkosId, {
-    workosId: workosUser.id,
-  });
-
-  if (!convexUser) {
-    const userId = await convex.mutation(api.features.users.users.upsert, {
-      workosId: workosUser.id,
-      email: workosUser.email,
-      name:
-        workosUser.firstName && workosUser.lastName
-          ? `${workosUser.firstName} ${workosUser.lastName}`.trim()
-          : workosUser.firstName || workosUser.lastName || undefined,
-      avatarUrl: workosUser.profilePictureUrl || undefined,
-    });
-    convexUser = await convex.query(api.features.users.users.getById, {
-      userId,
-    });
-  }
+  const convexUser =
+    (await authedConvex.query(api.features.users.users.me, {})) ??
+    (await authedConvex.action(api.features.users.users.syncFromWorkos, {}));
 
   if (!convexUser) {
     throw new Error("Failed to sync user");
   }
 
-  userCache.set(workosUser.id, {
+  userCache.set(workosId, {
     user: convexUser,
     expires: Date.now() + USER_CACHE_TTL_MS,
   });

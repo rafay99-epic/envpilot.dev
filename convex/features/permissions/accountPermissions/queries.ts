@@ -1,6 +1,7 @@
 import { v } from "convex/values";
-import { query, MutationCtx, QueryCtx } from "../../../_generated/server";
-import { Id } from "../../../_generated/dataModel";
+import { query, type QueryCtx } from "../../../_generated/server";
+import type { Doc, Id } from "../../../_generated/dataModel";
+import { getAuthedUser } from "../../../lib/identity";
 import { batchGetUsers, userInfo } from "../../../lib/users";
 import {
   assertProjectAction,
@@ -18,68 +19,21 @@ import {
  * to the account's project; developers can never manage grants.
  */
 
-type PermissionCheckResult = {
-  canManage: boolean;
-  reason?: string;
-  membership?: {
-    role: OrgRole;
-    organizationId: Id<"organizations">;
-    userId: Id<"users">;
-  };
-};
-
-/** Grantable permission levels for accounts. Only read/write exist. */
-const GRANTABLE_PERMISSIONS = ["read", "write"] as const;
-
-/**
- * Check if a user can manage permissions for an account (non-throwing).
- * Backed by the exact same path the mutations enforce, so frontend answers
- * always match backend enforcement.
- */
-async function checkCanManagePermissions(
-  ctx: MutationCtx | QueryCtx,
-  accountId: Id<"projectAccounts">,
+/** Whether the user may manage grants on an account, as the mutations decide. */
+async function canManageGrants(
+  ctx: QueryCtx,
+  account: Doc<"projectAccounts">,
   userId: Id<"users">
-): Promise<PermissionCheckResult> {
-  const account = await ctx.db.get(accountId);
-  if (!account || account.deletedAt) {
-    return { canManage: false, reason: "Account not found" };
-  }
-
-  const project = await ctx.db.get(account.projectId);
-  if (!project || project.deletedAt) {
-    return { canManage: false, reason: "Project not found" };
-  }
-
-  try {
-    const { orgRole } = await assertProjectAction(
-      ctx,
-      userId,
-      account.projectId,
-      "project:manage_account_permissions"
-    );
-
-    return {
-      canManage: true,
-      membership: {
-        role: orgRole,
-        organizationId: project.organizationId,
-        userId,
-      },
-    };
-  } catch (err) {
-    console.error("accountPermissions.checkCanManagePermissions.denied", {
-      accountId,
-      userId,
-      projectId: account.projectId,
-      error: String(err),
-    });
-    return {
-      canManage: false,
-      reason:
-        "Only owners, project managers, and team leads assigned to the project can manage account permissions",
-    };
-  }
+): Promise<boolean> {
+  return assertProjectAction(
+    ctx,
+    userId,
+    account.projectId,
+    "project:manage_account_permissions"
+  ).then(
+    () => true,
+    () => false
+  );
 }
 
 // Full accountPermissions doc shape, for `returns` validators that spread docs
@@ -130,6 +84,12 @@ export const getForAccount = query({
     })
   ),
   handler: async (ctx, args) => {
+    // Grants carry other members' emails: only for people who manage them.
+    const caller = await getAuthedUser(ctx);
+    const account = await ctx.db.get(args.accountId);
+    if (!caller || !account || account.deletedAt) return [];
+    if (!(await canManageGrants(ctx, account, caller._id))) return [];
+
     const permissions = await ctx.db
       .query("accountPermissions")
       .withIndex("by_account", (q) => q.eq("accountId", args.accountId))
@@ -174,7 +134,8 @@ export const getForAccount = query({
 export const getAssignableMembers = query({
   args: {
     accountId: v.id("projectAccounts"),
-    requestingUserId: v.id("users"),
+    /** Ignored: the caller comes from the session. Older clients send it. */
+    requestingUserId: v.optional(v.id("users")),
   },
   returns: v.array(
     v.object({
@@ -187,6 +148,9 @@ export const getAssignableMembers = query({
     })
   ),
   handler: async (ctx, args) => {
+    const caller = await getAuthedUser(ctx);
+    if (!caller) return [];
+
     const account = await ctx.db.get(args.accountId);
     if (!account || account.deletedAt) {
       return [];
@@ -202,7 +166,7 @@ export const getAssignableMembers = query({
     try {
       const auth = await assertProjectAction(
         ctx,
-        args.requestingUserId,
+        caller._id,
         account.projectId,
         "project:manage_account_permissions"
       );
@@ -210,7 +174,7 @@ export const getAssignableMembers = query({
     } catch (err) {
       console.error("accountPermissions.getAssignableMembers.denied", {
         accountId: args.accountId,
-        requestingUserId: args.requestingUserId,
+        requestingUserId: caller._id,
         projectId: account.projectId,
         error: String(err),
       });
@@ -254,7 +218,7 @@ export const getAssignableMembers = query({
       ctx,
       requesterRole,
       orgMembers.filter((member) => {
-        if (member.userId === args.requestingUserId) return false;
+        if (member.userId === caller._id) return false;
         if (usersWithPermissions.has(member.userId.toString())) return false;
         return true;
       })
@@ -282,41 +246,5 @@ export const getAssignableMembers = query({
     });
 
     return assignableMembers.filter((member) => member !== null);
-  },
-});
-
-/**
- * Check if a user can manage permissions for a specific account.
- * Backed by the same authorization path the mutations enforce.
- */
-export const canManageAccountPermissions = query({
-  args: {
-    accountId: v.id("projectAccounts"),
-    userId: v.id("users"),
-  },
-  returns: v.object({
-    canManage: v.boolean(),
-    reason: v.optional(v.string()),
-    role: v.optional(orgRoleValidator),
-    allowedPermissions: v.optional(
-      v.array(v.union(v.literal("read"), v.literal("write")))
-    ),
-  }),
-  handler: async (ctx, args) => {
-    const check = await checkCanManagePermissions(
-      ctx,
-      args.accountId,
-      args.userId
-    );
-
-    if (!check.canManage || !check.membership) {
-      return { canManage: false, reason: check.reason };
-    }
-
-    return {
-      canManage: true,
-      role: check.membership.role,
-      allowedPermissions: [...GRANTABLE_PERMISSIONS],
-    };
   },
 });

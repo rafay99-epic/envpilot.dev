@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation } from "../../_generated/server";
-import { api } from "../../_generated/api";
+import { internal } from "../../_generated/api";
 
 /**
  * Variable-change notifications, fanned out from the backend.
@@ -50,7 +50,7 @@ export const notifyBatchCreated = internalMutation({
       // so this stays a pure fan-out with no preference logic duplicated.
       await ctx.scheduler.runAfter(
         0,
-        api.features.emails.emails.sendVariableBatchEmail,
+        internal.features.emails.emails.sendVariableBatchEmail,
         {
           userId: user._id,
           to: user.email,

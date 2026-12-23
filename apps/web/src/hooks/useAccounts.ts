@@ -59,13 +59,12 @@ export function useAccountGrants(accountId: Id<"projectAccounts"> | undefined) {
 
 /** Org members eligible to receive a grant on this account. */
 export function useAssignableAccountMembers(
-  accountId: Id<"projectAccounts"> | undefined,
-  requestingUserId: Id<"users"> | undefined
+  accountId: Id<"projectAccounts"> | undefined
 ) {
   return useQuery(
     convexApi.features.permissions.accountPermissions.queries
       .getAssignableMembers,
-    accountId && requestingUserId ? { accountId, requestingUserId } : "skip"
+    accountId ? { accountId } : "skip"
   );
 }
 
@@ -193,7 +192,6 @@ interface RevealAccountArgs {
   vaultRef: string;
   /** Retained for log context only — authorization is by resource, not org. */
   organizationId: string;
-  userId: Id<"users">;
 }
 
 /**
@@ -211,7 +209,6 @@ export function useRevealAccount() {
     accountId,
     vaultRef,
     organizationId,
-    userId,
   }: RevealAccountArgs): Promise<AccountVaultPayload | null> => {
     try {
       const value = await revealSecret(vaultRef);
@@ -221,7 +218,7 @@ export function useRevealAccount() {
       }
 
       // Fire-and-forget audit — never block the reveal on the log write.
-      void logAccess({ accountId, accessedBy: userId }).catch((err) => {
+      void logAccess({ accountId }).catch((err) => {
         log.warn("account_log_access_failed", {
           accountId,
           reason: err instanceof Error ? err.message : "unknown_error",

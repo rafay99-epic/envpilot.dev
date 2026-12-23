@@ -1,6 +1,7 @@
 "use client";
 
-import { useConvexAuth, useQuery, useMutation } from "convex/react";
+import { useQuery, useMutation } from "convex/react";
+import { useAuthReady } from "./useAuthReady";
 import { api as convexApi } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 
@@ -233,16 +234,6 @@ export function useSharedWithMe() {
     convexApi.features.docs.shares.listSharedWithMe,
     useAuthReady() ? {} : "skip"
   ) as SharedWithMeEntry[] | undefined;
-}
-
-/**
- * Both queries above require a signed-in caller, and the dashboard renders
- * before the token reaches the Convex socket; firing then throws
- * "Unauthenticated" (see useConvexUser).
- */
-function useAuthReady(): boolean {
-  const { isLoading, isAuthenticated } = useConvexAuth();
-  return !isLoading && isAuthenticated;
 }
 
 /**

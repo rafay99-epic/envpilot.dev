@@ -147,55 +147,6 @@ const orgRoleValidator = v.string();
 // QUERIES
 // ==========================================
 
-export const getForVariable = query({
-  args: { variableId: v.id("environmentVariables") },
-  returns: v.array(
-    v.object({
-      ...permissionDocFields,
-      user: userInfoValidator,
-      grantedByUser: v.union(
-        v.object({ name: v.optional(v.string()), email: v.string() }),
-        v.null()
-      ),
-      revokedByUser: v.union(
-        v.object({ name: v.optional(v.string()), email: v.string() }),
-        v.null()
-      ),
-    })
-  ),
-  handler: async (ctx, args) => {
-    const permissions = await ctx.db
-      .query("variablePermissions")
-      .withIndex("by_variable", (q) => q.eq("variableId", args.variableId))
-      .collect();
-
-    const allUserIds = permissions.flatMap((p) => [
-      p.userId,
-      p.grantedBy,
-      p.revokedBy,
-    ]);
-    const userMap = await batchGetUsers(ctx, allUserIds);
-
-    return permissions.map((perm) => {
-      const user = userMap.get(perm.userId.toString());
-      const grantedBy = userMap.get(perm.grantedBy.toString());
-      const revokedBy = perm.revokedBy
-        ? userMap.get(perm.revokedBy.toString())
-        : undefined;
-      return {
-        ...perm,
-        user: userInfo(user),
-        grantedByUser: grantedBy
-          ? { name: grantedBy.name, email: grantedBy.email }
-          : null,
-        revokedByUser: revokedBy
-          ? { name: revokedBy.name, email: revokedBy.email }
-          : null,
-      };
-    });
-  },
-});
-
 const getForUserReturns = v.array(
   v.object({
     ...permissionDocFields,
@@ -322,43 +273,6 @@ export const checkPermission = query({
       grantedPermission: permission.permission,
       expiresAt: permission.expiresAt,
     };
-  },
-});
-
-export const getHistory = query({
-  args: {
-    variableId: v.id("environmentVariables"),
-    limit: v.optional(v.number()),
-  },
-  returns: v.array(
-    v.object({
-      ...permissionDocFields,
-      userName: v.string(),
-      grantedByName: v.string(),
-    })
-  ),
-  handler: async (ctx, args) => {
-    const permissions = await ctx.db
-      .query("variablePermissions")
-      .withIndex("by_variable", (q) => q.eq("variableId", args.variableId))
-      .take(args.limit ?? 100);
-
-    const sorted = [...permissions].sort((a, b) => b.grantedAt - a.grantedAt);
-
-    const historyWithUsers = await Promise.all(
-      sorted.map(async (perm) => {
-        const user = await ctx.db.get(perm.userId);
-        const grantedBy = await ctx.db.get(perm.grantedBy);
-
-        return {
-          ...perm,
-          userName: user?.name ?? user?.email ?? "Unknown",
-          grantedByName: grantedBy?.name ?? grantedBy?.email ?? "Unknown",
-        };
-      })
-    );
-
-    return historyWithUsers;
   },
 });
 
@@ -521,87 +435,5 @@ export const canManageVariablePermissions = query({
       // "admin" is legacy and no longer grantable by anyone
       allowedPermissions: [...GRANTABLE_PERMISSIONS],
     };
-  },
-});
-
-export const getUsersWithProjectAccess = query({
-  args: { projectId: v.id("projects") },
-  returns: v.array(
-    v.object({
-      user: userInfoValidator,
-      variables: v.array(v.object({ key: v.string(), permission: v.string() })),
-      totalVariables: v.number(),
-    })
-  ),
-  handler: async (ctx, args) => {
-    // Capped (mirrors the perProjectLimit convention in variables.ts) instead
-    // of an unbounded collect — variablePermissions has no project-scoped
-    // index (see below), so this bounds the fan-out width too. Projects past
-    // this cap will only show access for their first GET_USERS_VARIABLES_CAP
-    // variables; that mirrors the same tradeoff variables.ts's other
-    // per-project list queries already accept.
-    const variables = (
-      await ctx.db
-        .query("environmentVariables")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .take(GET_USERS_VARIABLES_CAP)
-    ).filter((variable) => !variable.deletedAt);
-
-    // variablePermissions has no project-scoped index (it would require
-    // denormalizing projectId onto every grant row plus a backfill migration
-    // — out of scope for this pass; see convex/permissions.ts module notes),
-    // so one indexed read per variable is the minimum. Run them concurrently
-    // (instead of awaiting in a sequential loop) and fold into the user map in
-    // a single pass. Promise.all preserves order, so the resulting user
-    // ordering matches the old loop.
-    const permsPerVariable = await Promise.all(
-      variables.map(async (variable) => ({
-        variable,
-        permissions: (
-          await ctx.db
-            .query("variablePermissions")
-            .withIndex("by_variable", (q) => q.eq("variableId", variable._id))
-            .collect()
-        ).filter((p) => p.isActive),
-      }))
-    );
-
-    const userPermissions = new Map<
-      string,
-      { userId: Id<"users">; variables: { key: string; permission: string }[] }
-    >();
-
-    for (const { variable, permissions } of permsPerVariable) {
-      for (const perm of permissions) {
-        const userIdStr = perm.userId.toString();
-        let entry = userPermissions.get(userIdStr);
-        if (!entry) {
-          entry = { userId: perm.userId, variables: [] };
-          userPermissions.set(userIdStr, entry);
-        }
-        entry.variables.push({
-          key: variable.key,
-          permission: perm.permission,
-        });
-      }
-    }
-
-    // Resolve distinct users once (deduped) instead of a get() per entry.
-    const entries = Array.from(userPermissions.values());
-    const userMap = await batchGetUsers(
-      ctx,
-      entries.map((e) => e.userId)
-    );
-
-    return entries
-      .map((entry) => {
-        const user = userMap.get(entry.userId.toString());
-        return {
-          user: userInfo(user),
-          variables: entry.variables,
-          totalVariables: entry.variables.length,
-        };
-      })
-      .filter((r) => r.user !== null);
   },
 });

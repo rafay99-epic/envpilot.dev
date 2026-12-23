@@ -10,6 +10,7 @@ import { resolveFeatureValue } from "../featureRegistry/resolver";
 import {
   normalizeOrgRole,
   getActiveMembership,
+  getCallerMembership,
   getRoleProfile,
   bypassesAssignment,
   hasCapability,
@@ -29,6 +30,8 @@ export const getStats = query({
     organizationId: v.id("organizations"),
   },
   handler: async (ctx, args) => {
+    if (!(await getCallerMembership(ctx, args.organizationId))) return null;
+
     // Real projects only — a workspace is a project row, and counting one
     // here would inflate every number on the dashboard.
     const projects = await activeProjectsQuery(
@@ -238,6 +241,8 @@ export const getRecentProjects = query({
     organizationId: v.id("organizations"),
   },
   handler: async (ctx, args) => {
+    if (!(await getCallerMembership(ctx, args.organizationId))) return [];
+
     const projects = await activeProjectsQuery(ctx.db, args.organizationId)
       .order("desc")
       .take(5);
@@ -284,6 +289,8 @@ export const getTeamMembers = query({
     organizationId: v.id("organizations"),
   },
   handler: async (ctx, args) => {
+    if (!(await getCallerMembership(ctx, args.organizationId))) return [];
+
     const memberships = await ctx.db
       .query("organizationMembers")
       .withIndex("by_organization", (q) =>
@@ -323,6 +330,8 @@ export const getOnboardingStatus = query({
     organizationId: v.id("organizations"),
   },
   handler: async (ctx, args) => {
+    if (!(await getCallerMembership(ctx, args.organizationId))) return null;
+
     // Check if any projects exist
     const projects = await activeProjectsQuery(
       ctx.db,
@@ -388,6 +397,8 @@ export const getAnalytics = query({
     daysBack: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    if (!(await getCallerMembership(ctx, args.organizationId))) return null;
+
     const requestedDays = args.daysBack ?? 30;
 
     // Resolve analytics retention limit for this org

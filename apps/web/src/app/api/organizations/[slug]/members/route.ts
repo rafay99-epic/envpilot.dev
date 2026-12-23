@@ -1,6 +1,6 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { NextResponse } from "next/server";
-import { convex, createAuthedConvexClient } from "@/lib/convex-client";
+import { createAuthedConvexClient } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
 import {
@@ -53,9 +53,10 @@ export async function GET(_request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { slug } = await params;
-    const resolved = await resolveOrgBySlug(convex, slug);
+    const resolved = await resolveOrgBySlug(authed, slug);
 
     if (!resolved) {
       return NextResponse.json(
@@ -67,8 +68,7 @@ export async function GET(_request: Request, { params }: RouteParams) {
     const { organizationId } = resolved;
     // Ensure the `users` row exists so the session JWT resolves in the
     // authenticated Convex calls below.
-    await getOrCreateConvexUser(convex, user);
-    const authed = createAuthedConvexClient(accessToken!);
+    await getOrCreateConvexUser(authed, user.id);
 
     // Check membership
     const membership = await authed.query(
@@ -85,8 +85,8 @@ export async function GET(_request: Request, { params }: RouteParams) {
       );
     }
 
-    const members = await convex.query(
-      api.features.organizations.queries.getMembers,
+    const members = await authed.query(
+      api.features.organizations.queries.getMembersForCurrentUser,
       {
         organizationId,
       }
@@ -121,9 +121,10 @@ export async function POST(request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { slug } = await params;
-    const resolved = await resolveOrgBySlug(convex, slug);
+    const resolved = await resolveOrgBySlug(authed, slug);
 
     if (!resolved) {
       return NextResponse.json(
@@ -144,29 +145,14 @@ export async function POST(request: Request, { params }: RouteParams) {
       );
     }
 
-    const convexUser = await getOrCreateConvexUser(convex, user);
+    await getOrCreateConvexUser(authed, user.id);
 
     // Authorization is enforced in the Convex mutation (assertOrgAction + assertCanAssignRole)
     const { email, role, projectIds, environments } = validation.data;
 
-    // Get organization details for the email
-    const organization = await convex.query(
-      api.features.organizations.queries.getById,
-      {
-        organizationId,
-      }
-    );
-
-    if (!organization) {
-      return NextResponse.json(
-        { error: "Organization not found" },
-        { status: 404 }
-      );
-    }
-
     log.info("invite_create_start", { role, organizationId });
 
-    const result = await createAuthedConvexClient(accessToken!).mutation(
+    const result = await authed.mutation(
       api.features.organizations.invitations.create,
       {
         email,
@@ -183,23 +169,17 @@ export async function POST(request: Request, { params }: RouteParams) {
       token: tokenPrefix(result.token),
     });
 
-    // Send invitation email
-    const inviterName = convexUser.name || convexUser.email || "A team member";
-    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000; // 7 days default
-
     log.info("invite_email_send", { organizationId });
 
-    const emailResult = await convex.action(
-      api.features.emails.emails.sendInvitationEmail,
-      {
-        to: email,
-        inviterName,
-        organizationName: organization.name,
-        role,
-        token: result.token,
-        expiresAt,
-      }
-    );
+    // The invitation exists either way, so a failed send is reported, not thrown.
+    const emailResult = await authed
+      .action(api.features.organizations.notifications.sendInvitationEmail, {
+        invitationId: result.invitationId,
+      })
+      .catch((error: unknown) => ({
+        success: false,
+        error: sanitizeConvexError(error),
+      }));
 
     if (!emailResult.success) {
       log.error("invite_email_failed", { error: emailResult.error });
@@ -245,9 +225,10 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { slug } = await params;
-    const resolved = await resolveOrgBySlug(convex, slug);
+    const resolved = await resolveOrgBySlug(authed, slug);
 
     if (!resolved) {
       return NextResponse.json(
@@ -268,33 +249,18 @@ export async function PATCH(request: Request, { params }: RouteParams) {
       );
     }
 
-    const convexUser = await getOrCreateConvexUser(convex, user);
+    await getOrCreateConvexUser(authed, user.id);
 
     // Authorization is enforced in the Convex mutation (org:change_role is owner-only)
     const { userId: targetUserId, role } = validation.data;
 
-    // Get target user info before updating
-    const targetUser = await convex.query(api.features.users.users.getById, {
-      userId: targetUserId as Id<"users">,
-    });
-
-    await createAuthedConvexClient(accessToken!).mutation(
+    await authed.mutation(
       api.features.organizations.mutations.updateMemberRole,
       {
         organizationId,
         userId: targetUserId as Id<"users">,
         newRole: role,
       }
-    );
-
-    // Notify org members about the role change (non-blocking)
-    const roleDisplay = roleLabel(role);
-    notifyMemberUpdate(
-      targetUserId as Id<"users">,
-      targetUser?.name || targetUser?.email || "A member",
-      organizationId,
-      "role_changed",
-      roleDisplay
     );
 
     return NextResponse.json({ updated: true });
@@ -318,9 +284,10 @@ export async function DELETE(request: Request, { params }: RouteParams) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const { slug } = await params;
-    const resolved = await resolveOrgBySlug(convex, slug);
+    const resolved = await resolveOrgBySlug(authed, slug);
 
     if (!resolved) {
       return NextResponse.json(
@@ -351,31 +318,15 @@ export async function DELETE(request: Request, { params }: RouteParams) {
 
     const targetUserId = targetUserIdParam as Id<"users">;
 
-    const convexUser = await getOrCreateConvexUser(convex, user);
+    await getOrCreateConvexUser(authed, user.id);
 
     // Authorization is enforced in the Convex mutation (assertOrgAction + assertCanManageUser)
     // Users can remove themselves; the mutation handles self-removal logic.
 
-    // Get target user info before removing
-    const targetUser = await convex.query(api.features.users.users.getById, {
+    await authed.mutation(api.features.organizations.mutations.removeMember, {
+      organizationId,
       userId: targetUserId,
     });
-
-    await createAuthedConvexClient(accessToken!).mutation(
-      api.features.organizations.mutations.removeMember,
-      {
-        organizationId,
-        userId: targetUserId,
-      }
-    );
-
-    // Notify org members about the removal (non-blocking)
-    notifyMemberUpdate(
-      targetUserId,
-      targetUser?.name || targetUser?.email || "A member",
-      organizationId,
-      "removed"
-    );
 
     return NextResponse.json({ removed: true });
   } catch (error) {
@@ -384,56 +335,6 @@ export async function DELETE(request: Request, { params }: RouteParams) {
     return NextResponse.json(
       { error: "Failed to remove member" },
       { status: 500 }
-    );
-  }
-}
-
-/**
- * Notify org members about a team change (non-blocking).
- */
-async function notifyMemberUpdate(
-  subjectUserId: Id<"users">,
-  memberName: string,
-  organizationId: Id<"organizations">,
-  updateType: "added" | "removed" | "role_changed",
-  role?: string
-) {
-  try {
-    const org = await convex.query(api.features.organizations.queries.getById, {
-      organizationId,
-    });
-    const members = await convex.query(
-      api.features.organizations.queries.getMembers,
-      {
-        organizationId,
-      }
-    );
-    const orgName = org?.name || "Unknown organization";
-
-    for (const member of members) {
-      if (!member?.user?.email || member.user._id === subjectUserId) continue;
-      convex
-        .action(api.features.emails.emails.sendMemberUpdateEmail, {
-          userId: member.user._id,
-          to: member.user.email,
-          organizationName: orgName,
-          memberName,
-          updateType,
-          role,
-        })
-        .catch((err: unknown) =>
-          log.error(
-            "member_update_email_failed",
-            { organizationId, updateType, subjectUserId },
-            err
-          )
-        );
-    }
-  } catch (err) {
-    log.error(
-      "member_update_notification_failed",
-      { organizationId, updateType, subjectUserId },
-      err
     );
   }
 }

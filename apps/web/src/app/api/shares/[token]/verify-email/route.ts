@@ -2,9 +2,7 @@ import { NextResponse } from "next/server";
 import { convex } from "@/lib/convex-client";
 import { api } from "@convex/_generated/api";
 import { z } from "zod";
-import crypto from "crypto";
 import * as Sentry from "@sentry/nextjs";
-import { sendShareOtpEmail } from "@/lib/share-emails";
 import { isRateLimitError } from "@/lib/error-messages";
 
 const verifyEmailSchema = z.object({
@@ -34,37 +32,9 @@ export async function POST(
 
     const { email } = validation.data;
 
-    // Generate a 6-digit OTP
-    const otp = crypto.randomInt(0, 1000000).toString().padStart(6, "0");
-
-    // Hash the OTP with SHA-256 before storing
-    const otpHash = crypto.createHash("sha256").update(otp).digest("hex");
-
-    // Call Convex mutation to verify email and store hashed OTP
-    const result = await convex.mutation(
-      api.features.sharing.mutations.verifyRecipientEmail,
-      {
-        token,
-        email,
-        otpHash,
-      }
-    );
-
-    // If email matched, send OTP via email
-    if (result.emailMatched) {
-      try {
-        await sendShareOtpEmail({
-          recipientEmail: email,
-          otp, // Send the plaintext OTP in the email
-        });
-      } catch (emailErr) {
-        Sentry.captureException(emailErr, {
-          tags: { source: "share-email", action: "otp" },
-          extra: { recipientEmail: email, token },
-        });
-        // Don't reveal email send failures to prevent enumeration
-      }
-    }
+    // Convex generates the code, stores its hash and emails it. The code never
+    // passes through here, and the answer never says whether the email matched.
+    await convex.action(api.features.sharing.otp.requestOtp, { token, email });
 
     // Always return success (anti-enumeration)
     return NextResponse.json({ success: true });

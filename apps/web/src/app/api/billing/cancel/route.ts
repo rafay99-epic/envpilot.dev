@@ -70,6 +70,7 @@ export async function POST(request: Request) {
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const authed = createAuthedConvexClient(accessToken!);
 
     const body = await request.json();
     const validation = cancelSchema.safeParse(body);
@@ -84,19 +85,14 @@ export async function POST(request: Request) {
     const { organizationId, reason, comment } = validation.data;
 
     // Get Convex user
-    const convexUser = await convex.query(
-      api.features.users.users.getByWorkosId,
-      {
-        workosId: user.id,
-      }
-    );
+    const convexUser = await authed.query(api.features.users.users.me, {});
 
     if (!convexUser) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
     // Verify user is admin of the organization
-    const membership = await createAuthedConvexClient(accessToken!).query(
+    const membership = await authed.query(
       api.features.organizations.queries.getMembership,
       {
         organizationId: organizationId as Id<"organizations">,
@@ -113,7 +109,6 @@ export async function POST(request: Request) {
 
     // Get the subscription — the caller's own first, fallback to org-level.
     // Both derive/gate identity inside Convex from the attached JWT.
-    const authed = createAuthedConvexClient(accessToken!);
     let subscription = await authed.query(
       api.features.billing.queries.getOwn,
       {}

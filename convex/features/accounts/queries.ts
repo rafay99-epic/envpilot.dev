@@ -1,12 +1,12 @@
 import { v } from "convex/values";
-import { query, type QueryCtx } from "../../_generated/server";
+import { internalQuery, query, type QueryCtx } from "../../_generated/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import {
   requireAccountAccess,
   authorizeAccountAccess,
 } from "../../lib/authHelpers";
 import { PURGE_RETENTION_DAYS } from "../vault/gc";
-import { requireAuthedUser } from "../../lib/identity";
+import { getAuthedUser, requireAuthedUser } from "../../lib/identity";
 import {
   isEnvironmentScopeAllowed,
   normalizeOrgRole,
@@ -209,7 +209,7 @@ export async function listAccountsFor(
  * Throws if the account is missing/deleted or the caller has no access.
  * The returned row includes vaultRef so the reveal API route can read Vault.
  */
-export const get = query({
+export const get = internalQuery({
   args: {
     accountId: v.id("projectAccounts"),
     userId: v.id("users"),
@@ -251,9 +251,13 @@ export const get = query({
 export const getDeleted = query({
   args: {
     projectId: v.id("projects"),
-    userId: v.id("users"),
+    /** Ignored: the caller comes from the session. Older clients send it. */
+    userId: v.optional(v.id("users")),
   },
   handler: async (ctx, args) => {
+    const caller = await getAuthedUser(ctx);
+    if (!caller) return [];
+
     const project = await ctx.db.get(args.projectId);
     if (!project || project.deletedAt) {
       return [];
@@ -261,7 +265,7 @@ export const getDeleted = query({
 
     try {
       await authorizeAccountAccess(ctx, {
-        userId: args.userId,
+        userId: caller._id,
         projectId: args.projectId,
         action: "project:delete_account",
         preloadedProject: project,

@@ -1,7 +1,8 @@
 import { v, ConvexError } from "convex/values";
 import { mutation, query, type QueryCtx } from "../../_generated/server";
 import type { Id } from "../../_generated/dataModel";
-import { requireAuthedUser } from "../../lib/identity";
+import { getAuthedUser, requireAuthedUser } from "../../lib/identity";
+import { canViewProject } from "./queries";
 import {
   assertCanManageUserAsync,
   assertEnvironmentScopeNarrows,
@@ -44,12 +45,16 @@ const LEGACY_PROJECT_ROLE_VALIDATOR = v.union(
 export const listByProject = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
+    const caller = await getAuthedUser(ctx);
+    const project = await ctx.db.get(args.projectId);
+    if (!caller || !project || project.deletedAt) return [];
+    if (!(await canViewProject(ctx, caller._id, project))) return [];
+
     const members = await ctx.db
       .query("projectMembers")
       .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
       .collect();
 
-    const project = await ctx.db.get(args.projectId);
     const profileMemo = new Map<
       string,
       Awaited<ReturnType<typeof getRoleProfile>>

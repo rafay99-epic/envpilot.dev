@@ -711,12 +711,14 @@ export const restore = mutation({
 export const logAccess = mutation({
   args: {
     accountId: v.id("projectAccounts"),
-    accessedBy: v.id("users"),
+    /** Ignored: the caller comes from the session. Older clients send it. */
+    accessedBy: v.optional(v.id("users")),
     ipAddress: v.optional(v.string()),
     userAgent: v.optional(v.string()),
     sessionId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const caller = await requireAuthedUser(ctx);
     const account = await ctx.db.get(args.accountId);
     if (!account) {
       throw new Error("Account not found");
@@ -729,12 +731,12 @@ export const logAccess = mutation({
 
     // Authorization: anyone with effective access to this account
     // (role-based write, or an active read/write grant)
-    await requireAccountAccess(ctx, args.accessedBy, account, "read");
+    await requireAccountAccess(ctx, caller._id, account, "read");
 
     await createAuditLog(ctx, {
       organizationId: project.organizationId,
       projectId: account.projectId,
-      userId: args.accessedBy,
+      userId: caller._id,
       action: "account.accessed",
       details: {
         accountId: args.accountId,

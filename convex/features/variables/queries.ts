@@ -504,7 +504,8 @@ export const listOrgVariablesWithAccessPaginated = query({
   },
 });
 
-export const getById = query({
+/** For the update action; it authorizes the caller itself. */
+export const _getById = internalQuery({
   args: { variableId: v.id("environmentVariables") },
   handler: async (ctx, args) => {
     const variable = await ctx.db.get(args.variableId);
