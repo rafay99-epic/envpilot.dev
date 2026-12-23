@@ -78,21 +78,54 @@ export function listOrgVariables(
 }
 
 /**
+ * The environments of each of a project's own rows that overlap a shared row,
+ * one entry per row: what "only this project" edits would change.
+ */
+export function ownOverlapsIn(
+  rows: readonly OrgVariable[],
+  sharedRow: Pick<OrgVariable, "key" | "environments">,
+  projectId: string
+): string[][] {
+  return rows
+    .filter(
+      (row) =>
+        !row.shared &&
+        row.projectId === projectId &&
+        row.key === sharedRow.key &&
+        row.environments.some((env) => sharedRow.environments.includes(env))
+    )
+    .map((row) => row.environments);
+}
+
+/**
  * What the caller may do with a row, by the server's rules. A write grant is
  * enough to edit one project's variable, never a shared one: that takes the
  * role's own right, in every project it reaches (`permission` is "write").
+ * With one project picked (`ownOverlaps`), a shared row can also be changed or
+ * removed only there, as on the project's own page.
  */
 export function rowRights(
   row: Pick<OrgVariable, "permission" | "shared">,
-  role: { canUpdate: boolean; canDelete: boolean }
+  role: { canCreate: boolean; canUpdate: boolean; canDelete: boolean },
+  ownOverlaps?: readonly string[][]
 ): { canEdit: boolean; canDelete: boolean } {
   const hasWrite = row.permission === "write";
-  return row.shared
-    ? {
-        canEdit: role.canUpdate && hasWrite,
-        canDelete: role.canDelete && hasWrite,
-      }
-    : { canEdit: role.canUpdate || hasWrite, canDelete: role.canDelete };
+  if (!row.shared) {
+    return { canEdit: role.canUpdate || hasWrite, canDelete: role.canDelete };
+  }
+  const { everyProject, projects, hiddenCount } = row.shared;
+  const canPickOne =
+    ownOverlaps !== undefined &&
+    (everyProject || projects.length + hiddenCount > 1);
+  const canEditAll = role.canUpdate && hasWrite;
+  const canEditOne =
+    ownOverlaps?.length === 0
+      ? role.canCreate
+      : ownOverlaps?.length === 1 && role.canUpdate;
+  return {
+    canEdit: canEditAll || (canPickOne && canEditOne),
+    canDelete: (role.canDelete && hasWrite) || (canPickOne && canEditAll),
+  };
 }
 
 /**

@@ -43,6 +43,7 @@ async function deleteRow(page: Page, key: string) {
 test.describe("every variable on one page", () => {
   test("add, share with all, filter, edit and delete", async ({ page }) => {
     test.setTimeout(180_000);
+    page.setDefaultTimeout(15_000);
     const errors = trackClientErrors(page);
     const slug = await getWorkerProjectSlug(page);
     const { organizationId } = await resolveOwnedProject(page, slug);
@@ -109,17 +110,51 @@ test.describe("every variable on one page", () => {
         timeout: 20_000,
       });
 
+      // ── With one project picked, a change can stay in that project ──
+      const editOnlyHere = async (change: () => Promise<void>) => {
+        await row
+          .filter({ has: page.getByTestId("shared-pill") })
+          .getByTitle("Edit variable")
+          .click();
+        await dialog.getByTestId("shared-scope-this").click();
+        await change();
+        await dialog.getByTestId("variable-submit").click();
+        await expect(dialog).toBeHidden({ timeout: 20_000 });
+      };
+      await page.getByText("All", { exact: true }).click();
+      await page
+        .getByLabel("Project", { exact: true })
+        .selectOption(project._id);
+      await editOnlyHere(() => dialog.locator("#value").fill("only-here"));
+      await expect(row).toHaveCount(2, { timeout: 20_000 });
+      await expect(
+        row.getByText(`${project.name} has its own`, { exact: true })
+      ).toBeVisible();
+      await editOnlyHere(() =>
+        dialog.getByRole("button", { name: /^staging$/i }).click()
+      );
+      await expect(row.getByText("staging", { exact: true })).toHaveCount(1, {
+        timeout: 20_000,
+      });
+
+      await page.getByLabel("Project", { exact: true }).selectOption("all");
+      await deleteRow(page, key);
+      await expect(row).toHaveCount(1, { timeout: 20_000 });
       await deleteRow(page, key);
       await expect(row).toHaveCount(0, { timeout: 20_000 });
       expect(errors).toEqual([]);
     } finally {
       await openList(page, key);
       const left = rowFor(page, key).first();
-      const stillThere = await left
-        .waitFor({ state: "visible", timeout: 5_000 })
-        .then(() => true)
-        .catch(() => false);
-      if (stillThere) await deleteRow(page, key);
+      // The shared row and the project's own one, whichever are left.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const stillThere = await left
+          .waitFor({ state: "visible", timeout: 5_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (!stillThere) break;
+        await deleteRow(page, key);
+      }
     }
   });
 });

@@ -37,6 +37,7 @@ import { useRevealSecret } from "@/hooks/useRevealSecret";
 import { createLogger } from "@/lib/logger";
 import {
   listOrgVariables,
+  ownOverlapsIn,
   projectsWithOwnValue,
   revealKey,
   rowRights,
@@ -175,7 +176,12 @@ export default function VariablesPage() {
             revealedValues={revealedValues}
             revealingIds={revealingIds}
             rightsFor={(variable) =>
-              rowRights(variable, { canUpdate, canDelete })
+              rowRights(
+                variable,
+                { canCreate, canUpdate, canDelete },
+                filteredProject &&
+                  ownOverlapsIn(variables, variable, filteredProject._id)
+              )
             }
             onReveal={reveal}
             onEdit={(variable) => setAction({ kind: "edit", variable })}
@@ -200,6 +206,7 @@ export default function VariablesPage() {
 
       <OrgVariableDialogs
         action={action}
+        variables={variables}
         onClose={() => setAction(null)}
         filteredProjectId={filteredProject?._id}
         organizationId={organizationId}

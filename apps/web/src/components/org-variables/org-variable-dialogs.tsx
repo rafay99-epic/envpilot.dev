@@ -10,7 +10,7 @@ import {
 } from "@/components/project-variables";
 import { useSharedForProject, type Tag } from "@/hooks";
 import { sharedToListable } from "@/lib/shared-variables";
-import type { OrgVariable } from "@/lib/org-variables";
+import { ownOverlapsIn, type OrgVariable } from "@/lib/org-variables";
 
 export type OrgVariableAction = {
   kind: "edit" | "delete";
@@ -24,6 +24,7 @@ export type OrgVariableAction = {
  */
 export function OrgVariableDialogs({
   action,
+  variables,
   onClose,
   filteredProjectId,
   organizationId,
@@ -35,6 +36,8 @@ export function OrgVariableDialogs({
   tags,
 }: {
   action: OrgVariableAction | null;
+  /** The whole list, to find the project's own values for a shared key. */
+  variables: readonly OrgVariable[];
   onClose: () => void;
   filteredProjectId: Id<"projects"> | undefined;
   organizationId: Id<"organizations"> | undefined;
@@ -57,9 +60,14 @@ export function OrgVariableDialogs({
   const row = useSharedForProject(shared ? projectId : undefined)?.rows.find(
     (candidate) => candidate.variableId === picked?._id
   );
-  const sharedVariable: Variable | null = row
-    ? { ...toVariable(sharedToListable(row, row.environments)), shared: row }
-    : null;
+  const sharedVariable: Variable | null =
+    row && projectId
+      ? {
+          ...toVariable(sharedToListable(row, row.environments)),
+          shared: row,
+          ownOverlaps: ownOverlapsIn(variables, row, projectId),
+        }
+      : null;
   const ownVariable: Variable | null =
     picked && !shared
       ? {

@@ -4,6 +4,7 @@ import { visibleReach } from "@convex/lib/projectKind";
 import {
   isUsedIn,
   listOrgVariables,
+  ownOverlapsIn,
   projectsWithOwnValue,
   rowRights,
   type OrgVariable,
@@ -131,8 +132,8 @@ it("an own value in another environment is not this environment's", () => {
 });
 
 describe("rowRights", () => {
-  const developer = { canUpdate: false, canDelete: false };
-  const lead = { canUpdate: true, canDelete: true };
+  const developer = { canCreate: false, canUpdate: false, canDelete: false };
+  const lead = { canCreate: true, canUpdate: true, canDelete: true };
   const at = (row: OrgVariable, permission: OrgVariable["permission"]) => ({
     ...row,
     permission,
@@ -157,6 +158,21 @@ describe("rowRights", () => {
       canEdit: false,
       canDelete: false,
     });
+  });
+
+  it("with one project picked, a lead of only that one can still edit there", () => {
+    const row = at(shared("A", ["web", "api"]), "read");
+    const rows = [own("A", "web"), own("A", "web", ["production"])];
+    const overlaps = ownOverlapsIn(rows, row, "web");
+    expect(overlaps).toEqual([["development"]]);
+    expect(rowRights(row, lead, overlaps).canEdit).toBe(true);
+    expect(rowRights(row, lead, []).canEdit).toBe(true);
+    expect(rowRights(row, developer, []).canEdit).toBe(false);
+    // Split over two own rows: those are edited directly.
+    expect(rowRights(row, lead, [["a"], ["b"]]).canEdit).toBe(false);
+    // Its only project: there is no "only here" to offer.
+    const single = at(shared("A", ["web"]), "read");
+    expect(rowRights(single, lead, []).canEdit).toBe(false);
   });
 
   it("managing permissions alone does not allow an edit", () => {
