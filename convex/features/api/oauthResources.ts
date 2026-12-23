@@ -34,6 +34,7 @@ import {
 } from "../../lib/mcpOAuth";
 import { protectedEnvironmentsIn } from "../../lib/protection";
 import { checkBooleanFeature } from "../featureRegistry/gates";
+import { createProjectCore } from "../projects/mutations";
 import { createAccountAs, type AccountWriteResult } from "../accounts/values";
 import { listAccountsFor } from "../accounts/queries";
 import { fromBase64, toBase64 } from "../files/crypto";
@@ -1261,5 +1262,60 @@ export const _listOrganizations = internalQuery({
       });
     }
     return results;
+  },
+});
+
+// ─── Projects ────────────────────────────────────────────────────────────────
+
+export const createProject = action({
+  args: {
+    token: v.string(),
+    organization: organizationArg,
+    name: v.string(),
+    slug: v.optional(v.string()),
+    description: v.optional(v.string()),
+  },
+  returns: v.object({ name: v.string(), slug: v.string() }),
+  handler: async (ctx, args): Promise<{ name: string; slug: string }> => {
+    const principal = await startWrite(ctx, args.token);
+    return await ctx.runMutation(
+      internal.features.api.oauthResources._createProject,
+      {
+        workosId: principal.workosId,
+        organization: args.organization,
+        name: args.name,
+        slug: args.slug,
+        description: args.description,
+      }
+    );
+  },
+});
+
+/** Runs the dashboard's `createProjectCore` as the verified person. */
+export const _createProject = internalMutation({
+  args: {
+    workosId: v.string(),
+    organization: organizationArg,
+    name: v.string(),
+    slug: v.optional(v.string()),
+    description: v.optional(v.string()),
+  },
+  returns: v.object({ name: v.string(), slug: v.string() }),
+  handler: async (ctx, args) => {
+    const user = await requireOAuthUser(ctx, args.workosId);
+    const organization = await resolveOAuthOrganization(
+      ctx,
+      user._id,
+      args.organization
+    );
+    const projectId = await createProjectCore(ctx, user, {
+      name: args.name.trim(),
+      slug: args.slug,
+      description: args.description,
+      organizationId: organization._id,
+    });
+    const project = await ctx.db.get(projectId);
+    if (!project) throw new Error("Created project is missing");
+    return { name: project.name, slug: project.slug };
   },
 });

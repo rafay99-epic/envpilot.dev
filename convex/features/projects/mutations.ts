@@ -79,9 +79,19 @@ function validateProjectInput(args: {
 // MUTATIONS
 // ==========================================
 
+/** The slug a project gets when none is chosen: "My App!" becomes "my-app". */
+export function slugFromName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, PROJECT_SLUG_MAX)
+    .replace(/^-+|-+$/g, "");
+}
+
 export const projectCreateArgs = {
   name: v.string(),
-  slug: v.string(),
+  /** Omit it to have it made from the name. */
+  slug: v.optional(v.string()),
   description: v.optional(v.string()),
   organizationId: v.id("organizations"),
   icon: v.optional(v.string()),
@@ -101,7 +111,7 @@ export async function createProjectCore(
   actor: Doc<"users">,
   args: {
     name: string;
-    slug: string;
+    slug?: string;
     description?: string;
     organizationId: Id<"organizations">;
     icon?: string;
@@ -109,7 +119,14 @@ export async function createProjectCore(
   }
 ): Promise<Id<"projects">> {
   {
-    validateProjectInput(args);
+    const name = args.name.trim();
+    const slug = args.slug ?? slugFromName(name);
+    if (!slug && args.slug === undefined) {
+      throw new ConvexError(
+        "Choose a slug: the name has no letters or digits to make one from."
+      );
+    }
+    validateProjectInput({ ...args, slug });
 
     // Authorization: owners and project managers can create projects
     const { membership: creatorMembership } = await assertOrgAction(
@@ -144,18 +161,22 @@ export async function createProjectCore(
       .withIndex("by_org_slug_deleted", (q) =>
         q
           .eq("organizationId", args.organizationId)
-          .eq("slug", args.slug)
+          .eq("slug", slug)
           .eq("deletedAt", undefined)
       )
       .first();
 
     if (existingProject) {
-      throw new ConvexError("Project slug already exists in this organization");
+      throw new ConvexError(
+        args.slug === undefined
+          ? `Project slug already exists in this organization: "${name}" makes "${slug}". Use another name or choose a slug.`
+          : "Project slug already exists in this organization"
+      );
     }
 
     const projectId = await ctx.db.insert("projects", {
-      name: args.name,
-      slug: args.slug,
+      name,
+      slug,
       description: args.description,
       organizationId: args.organizationId,
       icon: args.icon,
@@ -182,7 +203,7 @@ export async function createProjectCore(
       projectId,
       userId: actor._id,
       action: "project.created",
-      details: JSON.stringify({ name: args.name, slug: args.slug }),
+      details: JSON.stringify({ name, slug }),
       createdAt: now,
     });
 

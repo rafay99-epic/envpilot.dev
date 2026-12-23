@@ -45,7 +45,7 @@ import type { OrgRole } from "../lib/roles.js";
  * Resolve an organization's unified role, preferring the additive unifiedRole
  * field the server now returns and falling back to the legacy role string.
  */
-function orgUnifiedRole(org: Organization): OrgRole {
+export function orgUnifiedRole(org: Organization): OrgRole {
   const unified = (org as Organization & { unifiedRole?: string | null })
     .unifiedRole;
   return normalizeOrgRole(unified ?? org.role);
@@ -304,7 +304,8 @@ export async function selectOrgProjectEnv(options: {
   });
 
   if (projects.length === 0) {
-    error("No projects found. Please create a project first.");
+    error("No projects found.");
+    info('Create one with `envpilot projects create "My App"`.');
     process.exit(1);
   }
 

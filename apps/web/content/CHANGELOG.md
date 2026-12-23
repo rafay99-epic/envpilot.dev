@@ -15,6 +15,21 @@
 
 <!-- entry -->
 ---
+title: Create projects from the terminal and from AI agents
+version: v1.74.0
+date: 2026-12-23
+types: [feature]
+---
+
+You no longer need the dashboard to start a project.
+
+- **CLI 1.24.0:** `envpilot projects create "My App"` creates the project and links the folder you are in. Add `--json` for scripts and agents: it never stops to ask a question.
+- **MCP:** the new `envpilot_create_project` tool lets a signed-in agent create one.
+
+Both follow the same rules as **New Project**: your role must allow it, your plan's project limit applies, and the slug is made from the name unless you choose one.
+
+<!-- entry -->
+---
 title: Stronger checks on who is making a request
 version: v1.73.1
 date: 2026-12-23
