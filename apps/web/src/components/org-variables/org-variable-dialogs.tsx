@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import type { Id } from "@convex/_generated/dataModel";
 import {
   SharedVariableDeleteDialog,
@@ -9,7 +11,7 @@ import {
   type Variable,
 } from "@/components/project-variables";
 import { useSharedForProject, type Tag } from "@/hooks";
-import { sharedToListable } from "@/lib/shared-variables";
+import { sharedToListable, type SharedRow } from "@/lib/shared-variables";
 import { ownOverlapsIn, type OrgVariable } from "@/lib/org-variables";
 
 export type OrgVariableAction = {
@@ -57,8 +59,10 @@ export function OrgVariableDialogs({
     ? (shared.projects.find((project) => project._id === projectId)?.name ?? "")
     : (picked?.projectName ?? "");
 
-  const row = useSharedForProject(shared ? projectId : undefined)?.rows.find(
-    (candidate) => candidate.variableId === picked?._id
+  const row = useOpenedSharedRow(
+    shared ? picked : undefined,
+    projectId,
+    onClose
   );
   const sharedVariable: Variable | null =
     row && projectId
@@ -120,6 +124,31 @@ export function OrgVariableDialogs({
       />
     </>
   );
+}
+
+/**
+ * The shared row as it was when opened: the dialogs follow later changes to it
+ * themselves. Closes with a message when it is gone before it could open.
+ */
+function useOpenedSharedRow(
+  picked: OrgVariable | undefined,
+  projectId: Id<"projects"> | undefined,
+  onClose: () => void
+): SharedRow | null {
+  const data = useSharedForProject(picked ? projectId : undefined);
+  const live = data?.rows.find((row) => row.variableId === picked?._id);
+  const [opened, setOpened] = useState<SharedRow | null>(null);
+  if (!picked && opened) setOpened(null);
+  if (live && opened?.variableId !== live.variableId) setOpened(live);
+  const row = opened?.variableId === picked?._id ? opened : null;
+
+  const goneKey = picked && data && !row ? picked.key : null;
+  useEffect(() => {
+    if (goneKey === null) return;
+    toast(`${goneKey} was just deleted or is no longer shared.`);
+    onClose();
+  }, [goneKey, onClose]);
+  return row;
 }
 
 /** The fields the project dialogs read. */

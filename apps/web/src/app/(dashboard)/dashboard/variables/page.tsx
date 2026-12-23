@@ -187,19 +187,21 @@ export default function VariablesPage() {
             onEdit={(variable) => setAction({ kind: "edit", variable })}
             onDelete={(variable) => setAction({ kind: "delete", variable })}
           />
-          <Pagination
-            {...pagination}
-            onNextPage={pagination.nextPage}
-            onPrevPage={pagination.prevPage}
-            onGoToPage={pagination.goToPage}
-          />
-          {isLoadingVariables && (
+          {/* Rows still loading would move others between pages. */}
+          {isLoadingVariables ? (
             <p
               role="status"
               className="border-t border-line px-5 py-3 text-xs text-ink-subtle"
             >
               Loading the rest...
             </p>
+          ) : (
+            <Pagination
+              {...pagination}
+              onNextPage={pagination.nextPage}
+              onPrevPage={pagination.prevPage}
+              onGoToPage={pagination.goToPage}
+            />
           )}
         </TerminalWindow>
       )}
