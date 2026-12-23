@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import {
   action,
   internalMutation,
@@ -97,7 +97,7 @@ export const _prepareInvitationEmail = internalMutation({
   handler: async (ctx, args) => {
     const actor = await requireAuthedUser(ctx);
     const invitation = await ctx.db.get(args.invitationId);
-    if (!invitation) throw new Error("Invitation not found");
+    if (!invitation) throw new ConvexError("Invitation not found");
     const { membership } = await assertOrgAction(
       ctx,
       actor._id,
@@ -106,14 +106,14 @@ export const _prepareInvitationEmail = internalMutation({
     );
     await assertCanAssignRoleAsync(ctx, membership.role, invitation.role);
     if (invitation.status !== "pending" || invitation.expiresAt < Date.now()) {
-      throw new Error("Invitation is no longer pending");
+      throw new ConvexError("Invitation is no longer pending");
     }
     await rateLimiter.limit(ctx, "invitationEmail", {
       key: invitation.organizationId,
       throws: true,
     });
     const organization = await ctx.db.get(invitation.organizationId);
-    if (!organization) throw new Error("Organization not found");
+    if (!organization) throw new ConvexError("Organization not found");
     return {
       to: invitation.email,
       inviterName: displayName(actor, "A team member"),

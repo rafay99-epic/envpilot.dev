@@ -24,17 +24,25 @@ export const me = query({
 /**
  * Superseded by `me`. Kept for one release: web servers and open tabs from
  * before it still call this, some without a session. A signed-in caller can
- * only ask about themselves.
+ * only ask about themselves, and without a session nothing personal comes
+ * back: just what those servers need to let someone in or turn them away.
  */
 export const getByWorkosId = query({
   args: { workosId: v.string() },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (identity && identity.subject !== args.workosId) return null;
-    return await ctx.db
+    const user = await ctx.db
       .query("users")
       .withIndex("by_workos_id", (q) => q.eq("workosId", args.workosId))
       .first();
+    if (!user || identity) return user;
+    return {
+      _id: user._id,
+      workosId: user.workosId,
+      isBanned: user.isBanned,
+      banReason: user.banReason,
+    };
   },
 });
 

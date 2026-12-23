@@ -7,6 +7,7 @@ import { api } from "@convex/_generated/api";
 import { getOrCreateConvexUser } from "@/lib/convex-helpers";
 import { isPaymentsEnabled } from "@/lib/polar";
 import { sanitizeConvexError } from "@/lib/error-messages";
+import { reportApiError } from "@/lib/api-errors";
 
 /**
  * Every exit from this route is tied to one authenticated user and one
@@ -87,7 +88,10 @@ export async function GET(req: Request) {
   const convexUser = await getOrCreateConvexUser(
     createAuthedConvexClient(workosAccessToken!),
     user.id
-  ).catch(() => null);
+  ).catch((error: unknown) => {
+    reportApiError(error, "GET /api/checkout");
+    return null;
+  });
 
   if (!convexUser) {
     return NextResponse.json(
