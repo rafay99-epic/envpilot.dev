@@ -178,7 +178,18 @@ export function registerManageTools(
         all_environments: allEnvironmentsInput,
       },
       outputSchema: {
-        variables: z.array(z.object({ key: z.string(), ...removeResultShape })),
+        variables: z.array(
+          z.object({
+            key: z.string(),
+            ...removeResultShape,
+            sharedValueIn: z
+              .array(z.string())
+              .optional()
+              .describe(
+                "Environments where the project now reads this key from a shared variable again"
+              ),
+          })
+        ),
       },
       annotations: writeAnnotations,
     },
@@ -192,8 +203,8 @@ export function registerManageTools(
           allEnvironments: args.all_environments,
         });
         return structured({
-          variables: variables.map(({ key, result }) => ({
-            key,
+          variables: variables.map(({ result, ...entry }) => ({
+            ...entry,
             ...withReview(args.project, result),
           })),
         });

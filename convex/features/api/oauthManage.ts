@@ -670,7 +670,13 @@ export const _applySetVariables = internalMutation({
 const MAX_DELETE_VARIABLES = 100;
 
 const deletedVariablesValidator = v.array(
-  v.object({ key: v.string(), result: removeResultValidator })
+  v.object({
+    key: v.string(),
+    result: removeResultValidator,
+    // Environments where the project reads this key from a shared variable
+    // again, now that its own value is gone.
+    sharedValueIn: v.optional(v.array(v.string())),
+  })
 );
 type DeletedVariables = Infer<typeof deletedVariablesValidator>;
 
@@ -732,6 +738,7 @@ export const _deleteVariables = internalMutation({
     }
 
     const results: DeletedVariables = [];
+    const freed = new Map<string, string[]>();
     for (const key of keys) {
       const { variable } = await findVariable(
         ctx,
@@ -791,8 +798,27 @@ export const _deleteVariables = internalMutation({
         result = trashedResult(others);
       }
       results.push({ key, result });
+      if (result.status === "trashed") freed.set(key, variable.environments);
+      if (result.status === "removed_from_environment") {
+        freed.set(key, [args.environment]);
+      }
     }
-    return results;
+
+    const sharedIn = new Map<string, string[]>();
+    for (const environment of new Set([...freed.values()].flat())) {
+      const shared: { key: string }[] = await ctx.runQuery(
+        internal.features.variables.queries._sharedForPush,
+        { projectId: project._id, environment, userId: user._id }
+      );
+      for (const { key } of shared) {
+        if (!freed.get(key)?.includes(environment)) continue;
+        sharedIn.set(key, [...(sharedIn.get(key) ?? []), environment]);
+      }
+    }
+    return results.map((entry) => {
+      const sharedValueIn = sharedIn.get(entry.key);
+      return sharedValueIn ? { ...entry, sharedValueIn } : entry;
+    });
   },
 });
 
