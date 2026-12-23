@@ -129,7 +129,8 @@ function linkedDirectories(root: string, mainRoot: string): string[] {
 
 export async function prepareWorktree(
   root: string,
-  mainRoot: string
+  mainRoot: string,
+  signal?: AbortSignal
 ): Promise<void> {
   const directories = linkedDirectories(root, mainRoot);
   if (directories.length === 0) return;
@@ -140,14 +141,15 @@ export async function prepareWorktree(
     return;
   }
   for (const directory of directories) {
-    await prepareDirectory(root, mainRoot, directory);
+    await prepareDirectory(root, mainRoot, directory, signal);
   }
 }
 
 async function prepareDirectory(
   root: string,
   mainRoot: string,
-  directory: string
+  directory: string,
+  signal?: AbortSignal
 ): Promise<void> {
   const target = join(root, directory);
   const config = readProjectConfigV2(target);
@@ -162,6 +164,7 @@ async function prepareDirectory(
 
   const ready: string[] = [];
   for (const [environment, projects] of files) {
+    if (signal?.aborted) return;
     const path = getEnvPathForEnvironment(environment, target);
     try {
       if (await writeEnvironment(root, path, environment, projects)) {
@@ -195,12 +198,14 @@ hookCommand
     const mainRoot = mainCheckoutOf(root);
     if (!isNewCheckout(previous, flag) || !mainRoot) return;
 
+    const outOfTime = new AbortController();
     const timer = setTimeout(() => {
+      outOfTime.abort();
       say("gave up after 10 seconds. Run `envpilot pull` in this worktree.");
       void refreshesSettled().then(() => process.exit(0));
     }, TIMEOUT_MS);
     try {
-      await prepareWorktree(root, mainRoot);
+      await prepareWorktree(root, mainRoot, outOfTime.signal);
     } catch (err) {
       say(
         `could not download secrets (${sanitizeConvexError(err)}). Run \`envpilot pull\` in this worktree.`

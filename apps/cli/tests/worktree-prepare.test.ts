@@ -162,6 +162,22 @@ it("refuses a partial set instead of writing it", async () => {
   expect(said.join()).toContain("could not return every variable");
 });
 
+it("refuses a set the server cut short", async () => {
+  link(["app", "development"]);
+  listVariables.mockResolvedValue({
+    ...reply("owner", { A: "1" }),
+    truncatedAt: 1000,
+  });
+  await prepareWorktree(tree, main);
+  expect(existsSync(env(".env.local"))).toBe(false);
+});
+
+it("starts nothing new once time is up", async () => {
+  link(["app", "development"]);
+  await prepareWorktree(tree, main, AbortSignal.abort());
+  expect(listVariables).not.toHaveBeenCalled();
+});
+
 it("says so when not a single variable could be read", async () => {
   link(["app", "development"]);
   listVariables.mockResolvedValue({

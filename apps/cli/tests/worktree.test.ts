@@ -13,13 +13,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { filesToPrepare, isNewCheckout } from "../src/commands/hook.js";
 import {
   installWorktreeHook,
   worktreeHookState,
 } from "../src/lib/commit-guard.js";
 import {
+  addToGitignore,
   deleteProjectConfig,
   findProjectConfigDir,
   readProjectConfigV2,
@@ -105,6 +106,20 @@ describe("a worktree uses the main checkout's link", () => {
     expect(readProjectConfigV2(tree)?.activeProjectId).toBe("p2");
     expect(readProjectConfigV2(main)?.activeProjectId).toBe("p1");
   });
+});
+
+it("ignores a link where it was saved, not where the command ran", () => {
+  writeFileSync(join(main, ".gitignore"), ".env.local\n");
+  git(main, "commit", "-qam", "link not ignored");
+  writeProjectConfigV2(config("p1", entry("p1", "development")), main);
+  git(main, "worktree", "add", "-q", tree);
+  const web = join(tree, "apps", "web");
+  vi.spyOn(process, "cwd").mockReturnValue(web);
+  writeProjectConfigV2(config("p2", entry("p2", "staging")));
+  addToGitignore();
+  vi.restoreAllMocks();
+  expect(git(tree, "check-ignore", ".envpilot").trim()).toBe(".envpilot");
+  expect(existsSync(join(web, ".gitignore"))).toBe(false);
 });
 
 it("a worktree of a bare repository has no main checkout", () => {
@@ -197,6 +212,14 @@ describe("installing the hook", () => {
     mkdirSync(join(main, ".git", "hooks"), { recursive: true });
     writeFileSync(hook(), "#!/usr/bin/env python3\nprint(1)\n");
     expect(installWorktreeHook(main).state).toBe("manual");
+  });
+
+  it("does not add a second call next to a line added by hand", () => {
+    mkdirSync(join(main, ".git", "hooks"), { recursive: true });
+    const line = '#!/bin/sh\nenvpilot hook post-checkout "$@" || true\n';
+    writeFileSync(hook(), line);
+    expect(installWorktreeHook(main).state).toBe("installed");
+    expect(readFileSync(hook(), "utf-8")).toBe(line);
   });
 
   it("never edits a committed hook that already has the line", () => {

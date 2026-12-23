@@ -229,7 +229,7 @@ ${WORKTREE_END_MARKER}`;
 }
 
 export type WorktreeHookState =
-  /** `ours` is false when a person added the line to a hook we do not edit. */
+  /** `ours` is false when a person added the line, or we may not edit it. */
   | { state: "installed"; hookPath: string; ours: boolean }
   | { state: "missing"; hookPath: string }
   /** The hooks folder is committed or shared with other repos: not ours. */
@@ -263,11 +263,11 @@ export function worktreeHookState(directory?: string): WorktreeHookState {
   }
   const isShell = !content.startsWith("#!") || /^#!.*sh\b/.test(content);
   const ours = isShell && isInside(resolveGitDir(root), hookPath);
-  if (
-    content.includes(WORKTREE_START_MARKER) ||
-    content.includes("envpilot hook post-checkout")
-  ) {
+  if (content.includes(WORKTREE_START_MARKER)) {
     return { state: "installed", hookPath, ours };
+  }
+  if (content.includes("envpilot hook post-checkout")) {
+    return { state: "installed", hookPath, ours: false };
   }
   return { state: ours ? "missing" : "manual", hookPath };
 }

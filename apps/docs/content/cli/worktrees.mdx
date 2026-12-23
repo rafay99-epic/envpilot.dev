@@ -38,7 +38,7 @@ git worktree add ../my-feature -b my-feature
 - **Production is never downloaded by itself.** Run `envpilot pull -e production` when you need it.
 - An env file that already exists is left alone, and one that git does not ignore is not written.
 - Links such as `apps/web/.env.local` pointing at the root file are recreated.
-- It never blocks git. Offline or signed out, it prints one line and gives up after 10 seconds at most. Run `envpilot pull` in the worktree later.
+- It never blocks git. Offline or signed out, it prints one line and gives up after about 10 seconds. Run `envpilot pull` in the worktree later.
 - Switching branches does nothing.
 
 ## Every command works in a worktree

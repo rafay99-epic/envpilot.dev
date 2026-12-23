@@ -386,12 +386,16 @@ export function deleteProjectConfig(
 // ── Git Helpers (unchanged) ──────────────────────────────────────────
 
 /**
- * Add .envpilot to .gitignore if it exists
+ * Keep `.envpilot` out of git, in the folder that holds it: a link made from a
+ * subfolder of a worktree is saved at the worktree's root.
  */
-export function addToGitignore(directory: string = process.cwd()): void {
+export function addToGitignore(
+  directory: string = findLocalConfigDir() ?? process.cwd()
+): void {
   const gitignorePath = join(directory, ".gitignore");
 
   if (!existsSync(gitignorePath)) {
+    atomicWriteFileSync(gitignorePath, ".envpilot\n");
     return;
   }
 

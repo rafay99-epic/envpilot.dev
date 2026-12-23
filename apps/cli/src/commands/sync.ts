@@ -102,7 +102,6 @@ export const syncCommand = new Command("sync")
 
       // ── Step 2: Install commit guard + .gitignore ──────────────────
       ensureEnvInGitignore();
-      addToGitignore();
 
       if (options.guard !== false) {
         const guardResult = installCommitGuard();
@@ -199,6 +198,8 @@ export const syncCommand = new Command("sync")
         setActiveProjectId(projectId);
         setUpWorktrees();
       }
+
+      addToGitignore();
 
       // ── Step 4: Pull variables ─────────────────────────────────────
       console.log();
