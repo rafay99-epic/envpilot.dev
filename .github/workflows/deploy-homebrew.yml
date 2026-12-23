@@ -64,10 +64,11 @@ jobs:
 
       - name: Verify npm published the requested version
         run: |
-          for DELAY in 0 3 6 9 12; do
-            sleep "$DELAY"
-            PUBLISHED_VERSION=$(npm view @envpilot/cli version 2>/dev/null || true)
+          # npm accepts a publish first and lists it minutes later.
+          for _ in $(seq 60); do
+            PUBLISHED_VERSION=$(npm view @envpilot/cli version --prefer-online 2>/dev/null || true)
             [ "$PUBLISHED_VERSION" = "$VERSION" ] && exit 0
+            sleep 15
           done
 
           echo "::error::npm latest is ${PUBLISHED_VERSION:-unavailable}, but Homebrew requested $VERSION"

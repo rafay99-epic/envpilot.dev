@@ -96,6 +96,7 @@ export function SharedVariableEditDialog({
   canCreateVariable,
   canUpdateVariable,
   showRotation,
+  everyProject = false,
 }: {
   variable: Variable | null;
   onClose: () => void;
@@ -106,6 +107,8 @@ export function SharedVariableEditDialog({
   canUpdateVariable: boolean;
   /** The org's secret_rotation gate, as for every other variable. */
   showRotation: boolean;
+  /** Opened outside any project: edits are for all of them, with no switch. */
+  everyProject?: boolean;
 }) {
   const { row, markSaved, expectedVersion, expectOwnAbsent } = useLiveSharedRow(
     variable?.shared ?? null,
@@ -116,7 +119,8 @@ export function SharedVariableEditDialog({
   const { update } = useSharedActions();
   const protection = useProtection(row ? projectId : undefined);
   const picker = useSharedPicker(row ? organizationId : undefined);
-  const [scope, setScope] = useEditScope(row);
+  const [pickedScope, setScope] = useEditScope(row);
+  const scope = everyProject ? "all" : pickedScope;
   const filled = useFilledRow(row);
 
   const handleSave = async (
@@ -241,6 +245,7 @@ export function SharedVariableEditDialog({
       }
       footerStart={
         row &&
+        !everyProject &&
         (!reachesOnlyOne(row) || scope === "this") && (
           <ScopeSwitch
             row={row}
@@ -481,7 +486,8 @@ function useSharedDelete(
   projectName: string,
   onClose: () => void,
   /** Called before the write, so its own effect is not reported as gone. */
-  beforeWrite: (writing: boolean) => void
+  beforeWrite: (writing: boolean) => void,
+  everyProject: boolean
 ) {
   const { remove, removeFromProject } = useSharedActions();
   const proposeOnProtected = useProposeOnProtected(row ? projectId : undefined);
@@ -497,7 +503,9 @@ function useSharedDelete(
 
   const options =
     row && projectId
-      ? sharedDeleteOptions(row, projectId)
+      ? everyProject
+        ? { removeHere: false, deleteAll: row.canDelete }
+        : sharedDeleteOptions(row, projectId)
       : { removeHere: false, deleteAll: false };
   const everywhere =
     options.deleteAll && (pickedEverywhere || !options.removeHere);
@@ -557,11 +565,14 @@ export function SharedVariableDeleteDialog({
   onClose,
   projectId,
   projectName,
+  everyProject = false,
 }: {
   variable: Variable | null;
   onClose: () => void;
   projectId: Id<"projects"> | undefined;
   projectName: string;
+  /** Opened outside any project: only deleting it everywhere is offered. */
+  everyProject?: boolean;
 }) {
   // Read live, like the edit drawer: the choices, counts and any proposal
   // come from the row's current reach, not the list's click-time snapshot.
@@ -576,7 +587,8 @@ export function SharedVariableDeleteDialog({
     projectId,
     projectName,
     onClose,
-    markSaved
+    markSaved,
+    everyProject
   );
   if (!row || !projectId) return null;
 

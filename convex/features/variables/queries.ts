@@ -26,6 +26,7 @@ import {
   getVariableAccessIn,
   isEnvironmentScopeAllowed,
   loadCallerVariableAccess,
+  projectsShowingRow,
   variableAccessFor,
   type CallerVariableAccess,
   normalizeOrgRole,
@@ -90,8 +91,8 @@ export const listByProject = query({
 /**
  * Shared rows for an org-wide list or search: each live holder row that
  * reaches at least one of `projects` and that the caller may read, once.
- * `via` is the first such project, which gives the row a real page to link
- * to; the row itself is labelled with the holder's name. Evaluated in memory
+ * `showing` is every such project; the first gives the row a real page to
+ * link to, and the row itself is labelled with the holder's name. Evaluated in memory
  * from the caller's preloaded access (`liveProjectIds` = the organization's
  * active projects, what an every-project row reaches), so a large holder
  * costs no reads per row.
@@ -101,13 +102,17 @@ function sharedRowsVisibleIn<P extends { _id: Id<"projects"> }>(
   liveProjectIds: readonly Id<"projects">[],
   rows: readonly Doc<"environmentVariables">[],
   projects: readonly P[]
-): { row: Doc<"environmentVariables">; via: P; access: "write" | "read" }[] {
+): {
+  row: Doc<"environmentVariables">;
+  showing: P[];
+  access: "write" | "read";
+}[] {
   const live = new Set(liveProjectIds);
   const out = [];
   for (const row of rows) {
     if (row.deletedAt !== undefined) continue;
-    const via = projects.find((project) => reaches(row.appliesTo, project._id));
-    if (!via) continue;
+    const showing = projectsShowingRow(caller, row, projects);
+    if (showing.length === 0) continue;
     const access = variableAccessFor(
       caller,
       row,
@@ -116,167 +121,10 @@ function sharedRowsVisibleIn<P extends { _id: Id<"projects"> }>(
         : row.appliesTo.filter((id) => live.has(id))
     );
     if (access === null) continue;
-    out.push({ row, via, access });
+    out.push({ row, showing, access });
   }
   return out;
 }
-
-export const listOrgVariablesWithAccess = query({
-  args: {
-    organizationId: v.id("organizations"),
-    limit: v.optional(v.number()),
-  },
-  handler: async (ctx, args) => {
-    const actor = await requireAuthedUser(ctx);
-    const membership = await getActiveMembership(
-      ctx,
-      args.organizationId,
-      actor._id
-    );
-    if (!membership) return [];
-
-    const orgRole = normalizeOrgRole(membership.role);
-    const profile = await getRoleProfile(ctx, orgRole);
-    const isOwner = bypassesAssignment(profile);
-
-    // Real projects only. Shared rows surface inside each project they
-    // reach (listWithAccess / shared.forProject), not as a project here.
-    const liveProjects = await activeProjectsQuery(
-      ctx.db,
-      args.organizationId
-    ).collect();
-
-    const scopeByProject = new Map<string, string[] | undefined>();
-    const assignedProjectIds = new Set<string>();
-    if (!isOwner) {
-      const assignments = await ctx.db
-        .query("projectMembers")
-        .withIndex("by_user", (q) => q.eq("userId", actor._id))
-        .collect();
-      for (const pm of assignments) {
-        assignedProjectIds.add(pm.projectId as string);
-        scopeByProject.set(pm.projectId as string, pm.environments);
-      }
-    }
-
-    const accessibleProjects = isOwner
-      ? liveProjects
-      : liveProjects.filter((p) => assignedProjectIds.has(p._id as string));
-
-    const roleWrite =
-      isOwner || hasCapability(profile, "project.variables.update");
-    const roleRead = hasCapability(profile, "access.blanket_read");
-
-    const grantByVariable = buildActiveGrantMap(
-      await ctx.db
-        .query("variablePermissions")
-        .withIndex("by_user_active", (q) =>
-          q.eq("userId", actor._id).eq("isActive", true)
-        )
-        .collect()
-    );
-
-    const perProjectLimit = args.limit ?? 500;
-
-    const results: Array<
-      Omit<Doc<"environmentVariables">, "vaultRef"> & {
-        vaultRef?: string;
-        projectName: string;
-        projectSlug: string;
-        hasAccess: boolean;
-        permission: "write" | "read" | null;
-      }
-    > = [];
-
-    for (const project of accessibleProjects) {
-      const environmentScope = effectiveEnvironments(
-        profile,
-        scopeByProject.get(project._id as string)
-      );
-
-      const allVariables = await ctx.db
-        .query("environmentVariables")
-        .withIndex("by_project_deleted", (q) =>
-          q.eq("projectId", project._id).eq("deletedAt", undefined)
-        )
-        .take(perProjectLimit);
-
-      const variables = allVariables.filter(
-        (variable) =>
-          variable.deletedAt === undefined &&
-          isEnvironmentScopeAllowed(environmentScope, variable.environments)
-      );
-
-      for (const variable of variables) {
-        let access: "write" | "read" | null = null;
-        if (roleWrite) {
-          access = "write";
-        } else if (roleRead) {
-          access = "read";
-        } else {
-          const grant = grantByVariable.get(variable._id as string) ?? null;
-          if (grant) {
-            access =
-              grant.permission === "read"
-                ? "read"
-                : hasCapability(profile, "access.grant_fallback")
-                  ? "write"
-                  : "read";
-          }
-        }
-
-        const hasAccess = access !== null;
-        if (!hasAccess) continue;
-
-        const { vaultRef, ...metadata } = variable;
-        results.push({
-          ...metadata,
-          vaultRef,
-          projectName: project.name,
-          projectSlug: project.slug,
-          hasAccess,
-          permission: access,
-        });
-      }
-    }
-
-    // Shared rows, once each, after the projects they reach.
-    const holder = await findSharedHolder(ctx.db, args.organizationId);
-    if (holder) {
-      const sharedRows = await ctx.db
-        .query("environmentVariables")
-        .withIndex("by_project_deleted", (q) =>
-          q.eq("projectId", holder._id).eq("deletedAt", undefined)
-        )
-        .take(perProjectLimit);
-      const caller = await loadCallerVariableAccess(
-        ctx,
-        actor._id,
-        args.organizationId
-      );
-      for (const { row, via, access } of caller
-        ? sharedRowsVisibleIn(
-            caller,
-            liveProjects.map((p) => p._id),
-            sharedRows,
-            accessibleProjects
-          )
-        : []) {
-        const { vaultRef, ...metadata } = row;
-        results.push({
-          ...metadata,
-          vaultRef,
-          projectName: holder.name,
-          projectSlug: via.slug,
-          hasAccess: true,
-          permission: access,
-        });
-      }
-    }
-
-    return results;
-  },
-});
 
 export const listOrgVariablesWithAccessPaginated = query({
   args: {
@@ -359,6 +207,15 @@ export const listOrgVariablesWithAccessPaginated = query({
       canManagePermissions: boolean;
       projectName: string;
       projectSlug: string;
+      /** Shared rows only: which projects read this value. */
+      shared?: {
+        everyProject: boolean;
+        /** Where the caller sees this row; `hiddenCount` is the others. */
+        projects: { _id: Id<"projects">; name: string }[];
+        hiddenCount: number;
+        /** The first of `projects`, to open the row through. */
+        viaProjectId: Id<"projects">;
+      };
     };
 
     const numItems = args.paginationOpts.numItems;
@@ -412,7 +269,7 @@ export const listOrgVariablesWithAccessPaginated = query({
         actor._id,
         args.organizationId
       );
-      for (const { row, via, access } of caller
+      for (const { row, showing, access } of caller
         ? sharedRowsVisibleIn(
             caller,
             liveProjects.map((p) => p._id),
@@ -421,6 +278,9 @@ export const listOrgVariablesWithAccessPaginated = query({
           )
         : []) {
         const { vaultRef, ...metadata } = row;
+        const reachCount = liveProjects.filter((project) =>
+          reaches(row.appliesTo, project._id)
+        ).length;
         page.push({
           ...metadata,
           vaultRef,
@@ -431,7 +291,13 @@ export const listOrgVariablesWithAccessPaginated = query({
           projectRole,
           canManagePermissions: false,
           projectName: holder.name,
-          projectSlug: via.slug,
+          projectSlug: showing[0].slug,
+          shared: {
+            everyProject: row.appliesTo === undefined,
+            projects: showing.map(({ _id, name }) => ({ _id, name })),
+            hiddenCount: reachCount - showing.length,
+            viaProjectId: showing[0]._id,
+          },
         });
       }
       isDone = inner.isDone;
@@ -1166,7 +1032,7 @@ export const globalSearchWithAccess = query({
           // tag-only search would otherwise miss rows whose tags were new.
           await preloadTags(chunk);
           const matching = chunk.filter(matchesSearch);
-          for (const { row, via } of sharedRowsVisibleIn(
+          for (const { row, showing } of sharedRowsVisibleIn(
             caller,
             liveProjectIds,
             matching,
@@ -1180,8 +1046,8 @@ export const globalSearchWithAccess = query({
               isSensitive: row.isSensitive,
               tags: resolvedTags.length > 0 ? resolvedTags : undefined,
               projectName: holder.name,
-              projectSlug: via.slug,
-              projectColor: via.color,
+              projectSlug: showing[0].slug,
+              projectColor: showing[0].color,
               organizationName: org.name,
             });
             if (results.length >= RESULT_LIMIT) break;
