@@ -79,7 +79,7 @@ test.describe("every variable on one page", () => {
       await expect(row).toHaveCount(1, { timeout: 20_000 });
       await expect(row.getByTestId("shared-pill")).toHaveText("All projects");
       await row.getByTestId("shared-pill").click();
-      await expect(row.getByText(/, and new projects$/)).toContainText(
+      await expect(row.getByText(/, plus new projects$/)).toContainText(
         project.name
       );
 

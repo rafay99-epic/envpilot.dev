@@ -30,7 +30,14 @@ export function UsedIn({
       </Link>
     );
   }
-  const count = shared.projects.length;
+  const names = shared.projects.map((project) => project.name);
+  const count = names.length + shared.hiddenCount;
+  const others = [
+    ...(shared.hiddenCount > 0
+      ? [`${shared.hiddenCount} you cannot open`]
+      : []),
+    ...(shared.everyProject ? ["new projects"] : []),
+  ];
   return (
     <div>
       <div className="flex items-center gap-1.5">
@@ -65,8 +72,8 @@ export function UsedIn({
         className="mt-1.5 max-w-72 space-y-1 text-xs whitespace-normal text-ink-muted"
       >
         <p>
-          {listNames(shared.projects.map((project) => project.name))}
-          {shared.everyProject ? ", and new projects" : ""}
+          {listNames(names)}
+          {others.length > 0 && `, plus ${listNames(others)}`}
         </p>
         {ownValueIn.length > 1 && (
           <p className="text-info">Own value: {listNames(ownValueIn)}</p>

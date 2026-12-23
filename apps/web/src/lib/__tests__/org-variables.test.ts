@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Id } from "@convex/_generated/dataModel";
+import { visibleReach } from "@convex/lib/projectKind";
 import {
   isUsedIn,
   listOrgVariables,
@@ -40,6 +41,7 @@ function shared(
     shared: {
       everyProject: false,
       projects: names.map(project),
+      hiddenCount: 0,
       viaProjectId: names[0],
     },
   } as unknown as OrgVariable;
@@ -115,6 +117,23 @@ describe("projectsWithOwnValue", () => {
       own("OTHER", "api"),
     ]);
     expect([...found]).toEqual([[row._id, ["web"]]]);
+  });
+});
+
+describe("visibleReach", () => {
+  const live = [project("api"), project("web"), project("secret-launch")];
+  const openable = new Set([project("web")._id]);
+
+  it("never names a project the reader cannot open", () => {
+    expect(visibleReach(undefined, live, openable)).toEqual({
+      projects: [project("web")],
+      hiddenCount: 2,
+    });
+  });
+
+  it("counts only live projects the row reaches", () => {
+    const reach = [project("web")._id, project("api")._id, project("gone")._id];
+    expect(visibleReach(reach, live, openable).hiddenCount).toBe(1);
   });
 });
 

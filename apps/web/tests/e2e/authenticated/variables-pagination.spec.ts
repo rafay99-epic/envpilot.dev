@@ -32,13 +32,12 @@ test.describe("global variables list — pagination", () => {
       "variables list should resolve to rows or the empty state, not stay loading"
     ).toBeVisible({ timeout: 20_000 });
 
-    // Long lists are split into pages once every row has loaded.
-    const rows = page.getByTestId("org-variable-row");
+    // Long lists are split into pages of 50.
     const next = page.getByRole("button", { name: "Next page" });
     if (await next.isVisible()) {
-      const firstKey = await rows.first().innerText();
+      await expect(page.getByText(/^showing 1-50 of/)).toBeVisible();
       await next.click();
-      await expect(rows.first()).not.toHaveText(firstKey);
+      await expect(page.getByText(/^showing 51-/)).toBeVisible();
     }
 
     expect(

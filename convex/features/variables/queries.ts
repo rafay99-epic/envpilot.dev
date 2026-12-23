@@ -19,6 +19,7 @@ import {
   isSharedHolder,
   isWorkspace,
   reaches,
+  visibleReach,
 } from "../../lib/projectKind";
 import {
   assertRowCapability,
@@ -205,7 +206,9 @@ export const listOrgVariablesWithAccessPaginated = query({
       /** Shared rows only: which projects read this value. */
       shared?: {
         everyProject: boolean;
+        /** The ones the caller can open; `hiddenCount` is the others. */
         projects: { _id: Id<"projects">; name: string }[];
+        hiddenCount: number;
         /** A project the caller can open that reads it. */
         viaProjectId: Id<"projects">;
       };
@@ -262,6 +265,7 @@ export const listOrgVariablesWithAccessPaginated = query({
         actor._id,
         args.organizationId
       );
+      const openable = new Set(accessibleProjects.map((p) => p._id));
       for (const { row, via, access } of caller
         ? sharedRowsVisibleIn(
             caller,
@@ -284,9 +288,7 @@ export const listOrgVariablesWithAccessPaginated = query({
           projectSlug: via.slug,
           shared: {
             everyProject: row.appliesTo === undefined,
-            projects: liveProjects
-              .filter((project) => reaches(row.appliesTo, project._id))
-              .map(({ _id, name }) => ({ _id, name })),
+            ...visibleReach(row.appliesTo, liveProjects, openable),
             viaProjectId: via._id,
           },
         });
