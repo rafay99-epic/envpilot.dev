@@ -166,7 +166,11 @@ export async function createProjectCore(
       .first();
 
     if (existingProject) {
-      throw new ConvexError("Project slug already exists in this organization");
+      throw new ConvexError(
+        args.slug === undefined
+          ? `Project slug already exists in this organization: "${args.name.trim()}" makes "${slug}". Use another name or choose a slug.`
+          : "Project slug already exists in this organization"
+      );
     }
 
     const projectId = await ctx.db.insert("projects", {

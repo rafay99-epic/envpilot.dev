@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import inquirer from "inquirer";
-import { info, success, withSpinner } from "../lib/ui.js";
+import { info, success, warning, withSpinner } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
 import { orgUnifiedRole } from "./init.js";
 import {
@@ -23,6 +23,7 @@ import {
 } from "../lib/errors.js";
 import {
   environmentSchema,
+  type Environment,
   type Organization,
   type Project,
 } from "../types/index.js";
@@ -90,6 +91,35 @@ async function askOrganization(
   return orgId;
 }
 
+type LinkResult = "linked" | "kept" | "failed" | "skipped";
+
+/** Link the directory, unless it already has a link: that is a working setup. */
+function linkDirectory(
+  project: Project,
+  organization: Organization,
+  environment: Environment
+): LinkResult {
+  if (hasProjectConfig()) return "kept";
+  writeProjectConfigV2({
+    version: 1,
+    activeProjectId: project._id,
+    projects: [
+      {
+        projectId: project._id,
+        organizationId: organization._id,
+        projectName: project.name,
+        organizationName: organization.name,
+        environment,
+      },
+    ],
+  });
+  setActiveOrganizationId(organization._id);
+  setActiveProjectId(project._id);
+  setUnifiedRole(orgUnifiedRole(organization));
+  ensureEnvInGitignore();
+  return "linked";
+}
+
 async function createProject(
   name: string,
   options: CreateOptions
@@ -122,26 +152,19 @@ async function createProject(
     ? await create()
     : await withSpinner("Creating project...", create);
 
-  // An existing link is someone's working setup: never replace it here.
-  const linked = options.link && !hasProjectConfig();
-  if (linked) {
-    writeProjectConfigV2({
-      version: 1,
-      activeProjectId: project._id,
-      projects: [
-        {
-          projectId: project._id,
-          organizationId: organization._id,
-          projectName: project.name,
-          organizationName: organization.name,
-          environment: environment.data,
-        },
-      ],
-    });
-    setActiveOrganizationId(organization._id);
-    setActiveProjectId(project._id);
-    setUnifiedRole(orgUnifiedRole(organization));
-    ensureEnvInGitignore();
+  // The project exists from here on, so a link that fails is reported next to
+  // it: failing the whole command would send the caller back to create it again.
+  let link: LinkResult = "skipped";
+  try {
+    if (options.link)
+      link = linkDirectory(project, organization, environment.data);
+  } catch (err) {
+    link = "failed";
+    if (!options.json) {
+      warning(
+        `Could not link this directory: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
   }
 
   if (options.json) {
@@ -151,7 +174,7 @@ async function createProject(
         name: project.name,
         slug: project.slug,
         organization: organization.slug,
-        linked,
+        linked: link === "linked",
       })
     );
     return;
@@ -159,17 +182,19 @@ async function createProject(
   success(
     `Created ${chalk.bold(project.name)} (${project.slug}) in ${organization.name}`
   );
-  if (linked) {
+  if (link === "linked") {
     info(`This directory is now linked to it (${environment.data}).`);
     console.log(
       `  ${chalk.cyan("envpilot push")}     Upload your local .env to it`
     );
-  } else if (options.link) {
-    info(
-      "This directory is already linked to another project, so its link is unchanged."
-    );
+  } else if (link !== "skipped") {
+    if (link === "kept") {
+      info(
+        "This directory is already linked to another project, so its link is unchanged."
+      );
+    }
     console.log(
-      `  ${chalk.cyan(`envpilot init --add -o ${organization.slug} -p ${project.slug}`)}  Link this one too`
+      `  ${chalk.cyan(`envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug}`)}  Link this one`
     );
   }
 }
