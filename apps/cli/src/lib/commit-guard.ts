@@ -124,7 +124,8 @@ function getHooksDir(repoRoot: string): string {
 }
 
 /**
- * Put our marked block in a hook file, keeping whatever else is there. Running
+ * Put our marked block in a hook file, keeping whatever else is there. It goes
+ * first: a hook that ends in `exit 0` or `exec` would never reach it. Running
  * it again replaces the block instead of adding a second one.
  */
 function upsertHookBlock(
@@ -150,10 +151,10 @@ function upsertHookBlock(
     return "updated";
   }
 
-  const content = existing.trim()
-    ? existing.trimEnd() + "\n\n" + block + "\n"
-    : "#!/bin/sh\n\n" + block + "\n";
-  atomicWriteFileSync(hookPath, content, 0o755);
+  const [, shebang = "#!/bin/sh", rest] =
+    /^(#!.*)?\r?\n?([\s\S]*)$/.exec(existing) ?? [];
+  const body = rest?.trim() ? `\n${rest.trim()}\n` : "";
+  atomicWriteFileSync(hookPath, `${shebang}\n\n${block}\n${body}`, 0o755);
   return "installed";
 }
 

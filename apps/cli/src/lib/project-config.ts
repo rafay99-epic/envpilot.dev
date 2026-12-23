@@ -129,13 +129,19 @@ export function getProjectConfigPath(
   return join(findProjectConfigDir(directory) ?? directory, CONFIG_FILE_NAME);
 }
 
-/** Where a change to the link is saved: always inside this checkout. */
+/**
+ * Where a change to the link is saved: always inside this checkout. A copy of
+ * the main checkout's link goes to the same folder it has there, so changing
+ * apps/web's link never changes what apps/api uses.
+ */
 function writableConfigPath(directory: string): string {
-  const dir =
-    findLocalConfigDir(directory) ??
-    (findMainCheckoutConfigDir(directory) ? findRepoRoot(directory) : null) ??
-    directory;
-  return join(dir, CONFIG_FILE_NAME);
+  const local = findLocalConfigDir(directory);
+  if (local) return join(local, CONFIG_FILE_NAME);
+  const borrowed = findMainCheckoutConfigDir(directory);
+  const root = findRepoRoot(directory);
+  const mainRoot = root && mainCheckoutOf(root);
+  if (!borrowed || !root || !mainRoot) return join(directory, CONFIG_FILE_NAME);
+  return join(root, relative(mainRoot, borrowed), CONFIG_FILE_NAME);
 }
 
 /**

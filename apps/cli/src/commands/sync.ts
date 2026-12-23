@@ -196,10 +196,10 @@ export const syncCommand = new Command("sync")
 
         setActiveOrganizationId(organizationId);
         setActiveProjectId(projectId);
-        setUpWorktrees();
       }
 
       addToGitignore();
+      setUpWorktrees();
 
       // ── Step 4: Pull variables ─────────────────────────────────────
       console.log();

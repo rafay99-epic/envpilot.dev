@@ -108,6 +108,29 @@ describe("a worktree uses the main checkout's link", () => {
   });
 });
 
+it("changing one app's borrowed link leaves the other apps alone", () => {
+  const link = (app: string) => {
+    mkdirSync(join(main, "apps", app), { recursive: true });
+    writeFileSync(join(main, "apps", app, "b.ts"), "");
+    writeFileSync(
+      join(main, "apps", app, ".envpilot"),
+      JSON.stringify(config(app, entry(app, "development")))
+    );
+  };
+  link("web");
+  link("api");
+  git(main, "add", ".");
+  git(main, "commit", "-qm", "apps");
+  git(main, "worktree", "add", "-q", tree);
+  const at = (app: string) => join(tree, "apps", app);
+  writeProjectConfigV2(config("web", entry("web", "staging")), at("web"));
+  expect(existsSync(join(tree, ".envpilot"))).toBe(false);
+  expect(readProjectConfigV2(at("web"))?.projects[0].environment).toBe(
+    "staging"
+  );
+  expect(readProjectConfigV2(at("api"))?.activeProjectId).toBe("api");
+});
+
 it("ignores a link where it was saved, not where the command ran", () => {
   writeFileSync(join(main, ".gitignore"), ".env.local\n");
   git(main, "commit", "-qam", "link not ignored");
@@ -197,11 +220,13 @@ describe("installing the hook", () => {
     );
   });
 
-  it("keeps a hook that is already there", () => {
+  it("keeps a hook that is already there, and runs before it can exit", () => {
     mkdirSync(join(main, ".git", "hooks"), { recursive: true });
-    writeFileSync(hook(), "#!/bin/sh\necho mine\n");
+    writeFileSync(hook(), "#!/bin/bash\necho mine\nexit 0\n");
     installWorktreeHook(main);
-    expect(readFileSync(hook(), "utf-8")).toContain("echo mine");
+    const content = readFileSync(hook(), "utf-8");
+    expect(content).toMatch(/^#!\/bin\/bash\n/);
+    expect(content).toMatch(/WORKTREE_END\n\necho mine\nexit 0\n$/);
   });
 
   it("leaves a committed hooks folder and a non-shell hook alone", () => {

@@ -35,6 +35,7 @@ import {
 import { getEnvPathForEnvironment } from "../lib/env-file.js";
 import {
   installWorktreeHook,
+  worktreeHookState,
   WORKTREE_HOOK_LINE,
 } from "../lib/commit-guard.js";
 import { notAuthenticated, handleError } from "../lib/errors.js";
@@ -383,8 +384,9 @@ function backfillNames(config: ProjectConfigV2): ProjectConfigV2 {
 /** Give future git worktrees of this repo their secrets. */
 export function setUpWorktrees(): void {
   try {
+    const isNew = worktreeHookState().state !== "installed";
     const hook = installWorktreeHook();
-    if (hook.state === "installed") {
+    if (hook.state === "installed" && isNew) {
       info(
         "New git worktrees of this repo will get these secrets by themselves."
       );
