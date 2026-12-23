@@ -8,7 +8,13 @@ import {
 } from "node:fs";
 import { execSync } from "node:child_process";
 import { homedir } from "node:os";
-import { join, dirname, parse as parsePath } from "node:path";
+import {
+  join,
+  dirname,
+  parse as parsePath,
+  relative,
+  resolve,
+} from "node:path";
 import {
   projectConfigSchema,
   projectConfigV2Schema,
@@ -16,9 +22,10 @@ import {
   type ProjectConfigV2,
   type ProjectEntry,
 } from "../types/index.js";
+import { findRepoRoot, isIgnored, mainCheckoutOf } from "./worktree.js";
 
 // Project config file name
-const CONFIG_FILE_NAME = ".envpilot";
+export const CONFIG_FILE_NAME = ".envpilot";
 
 /**
  * Atomically write a text file: write a sibling temp file, then rename it into
@@ -55,6 +62,49 @@ function atomicWriteFileSync(filePath: string, content: string): void {
  *
  * Returns the DIRECTORY holding the config, or null when there is none.
  */
+export function findProjectConfigDir(
+  directory: string = process.cwd()
+): string | null {
+  return findLocalConfigDir(directory) ?? findMainCheckoutConfigDir(directory);
+}
+
+/**
+ * The link of the main checkout, for a git worktree that has none of its own.
+ * `.envpilot` is gitignored, so git never puts it in a new worktree. Reads
+ * only: commands that change a link write a copy in the worktree instead (see
+ * `linkDirIn`), so one worktree never re-links the others.
+ */
+export function findMainCheckoutConfigDir(
+  directory: string = process.cwd()
+): string | null {
+  const worktreeRoot = findRepoRoot(directory);
+  const mainRoot = worktreeRoot && mainCheckoutOf(worktreeRoot);
+  if (!worktreeRoot || !mainRoot) return null;
+  // The same place in the main checkout, so apps/web finds apps/web's link.
+  return walkUpToRepoRoot(
+    join(mainRoot, relative(worktreeRoot, resolve(directory)))
+  );
+}
+
+/**
+ * The main checkout, when `directory` is in a worktree and only the worktree
+ * is linked. New worktrees follow the main checkout, so they get nothing yet.
+ */
+export function unlinkedMainCheckout(
+  directory: string = process.cwd()
+): string | null {
+  const worktreeRoot = findRepoRoot(directory);
+  const mainRoot = worktreeRoot && mainCheckoutOf(worktreeRoot);
+  return mainRoot && !findMainCheckoutConfigDir(directory) ? mainRoot : null;
+}
+
+/** The nearest `.envpilot` inside this checkout. */
+export function findLocalConfigDir(
+  directory: string = process.cwd()
+): string | null {
+  return walkUpToRepoRoot(directory);
+}
+
 function isConfigFile(path: string): boolean {
   // Must be a FILE. The VS Code extension keeps its session state in a
   // DIRECTORY called ~/.envpilot, and an existsSync check happily matches it,
@@ -62,9 +112,7 @@ function isConfigFile(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
-export function findProjectConfigDir(
-  directory: string = process.cwd()
-): string | null {
+function walkUpToRepoRoot(directory: string): string | null {
   const { root } = parsePath(directory);
   const home = homedir();
   let current = directory;
@@ -94,7 +142,22 @@ export function getProjectConfigPath(
 }
 
 /**
- * Check if a project config file exists at or above `directory`.
+ * The folder a change to the link is saved in: always inside this checkout. A copy of
+ * the main checkout's link goes to the same folder it has there, so changing
+ * apps/web's link never changes what apps/api uses.
+ */
+export function linkDirIn(directory: string): string {
+  const local = findLocalConfigDir(directory);
+  if (local) return local;
+  const borrowed = findMainCheckoutConfigDir(directory);
+  const root = findRepoRoot(directory);
+  const mainRoot = root && mainCheckoutOf(root);
+  if (!borrowed || !root || !mainRoot) return directory;
+  return join(root, relative(mainRoot, borrowed));
+}
+
+/**
+ * Check if a project config file applies to `directory`.
  */
 export function hasProjectConfig(directory: string = process.cwd()): boolean {
   return findProjectConfigDir(directory) !== null;
@@ -172,7 +235,7 @@ export function writeProjectConfigV2(
   config: ProjectConfigV2,
   directory: string = process.cwd()
 ): void {
-  const configPath = getProjectConfigPath(directory);
+  const configPath = join(linkDirIn(directory), CONFIG_FILE_NAME);
   atomicWriteFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
 }
 
@@ -326,13 +389,14 @@ export function updateProjectConfig(
 }
 
 /**
- * Delete the project config file
+ * Delete this checkout's project config file, never the main checkout's.
  */
 export function deleteProjectConfig(
   directory: string = process.cwd()
 ): boolean {
-  const configPath = getProjectConfigPath(directory);
-  if (!existsSync(configPath)) return false;
+  const configDir = findLocalConfigDir(directory);
+  if (!configDir) return false;
+  const configPath = join(configDir, CONFIG_FILE_NAME);
   unlinkSync(configPath);
   return true;
 }
@@ -340,12 +404,16 @@ export function deleteProjectConfig(
 // ── Git Helpers (unchanged) ──────────────────────────────────────────
 
 /**
- * Add .envpilot to .gitignore if it exists
+ * Keep `.envpilot` out of git, in the folder that holds it: a link made from a
+ * subfolder of a worktree is saved at the worktree's root.
  */
-export function addToGitignore(directory: string = process.cwd()): void {
+export function addToGitignore(
+  directory: string = findLocalConfigDir() ?? process.cwd()
+): void {
   const gitignorePath = join(directory, ".gitignore");
 
   if (!existsSync(gitignorePath)) {
+    atomicWriteFileSync(gitignorePath, ".envpilot\n");
     return;
   }
 
@@ -363,29 +431,36 @@ export function addToGitignore(directory: string = process.cwd()): void {
   atomicWriteFileSync(gitignorePath, newContent);
 }
 
-/**
- * Ensure .env is in .gitignore
- */
-export function ensureEnvInGitignore(directory: string = process.cwd()): void {
+/** Every env file the CLI can write. */
+const ENV_FILES = [".env", ".env.local", ".env.staging", ".env.production"];
+
+/** Which of them git would pick up here. A pattern such as `.env*` counts. */
+export function unignoredEnvFiles(directory: string): string[] {
   const gitignorePath = join(directory, ".gitignore");
+  const lines = existsSync(gitignorePath)
+    ? readFileSync(gitignorePath, "utf-8")
+        .split("\n")
+        .map((line) => line.trim())
+    : [];
+  return ENV_FILES.filter(
+    (name) =>
+      !lines.includes(name) && !isIgnored(join(directory, name), directory)
+  );
+}
 
-  if (!existsSync(gitignorePath)) {
-    atomicWriteFileSync(gitignorePath, ".env\n.env.local\n");
-    return;
-  }
-
-  const content = readFileSync(gitignorePath, "utf-8");
-  const lines = content.split("\n");
-
-  if (lines.some((line) => line.trim() === ".env")) {
-    return;
-  }
-
-  const newContent = content.endsWith("\n")
-    ? content + ".env\n"
-    : content + "\n.env\n";
-
-  atomicWriteFileSync(gitignorePath, newContent);
+/** Add the env files git does not ignore yet to .gitignore. */
+export function ensureEnvInGitignore(directory: string = process.cwd()): void {
+  const missing = unignoredEnvFiles(directory);
+  if (missing.length === 0) return;
+  const gitignorePath = join(directory, ".gitignore");
+  const content = existsSync(gitignorePath)
+    ? readFileSync(gitignorePath, "utf-8")
+    : "";
+  const separator = content === "" || content.endsWith("\n") ? "" : "\n";
+  atomicWriteFileSync(
+    gitignorePath,
+    `${content}${separator}${missing.join("\n")}\n`
+  );
 }
 
 const TEMPLATE_SUFFIXES = [".example", ".sample", ".template", ".dist"];

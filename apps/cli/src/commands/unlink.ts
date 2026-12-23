@@ -10,6 +10,8 @@ import {
   resolveProject,
   removeProjectFromConfig,
   getActiveProject,
+  findLocalConfigDir,
+  findMainCheckoutConfigDir,
 } from "../lib/project-config.js";
 import { notAuthenticated, handleError } from "../lib/errors.js";
 
@@ -26,6 +28,15 @@ export const unlinkCommand = new Command("unlink")
       const config = readProjectConfigV2();
       if (!config || config.projects.length === 0) {
         error("No projects linked. Run `envpilot init` first.");
+        process.exit(1);
+      }
+
+      // A worktree without its own link uses the main checkout's. Removing it
+      // from here would unlink every other worktree too.
+      const mainDir = findLocalConfigDir() ? null : findMainCheckoutConfigDir();
+      if (mainDir) {
+        error("This worktree uses the link in your main folder.");
+        info(`Run \`envpilot unlink\` in ${mainDir} to remove it.`);
         process.exit(1);
       }
 
@@ -91,8 +102,14 @@ export const unlinkCommand = new Command("unlink")
       if (!updated) {
         // Last project — delete the config file entirely
         deleteProjectConfig();
-        success(`Unlinked "${displayName}". No projects remaining.`);
-        info("Run `envpilot init` to link a new project.");
+        const mainLink = findMainCheckoutConfigDir();
+        if (mainLink) {
+          success(`Unlinked "${displayName}" from this worktree.`);
+          info(`It uses the link in ${mainLink} again.`);
+        } else {
+          success(`Unlinked "${displayName}". No projects remaining.`);
+          info("Run `envpilot init` to link a new project.");
+        }
       } else {
         writeProjectConfigV2(updated);
 

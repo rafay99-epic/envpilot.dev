@@ -64,13 +64,18 @@ jobs:
 
       - name: Verify npm published the requested version
         run: |
-          for DELAY in 0 3 6 9 12; do
-            sleep "$DELAY"
-            PUBLISHED_VERSION=$(npm view @envpilot/cli version 2>/dev/null || true)
-            [ "$PUBLISHED_VERSION" = "$VERSION" ] && exit 0
+          # npm accepts a publish first, lists it minutes later, and serves the
+          # tarball later still. The formula needs both.
+          TARBALL="https://registry.npmjs.org/@envpilot/cli/-/cli-$VERSION.tgz"
+          for _ in $(seq 60); do
+            PUBLISHED_VERSION=$(npm view @envpilot/cli version --prefer-online 2>/dev/null || true)
+            if [ "$PUBLISHED_VERSION" = "$VERSION" ] && curl -sfIo /dev/null "$TARBALL"; then
+              exit 0
+            fi
+            sleep 15
           done
 
-          echo "::error::npm latest is ${PUBLISHED_VERSION:-unavailable}, but Homebrew requested $VERSION"
+          echo "::error::npm does not serve $VERSION yet (latest is ${PUBLISHED_VERSION:-unavailable})"
           exit 1
 
       - name: Checkout main repo (for the update script)

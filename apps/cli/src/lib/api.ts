@@ -163,6 +163,17 @@ async function ensureFreshAccessTokenForAccount(
   return refresh;
 }
 
+/**
+ * Resolves once no token refresh is running. WorkOS replaces the refresh token
+ * each time, so exiting before the new one is saved would sign the user out.
+ */
+export async function refreshesSettled(): Promise<void> {
+  // Work still running can start another one while this waits.
+  while (refreshesInFlight.size > 0) {
+    await Promise.allSettled(refreshesInFlight.values());
+  }
+}
+
 // ============================================================================
 // Convex client + function references
 // ============================================================================

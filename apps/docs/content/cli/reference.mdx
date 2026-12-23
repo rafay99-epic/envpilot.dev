@@ -247,7 +247,7 @@ envpilot secrets rm OLD_FLAG --env staging --yes
 
 Inject project secrets into a child process without writing a .env file (envpilot run -- bun dev).
 
-**Arguments** — `[--env <environment>] [--project <name-or-id>] [--require <keys>] [--preserve-env <keys>] [--no-heal] [--mount <path>] [--print] -- <command> [args...]`
+**Arguments** — `[--env <environment>] [--project <name-or-id>] [--require <keys>] [--preserve-env <keys>] [--no-heal] [--mount <path>] [--allow-partial] [--shell] [--print] -- <command> [args...]`
 
 ```bash
 envpilot run -- bun dev
@@ -283,7 +283,7 @@ envpilot doctor --fix
 - Checks identity, project link, server reachability, the resolved secret set, delivery, and hygiene.
 - The delivery group statically scans turbo.json, docker-compose.yml, package.json scripts and Procfile for wrappers that filter the environment. That is the only way to catch a wrapper nested several levels below the command you typed.
 - Runs the delivery and hygiene groups even when signed out, so it is useful before login.
-- Exits 1 when any check fails, so it works as a CI gate. --json emits the same tree as structured data.
+- Exits 1 when any check fails and 2 when you are not signed in, so it works as a CI gate. --json emits the same tree as structured data.
 - --fix only applies repairs to files the CLI owns (.gitignore, the run cache). It never edits turbo.json, docker-compose.yml or package.json.
 - Never prints secret values, only key names and counts.
 
@@ -291,7 +291,7 @@ envpilot doctor --fix
 
 Print secrets for eval or redirection (eval "$(envpilot export)").
 
-**Arguments** — `[--env <environment>] [--project <name-or-id>] [--format <format>]`
+**Arguments** — `[--env <environment>] [--project <name-or-id>] [--organization <id>] [--format <format>] [--allow-partial] [--no-cache]`
 
 ```bash
 envpilot export

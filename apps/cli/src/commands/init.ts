@@ -28,10 +28,17 @@ import {
   readProjectConfigV2,
   writeProjectConfigV2,
   addProjectToConfig,
+  addToGitignore,
   ensureEnvInGitignore,
   getTrackedEnvFiles,
+  unlinkedMainCheckout,
 } from "../lib/project-config.js";
 import { getEnvPathForEnvironment } from "../lib/env-file.js";
+import {
+  installWorktreeHook,
+  worktreeHookState,
+  WORKTREE_HOOK_LINE,
+} from "../lib/commit-guard.js";
 import { notAuthenticated, handleError } from "../lib/errors.js";
 import type {
   Organization,
@@ -120,7 +127,9 @@ export const initCommand = new Command("init")
       setUnifiedRole(orgUnifiedRole(selectedOrg));
 
       ensureEnvInGitignore();
+      addToGitignore();
       warnTrackedFiles();
+      setUpWorktrees();
 
       console.log();
       success("Project initialized!");
@@ -372,6 +381,37 @@ export async function selectOrgProjectEnv(options: {
 function backfillNames(config: ProjectConfigV2): ProjectConfigV2 {
   // No-op if all names are already filled
   return config;
+}
+
+/** Give future git worktrees of this repo their secrets. */
+export function setUpWorktrees({ quiet = false } = {}): void {
+  const tell = quiet ? () => {} : info;
+  try {
+    const mainRoot = unlinkedMainCheckout();
+    if (mainRoot) {
+      tell(
+        `Only this worktree is linked. To give new ones their secrets too, run \`envpilot init\` in ${mainRoot}.`
+      );
+      return;
+    }
+    const isNew = worktreeHookState().state !== "installed";
+    const hook = installWorktreeHook();
+    if (hook.state === "installed" && isNew) {
+      tell(
+        "New git worktrees of this repo will get these secrets by themselves."
+      );
+    } else if (hook.state === "manual" && !hook.isShell) {
+      tell(
+        `${hook.hookPath} is not a shell script. To give new git worktrees their secrets, call \`envpilot hook post-checkout\` from it with the arguments git passes.`
+      );
+    } else if (hook.state === "manual") {
+      tell(
+        `To give new git worktrees their secrets, add this line to ${hook.hookPath}:\n  ${chalk.cyan(WORKTREE_HOOK_LINE)}`
+      );
+    }
+  } catch {
+    // A convenience: `envpilot doctor` reports it if it is missing.
+  }
 }
 
 function warnTrackedFiles(): void {

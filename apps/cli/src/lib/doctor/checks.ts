@@ -24,7 +24,11 @@ import {
 } from "../config.js";
 import {
   addToGitignore,
+  unlinkedMainCheckout,
   ensureEnvInGitignore,
+  unignoredEnvFiles,
+  findLocalConfigDir,
+  linkDirIn,
   findProjectConfigDir,
   getActiveProject,
   getTrackedEnvFiles,
@@ -32,6 +36,11 @@ import {
   readProjectConfigV2,
   resolveProject,
 } from "../project-config.js";
+import {
+  installWorktreeHook,
+  WORKTREE_HOOK_LINE,
+  worktreeHookState,
+} from "../commit-guard.js";
 import { sanitizeConvexError } from "../errors.js";
 import type { ProjectEntry } from "../../types/index.js";
 import { ENVIRONMENTS, resolveEnvironment } from "../validators.js";
@@ -98,7 +107,9 @@ export async function runDoctor(
   const authed = isAuthenticated();
   const cwd = process.cwd();
   const configDir = findProjectConfigDir(cwd);
-  const root = configDir ?? cwd;
+  // A worktree borrows the main checkout's link, but everything else is checked,
+  // and fixed, in the worktree's own copy of that folder.
+  const root = linkDirIn(cwd);
 
   const linkedConfig = readProjectConfigV2();
   const project = linkedConfig
@@ -131,7 +142,7 @@ export async function runDoctor(
   const groups: CheckGroup[] = [
     identityGroup(session, version),
     linkGroup(
-      { cwd, configDir, project, requestedEnv, environment },
+      { cwd, root, configDir, project, requestedEnv, environment },
       projectProbe,
       options,
       fixesApplied
@@ -422,6 +433,7 @@ function versionCheck(version: VersionProbe): CheckResult {
 
 interface LinkContext {
   cwd: string;
+  root: string;
   configDir: string | null;
   project: ProjectEntry | null;
   requestedEnv: string | undefined;
@@ -444,6 +456,13 @@ function linkGroup(
       detail: `No .envpilot at or above ${ctx.cwd}`,
       fix: "envpilot init",
     });
+  } else if (!findLocalConfigDir(ctx.cwd)) {
+    results.push({
+      id: "link.config",
+      label: ".envpilot found",
+      status: "pass",
+      detail: `${join(ctx.configDir, ".envpilot")} (main checkout of this worktree)`,
+    });
   } else {
     const up = relative(ctx.configDir, ctx.cwd);
     const depth = up === "" ? 0 : up.split(sep).length;
@@ -457,7 +476,10 @@ function linkGroup(
 
   results.push(projectCheck(ctx, probe));
   results.push(environmentCheck(ctx));
-  results.push(envpilotIgnoredCheck(ctx.configDir, options, fixesApplied));
+  results.push(
+    envpilotIgnoredCheck(ctx.configDir && ctx.root, options, fixesApplied)
+  );
+  results.push(worktreeHookCheck(ctx.configDir, options, fixesApplied));
 
   return { title: "Link", results };
 }
@@ -558,6 +580,76 @@ function envpilotIgnoredCheck(
     label,
     status: "warn",
     detail: ".envpilot records project and org ids and should stay out of git",
+    fix: "envpilot doctor --fix",
+  };
+}
+
+function worktreeHookCheck(
+  configDir: string | null,
+  options: DoctorOptions,
+  fixesApplied: string[]
+): CheckResult {
+  const id = "link.worktrees";
+  const label = "New git worktrees get secrets";
+  if (!configDir) return skip(id, label, "no .envpilot");
+  const before = worktreeHookState(configDir);
+  if (before.state === "no-repo") {
+    return skip(id, label, "not a git repository");
+  }
+  const mainRoot = unlinkedMainCheckout(configDir);
+  if (mainRoot) {
+    return {
+      id,
+      label,
+      status: "warn",
+      detail:
+        "only this worktree is linked, and new ones follow the main folder",
+      fix: `run \`envpilot init\` in ${mainRoot}`,
+    };
+  }
+  if (before.state === "manual" && !before.isShell) {
+    return {
+      id,
+      label,
+      status: "warn",
+      detail: `${before.hookPath} is not a shell script, so Envpilot does not edit it`,
+      fix: "call `envpilot hook post-checkout` from it with the arguments git passes",
+    };
+  }
+  if (before.state === "manual") {
+    return {
+      id,
+      label,
+      status: "warn",
+      detail: `${before.hookPath} is shared or committed, so Envpilot does not edit it`,
+      fix: `add this line to it: ${WORKTREE_HOOK_LINE}`,
+    };
+  }
+  if (options.fix) {
+    try {
+      const after = installWorktreeHook(configDir);
+      if (after.state === "installed") {
+        if (before.state === "missing") {
+          fixesApplied.push(`added the worktree hook to ${after.hookPath}`);
+        }
+        return { id, label, status: "pass" };
+      }
+    } catch (err) {
+      return {
+        id,
+        label,
+        status: "warn",
+        detail: `could not write ${before.hookPath}: ${err instanceof Error ? err.message : String(err)}`,
+        fix: "make that file writable, then run `envpilot doctor --fix`",
+      };
+    }
+  }
+  if (before.state === "installed") return { id, label, status: "pass" };
+  return {
+    id,
+    label,
+    status: "warn",
+    detail: "each new worktree of this repo starts without its env file",
     fix: "envpilot doctor --fix",
   };
 }
@@ -949,14 +1041,15 @@ function envIgnoredCheck(
   fixesApplied: string[]
 ): CheckResult {
   const id = "hygiene.gitignore-env";
-  const label = ".env ignored by git";
+  const label = "Env files ignored by git";
   if (!isGitRepo(root)) return skip(id, label, "not a git repository");
-  if (gitignoreHas(root, ".env")) return { id, label, status: "pass" };
+  const missing = unignoredEnvFiles(root).join(", ");
+  if (!missing) return { id, label, status: "pass" };
 
   if (options.fix) {
     ensureEnvInGitignore(root);
-    if (gitignoreHas(root, ".env")) {
-      fixesApplied.push(`added .env to ${join(root, ".gitignore")}`);
+    if (unignoredEnvFiles(root).length === 0) {
+      fixesApplied.push(`added ${missing} to ${join(root, ".gitignore")}`);
       return { id, label, status: "pass", detail: "added by --fix" };
     }
   }
@@ -964,7 +1057,7 @@ function envIgnoredCheck(
     id,
     label,
     status: "warn",
-    detail: `.gitignore in ${root} does not list .env`,
+    detail: `git would pick up ${missing} in ${root}`,
     fix: "envpilot doctor --fix",
   };
 }

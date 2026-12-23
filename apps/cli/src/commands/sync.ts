@@ -17,6 +17,7 @@ import {
 import {
   readProjectConfigV2,
   writeProjectConfigV2,
+  addToGitignore,
   ensureEnvInGitignore,
   getActiveProject,
 } from "../lib/project-config.js";
@@ -34,7 +35,7 @@ import {
   type ProjectAccess,
 } from "../lib/roles.js";
 import { performLogin } from "../lib/auth-flow.js";
-import { selectOrgProjectEnv } from "./init.js";
+import { selectOrgProjectEnv, setUpWorktrees } from "./init.js";
 import { installCommitGuard } from "../lib/commit-guard.js";
 import { handleError } from "../lib/errors.js";
 import type {
@@ -196,6 +197,9 @@ export const syncCommand = new Command("sync")
         setActiveOrganizationId(organizationId);
         setActiveProjectId(projectId);
       }
+
+      addToGitignore();
+      setUpWorktrees();
 
       // ── Step 4: Pull variables ─────────────────────────────────────
       console.log();

@@ -3,7 +3,7 @@ import chalk from "chalk";
 import inquirer from "inquirer";
 import { info, success, warning, withSpinner } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
-import { orgUnifiedRole } from "./init.js";
+import { orgUnifiedRole, setUpWorktrees } from "./init.js";
 import {
   isAuthenticated,
   setActiveOrganizationId,
@@ -11,6 +11,7 @@ import {
   setUnifiedRole,
 } from "../lib/config.js";
 import {
+  addToGitignore,
   ensureEnvInGitignore,
   hasProjectConfig,
   writeProjectConfigV2,
@@ -114,6 +115,7 @@ function linkDirectory(
       },
     ],
   });
+  addToGitignore();
   // Linked from here on. The active project is only a default for commands run
   // elsewhere, so failing to save it does not undo the link.
   try {
@@ -172,6 +174,8 @@ async function createProject(
   const linkCommand = `envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug || project._id} -e ${environment.data}`;
 
   if (options.json) {
+    // stdout carries the JSON alone.
+    if (link === "linked") setUpWorktrees({ quiet: true });
     console.log(
       JSON.stringify({
         id: project._id,
@@ -192,6 +196,7 @@ async function createProject(
     console.log(
       `  ${chalk.cyan("envpilot push")}     Upload your local .env to it`
     );
+    setUpWorktrees();
   } else if (link !== "skipped") {
     if (linkError) warning(`Could not link this directory: ${linkError}`);
     else {
