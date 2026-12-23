@@ -39,6 +39,7 @@ import { createLogger } from "@/lib/logger";
 import {
   listOrgVariables,
   projectsWithOwnValue,
+  rowRights,
   type OrgVariable,
   type OrgVariableFilters,
 } from "@/lib/org-variables";
@@ -169,14 +170,13 @@ export default function VariablesPage() {
         <TerminalWindow title=".env">
           <OrgVariablesTable
             variables={pagination.pageItems}
-            ownValueIn={projectsWithOwnValue(variables)}
+            ownValueIn={projectsWithOwnValue(variables, filters.environment)}
             tagsById={tagsById}
             revealedValues={revealedValues}
             revealingIds={revealingIds}
-            rightsFor={(variable) => ({
-              canEdit: variable.permission !== "read",
-              canDelete: canDelete && variable.permission !== "read",
-            })}
+            rightsFor={(variable) =>
+              rowRights(variable, { canUpdate, canDelete })
+            }
             onReveal={reveal}
             onEdit={(variable) => setAction({ kind: "edit", variable })}
             onDelete={(variable) => setAction({ kind: "delete", variable })}

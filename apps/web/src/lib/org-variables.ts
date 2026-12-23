@@ -78,11 +78,30 @@ export function listOrgVariables(
 }
 
 /**
+ * What the caller may do with a row, by the server's rules. A write grant is
+ * enough to edit one project's variable, never a shared one: that takes the
+ * role's own right, in every project it reaches (`permission` is "write").
+ */
+export function rowRights(
+  row: Pick<OrgVariable, "permission" | "shared">,
+  role: { canUpdate: boolean; canDelete: boolean }
+): { canEdit: boolean; canDelete: boolean } {
+  const hasWrite = row.permission === "write";
+  return row.shared
+    ? {
+        canEdit: role.canUpdate && hasWrite,
+        canDelete: role.canDelete && hasWrite,
+      }
+    : { canEdit: role.canUpdate || hasWrite, canDelete: role.canDelete };
+}
+
+/**
  * For each shared row, the projects it reaches that use their own value
- * instead, in at least one of its environments.
+ * instead, in the environment filtered on or else in at least one.
  */
 export function projectsWithOwnValue(
-  rows: readonly OrgVariable[]
+  rows: readonly OrgVariable[],
+  environment = "all"
 ): Map<Id<"environmentVariables">, string[]> {
   const ownByKey = new Map<string, OrgVariable[]>();
   for (const row of rows) {
@@ -97,7 +116,11 @@ export function projectsWithOwnValue(
       .filter(
         (own) =>
           isUsedIn(row, own.projectId) &&
-          own.environments.some((env) => row.environments.includes(env))
+          own.environments.some(
+            (env) =>
+              row.environments.includes(env) &&
+              (environment === "all" || env === environment)
+          )
       )
       .map((own) => own.projectName);
     if (names.length > 0) result.set(row._id, [...new Set(names)].sort());

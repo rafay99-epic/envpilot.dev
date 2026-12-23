@@ -5,6 +5,7 @@ import {
   isUsedIn,
   listOrgVariables,
   projectsWithOwnValue,
+  rowRights,
   type OrgVariable,
   type OrgVariableFilters,
 } from "../org-variables";
@@ -117,6 +118,51 @@ describe("projectsWithOwnValue", () => {
       own("OTHER", "api"),
     ]);
     expect([...found]).toEqual([[row._id, ["web"]]]);
+  });
+});
+
+it("an own value in another environment is not this environment's", () => {
+  const rows = [
+    shared("TOKEN", ["web"], ["development", "production"]),
+    own("TOKEN", "web", ["development"]),
+  ];
+  expect(projectsWithOwnValue(rows, "development").size).toBe(1);
+  expect(projectsWithOwnValue(rows, "production").size).toBe(0);
+});
+
+describe("rowRights", () => {
+  const developer = { canUpdate: false, canDelete: false };
+  const lead = { canUpdate: true, canDelete: true };
+  const at = (row: OrgVariable, permission: OrgVariable["permission"]) => ({
+    ...row,
+    permission,
+  });
+
+  it("a write grant edits one project's variable, never a shared one", () => {
+    expect(rowRights(at(own("A", "web"), "write"), developer)).toEqual({
+      canEdit: true,
+      canDelete: false,
+    });
+    expect(rowRights(at(shared("A", ["web"]), "write"), developer)).toEqual({
+      canEdit: false,
+      canDelete: false,
+    });
+  });
+
+  it("a shared row needs write in every project it reaches", () => {
+    expect(rowRights(at(shared("A", ["web"]), "write"), lead).canEdit).toBe(
+      true
+    );
+    expect(rowRights(at(shared("A", ["web"]), "read"), lead)).toEqual({
+      canEdit: false,
+      canDelete: false,
+    });
+  });
+
+  it("managing permissions alone does not allow an edit", () => {
+    expect(rowRights(at(own("A", "web"), "admin"), developer).canEdit).toBe(
+      false
+    );
   });
 });
 
