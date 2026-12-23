@@ -162,6 +162,16 @@ it("refuses a partial set instead of writing it", async () => {
   expect(said.join()).toContain("could not return every variable");
 });
 
+it("says so when not a single variable could be read", async () => {
+  link(["app", "development"]);
+  listVariables.mockResolvedValue({
+    ...reply("owner", {}),
+    decryptionFailures: ["A"],
+  });
+  await prepareWorktree(tree, main);
+  expect(said.join()).toContain("could not return every variable");
+});
+
 it("fills a folder that has its own link", async () => {
   mkdirSync(join(main, "apps", "web", "src"), { recursive: true });
   writeFileSync(join(main, "apps", "web", "src", "a.ts"), "");

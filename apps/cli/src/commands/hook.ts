@@ -86,6 +86,11 @@ async function writeEnvironment(
       api.listVariables(project.projectId, environment, project.organizationId)
     )
   );
+  // A file with some secrets missing looks fine until the app breaks.
+  const unreadable = responses.flatMap((r) => r.decryptionFailures).length;
+  if (unreadable > 0 || responses.some((r) => r.truncatedAt !== undefined)) {
+    throw new Error("the server could not return every variable");
+  }
   const values = Object.fromEntries(
     responses.flatMap((response) =>
       response.variables.map(({ key, value }) => [key, value])
@@ -93,11 +98,6 @@ async function writeEnvironment(
   );
   const count = Object.keys(values).length;
   if (count === 0) return false;
-  // A file with some secrets missing looks fine until the app breaks.
-  const unreadable = responses.flatMap((r) => r.decryptionFailures).length;
-  if (unreadable > 0 || responses.some((r) => r.truncatedAt !== undefined)) {
-    throw new Error("the server could not return every variable");
-  }
   if (exists(path)) return false;
   writeEnvFile(path, values, { sort: true });
 

@@ -23,7 +23,7 @@ vi.mock("../src/lib/jwt.js", () => ({
   isTokenExpiring: mocks.isTokenExpiring,
 }));
 
-import { ensureFreshAccessToken } from "../src/lib/api.js";
+import { ensureFreshAccessToken, refreshesSettled } from "../src/lib/api.js";
 
 function account(id: string): Account {
   return {
@@ -181,5 +181,37 @@ describe("ensureFreshAccessToken", () => {
       2,
       "refresh-newer"
     );
+  });
+
+  it("waits for every refresh, one started meanwhile included", async () => {
+    const finish: Array<() => void> = [];
+    mocks.refreshAccessToken.mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          finish.push(() =>
+            resolve({ kind: "success", accessToken: "a", refreshToken: "r" })
+          )
+        )
+    );
+    mocks.commitRefreshedTokens.mockImplementation(({ accountId }) =>
+      Promise.resolve({ kind: "updated", account: account(accountId) })
+    );
+    let settled = false;
+
+    mocks.getActiveAccount.mockReturnValue(account("first"));
+    const first = ensureFreshAccessToken();
+    const waiting = refreshesSettled().then(() => (settled = true));
+    mocks.getActiveAccount.mockReturnValue(account("second"));
+    const second = ensureFreshAccessToken();
+
+    finish[0]();
+    await first;
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(settled).toBe(false);
+
+    finish[1]();
+    await second;
+    await waiting;
+    expect(settled).toBe(true);
   });
 });
