@@ -260,7 +260,7 @@ export function sharedToListable(
     environments,
     isSensitive: row.isSensitive,
     version: row.version,
-    createdAt: row.updatedAt,
+    createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     vaultRef: row.vaultRef,
     // Same shape as own rows, so tag badges and the tag filter apply.

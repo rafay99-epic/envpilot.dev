@@ -51,7 +51,7 @@ export function VariableCreateDialog({
   ): Promise<{ requested: boolean }> => {
     if (!projectId) return { requested: false };
     if (data.reach && isSharedReach(data.reach)) {
-      return createSharedVariable(projectId, data);
+      return createSharedVariable(projectId, data, options);
     }
     try {
       const result = await createVariable.mutateAsync({
@@ -105,7 +105,8 @@ export function VariableCreateDialog({
 
   const createSharedVariable = async (
     projectId: Id<"projects">,
-    data: VariableFormData
+    data: VariableFormData,
+    options?: { silent?: boolean }
   ): Promise<{ requested: boolean }> => {
     try {
       const result = await createShared({
@@ -119,9 +120,11 @@ export function VariableCreateDialog({
         replaceTheirs: data.replaceTheirs ?? [],
       });
       const requested = "requested" in result;
-      toast.success(
-        requested ? "Sent for approval." : "Shared variable created."
-      );
+      if (!options?.silent) {
+        toast.success(
+          requested ? "Sent for approval." : "Shared variable created."
+        );
+      }
       return { requested };
     } catch (err) {
       const message =
@@ -131,7 +134,8 @@ export function VariableCreateDialog({
         { projectId, organizationId, key: data.key },
         err
       );
-      toast.error(message);
+      // As on the own-value path: a bulk paste reports one summary.
+      if (!options?.silent) toast.error(message);
       throw new Error(message);
     }
   };

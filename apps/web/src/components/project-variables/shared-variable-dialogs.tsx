@@ -328,8 +328,9 @@ function useLiveSharedRow(
  * Which projects an edit of this row changes. The pick lasts while the
  * drawer is open, even if the row meanwhile shrinks to this project alone;
  * every opening starts from the default: every project when the caller may
- * edit them all, else only this one. A row that reaches only this project
- * has no "other" projects, so by default every edit is for all of it.
+ * edit them all, else only this one (the list offers Edit only when one of
+ * the two is allowed). With "all", a row that reaches only this project has
+ * no other projects, so the switch is hidden.
  */
 function useEditScope(
   row: SharedRow | null
@@ -343,7 +344,7 @@ function useEditScope(
     ? "all"
     : picked?.id === row.variableId
       ? picked.scope
-      : reachesOnlyOne(row) || row.canEdit
+      : row.canEdit
         ? "all"
         : "this";
   const choose = (next: "all" | "this") => {

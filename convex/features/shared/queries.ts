@@ -271,6 +271,7 @@ export const forProject = query({
         description: row.description,
         isSensitive: row.isSensitive,
         version: row.version,
+        createdAt: row.createdAt,
         updatedAt: row.updatedAt,
         rotationFrequencyDays: row.rotationFrequencyDays ?? null,
         // Same shape as listWithAccess rows, so tag badges and the tag

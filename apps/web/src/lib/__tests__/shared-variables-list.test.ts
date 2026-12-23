@@ -57,6 +57,7 @@ function shared(
     description: undefined,
     isSensitive: false,
     version: 2,
+    createdAt: 1,
     updatedAt: 5,
     rotationFrequencyDays: null,
     tagIds: undefined,
