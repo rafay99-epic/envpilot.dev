@@ -117,13 +117,7 @@ export function SharedVariableEditDialog({
   const protection = useProtection(row ? projectId : undefined);
   const picker = useSharedPicker(row ? organizationId : undefined);
   const [scope, setScope] = useEditScope(row);
-  // The row as the form was filled from it (the form fills once per row):
-  // edits are compared with this, so a field someone else changed meanwhile
-  // never counts as the user's change.
-  const [filled, setFilled] = useState<SharedRow | null>(null);
-  if ((row?.variableId ?? null) !== (filled?.variableId ?? null)) {
-    setFilled(row);
-  }
+  const filled = useFilledRow(row);
 
   const handleSave = async (
     _variableId: Id<"environmentVariables">,
@@ -330,6 +324,19 @@ function useLiveSharedRow(
         scope
       ),
   };
+}
+
+/**
+ * The row as the edit form was filled from it (the form fills once per
+ * row): edits are compared with this, so a field someone else changed
+ * meanwhile never counts as the user's change.
+ */
+function useFilledRow(row: SharedRow | null): SharedRow | null {
+  const [filled, setFilled] = useState<SharedRow | null>(null);
+  if ((row?.variableId ?? null) !== (filled?.variableId ?? null)) {
+    setFilled(row);
+  }
+  return filled;
 }
 
 /**

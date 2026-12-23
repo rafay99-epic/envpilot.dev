@@ -117,6 +117,7 @@ export function VariableForm({
   // neither). Editing keeps both: an own row being shared moves with its
   // schedule and tags, so they must stay visible and saved.
   const createsShared = !isEditing && picker.shared;
+  const pickerTags = offeredTags(availableTags, onCreateTag);
   const label = createsShared
     ? sharedCreateLabel(picker.reach, picker.count)
     : submitLabel;
@@ -269,25 +270,20 @@ export function VariableForm({
 
       {createsShared && (
         <SharedCreateNote
-          tagsOffered={
-            availableTags !== undefined &&
-            (availableTags.length > 0 || onCreateTag !== undefined)
-          }
+          tagsOffered={pickerTags !== null}
           rotationOffered={showRotation}
           data={formData}
         />
       )}
 
-      {!createsShared &&
-        availableTags &&
-        (availableTags.length > 0 || onCreateTag) && (
-          <TagSelector
-            availableTags={availableTags}
-            selectedTagIds={formData.tagIds ?? []}
-            onChange={(tagIds) => setFormData((prev) => ({ ...prev, tagIds }))}
-            onCreateTag={onCreateTag}
-          />
-        )}
+      {!createsShared && pickerTags && (
+        <TagSelector
+          availableTags={pickerTags}
+          selectedTagIds={formData.tagIds ?? []}
+          onChange={(tagIds) => setFormData((prev) => ({ ...prev, tagIds }))}
+          onCreateTag={onCreateTag}
+        />
+      )}
 
       {/* Sensitive toggle */}
       <div>
@@ -554,4 +550,15 @@ function RotationSchedule({
       )}
     </div>
   );
+}
+
+/** The tags the picker shows, or null when it is not offered at all. */
+function offeredTags(
+  availableTags: Tag[] | undefined,
+  onCreateTag: unknown
+): Tag[] | null {
+  if (availableTags === undefined) return null;
+  return availableTags.length > 0 || onCreateTag !== undefined
+    ? availableTags
+    : null;
 }
