@@ -68,7 +68,58 @@ function isIgnored(path: string, root: string): boolean {
   }
 }
 
-async function prepareWorktree(root: string, mainRoot: string): Promise<void> {
+/** Write one env file from its projects. False when there was nothing to do. */
+async function writeEnvironment(
+  root: string,
+  environment: string,
+  projects: readonly ProjectEntry[]
+): Promise<boolean> {
+  const path = getEnvPathForEnvironment(environment, root);
+  const name = basename(path);
+  if (!isIgnored(path, root)) {
+    say(`${name} is not in .gitignore, so it was not written.`);
+    return false;
+  }
+  if (exists(path)) {
+    say(`${name} is already here, so it was left alone.`);
+    return false;
+  }
+
+  const api = createAPIClient();
+  const responses = await Promise.all(
+    projects.map((project) =>
+      api.listVariables(project.projectId, environment, project.organizationId)
+    )
+  );
+  const values = Object.fromEntries(
+    responses.flatMap((response) =>
+      response.variables.map(({ key, value }) => [key, value])
+    )
+  );
+  const count = Object.keys(values).length;
+  if (count === 0) return false;
+  writeEnvFile(path, values, { sort: true });
+
+  // Several projects can share one file: the strictest one decides.
+  projects.forEach((project, index) => {
+    if (index > 0 && !isWritable(path)) return;
+    const { meta, variables } = responses[index];
+    applyFileProtection(
+      path,
+      accessFromMeta(meta, variables),
+      project.fileProtection
+    );
+  });
+  say(
+    `${name} is ready (${count} ${count === 1 ? "variable" : "variables"} from ${projects.map((p) => p.projectName || p.projectId).join(", ")}).`
+  );
+  return true;
+}
+
+export async function prepareWorktree(
+  root: string,
+  mainRoot: string
+): Promise<void> {
   const config = readProjectConfigV2(root);
   if (!config) return;
   if (!isAuthenticated()) {
@@ -86,46 +137,16 @@ async function prepareWorktree(root: string, mainRoot: string): Promise<void> {
     return;
   }
 
-  const api = createAPIClient();
   const ready: string[] = [];
   for (const [environment, projects] of files) {
-    const path = getEnvPathForEnvironment(environment, root);
-    const name = basename(path);
-    if (exists(path)) continue;
-    if (!isIgnored(path, root)) {
-      say(`${name} is not in .gitignore, so it was not written.`);
-      continue;
-    }
-    const responses = await Promise.all(
-      projects.map((project) =>
-        api.listVariables(
-          project.projectId,
-          environment,
-          project.organizationId
-        )
-      )
-    );
-    const variables = responses.flatMap((response) => response.variables);
-    if (variables.length === 0) continue;
-    const values = Object.fromEntries(
-      variables.map(({ key, value }) => [key, value])
-    );
-    const count = Object.keys(values).length;
-    writeEnvFile(path, values, { sort: true });
-    // The strictest project decides when several share one file.
-    projects.forEach((project, index) => {
-      if (index > 0 && !isWritable(path)) return;
-      const { meta, variables: own } = responses[index];
-      applyFileProtection(
-        path,
-        accessFromMeta(meta, own),
-        project.fileProtection
+    const name = basename(getEnvPathForEnvironment(environment, root));
+    try {
+      if (await writeEnvironment(root, environment, projects)) ready.push(name);
+    } catch (err) {
+      say(
+        `could not download ${name} (${sanitizeConvexError(err)}). Run \`envpilot pull\` in this worktree.`
       );
-    });
-    ready.push(name);
-    say(
-      `${name} is ready (${count} ${count === 1 ? "variable" : "variables"} from ${projects.map((p) => p.projectName || p.projectId).join(", ")}).`
-    );
+    }
   }
   copyEnvLinks(mainRoot, root, ready);
 }

@@ -195,7 +195,7 @@ describe("installing the hook", () => {
     const cli = join(base, "it's cli.js");
     writeFileSync(
       cli,
-      `require("fs").appendFileSync(${JSON.stringify(join(base, "calls"))}, process.argv.slice(2, 4).join(" ") + "\\n"); process.exit(1);`
+      `require("fs").appendFileSync(${JSON.stringify(join(base, "calls"))}, process.argv.slice(2, 4).join(" ") + " in " + process.cwd() + "\\n"); process.exit(1);`
     );
     chmodSync(cli, 0o755);
     const original = process.argv[1];
@@ -208,7 +208,7 @@ describe("installing the hook", () => {
     git(main, "worktree", "add", "-q", tree);
     git(main, "checkout", "-q", "-b", "other");
     expect(readFileSync(join(base, "calls"), "utf-8")).toBe(
-      "hook post-checkout\n"
+      `hook post-checkout in ${tree}\n`
     );
     expect(existsSync(join(tree, "apps", "web", "a.ts"))).toBe(true);
   });
