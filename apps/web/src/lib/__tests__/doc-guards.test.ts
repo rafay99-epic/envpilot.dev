@@ -250,6 +250,7 @@ describe("scanDocBody — scales linearly", () => {
     const body = "ab.".repeat(80_000);
     const started = performance.now();
     scanDocBody(body);
-    expect(performance.now() - started).toBeLessThan(500);
+    // About 10 ms when linear, many seconds when a pattern backtracks.
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 });

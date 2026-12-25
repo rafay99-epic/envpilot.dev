@@ -106,23 +106,14 @@ describe("draft edits", () => {
 });
 
 describe("parseSections — scale", () => {
-  it("parses a page of many short headings in linear time", () => {
-    const pageWith = (headings: number) =>
-      Array.from({ length: headings }, (_, i) => `# h${i}`).join("\n");
-    const fastest = (text: string) =>
-      Math.min(
-        ...Array.from({ length: 3 }, () => {
-          const started = performance.now();
-          parseSections(text);
-          return performance.now() - started;
-        })
-      );
-    const body = pageWith(60_000);
+  it("parses a page that repeats one heading in linear time", () => {
+    const body = "# Setup\n".repeat(30_000);
+    const started = performance.now();
     const sections = parseSections(body);
-    // Eight times the page: linear work takes about 8 times as long and
-    // quadratic work 64, on a slow machine as on a fast one.
-    expect(fastest(body) / fastest(pageWith(7_500))).toBeLessThan(28);
-    expect(sections).toHaveLength(60_000);
+    // Milliseconds when linear and far past this when every repeat searches
+    // for a free id from the start, so a busy machine cannot blur the two.
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(new Set(sections.map(({ id }) => id)).size).toBe(30_000);
     expect(sections[0]?.end).toBe(sections[1]?.start);
     expect(sections.at(-1)?.end).toBe(body.length);
   });
