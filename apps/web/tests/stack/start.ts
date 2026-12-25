@@ -262,27 +262,35 @@ async function startConvex(): Promise<void> {
   }
 }
 
-let ready = false;
-await startWorkos({
-  ready: () => ready,
-  makePro: (email) =>
-    runInternal("features/admin/e2e:ensureE2EUserPro", { email }),
-});
-await Promise.all([
-  startConvex(),
-  WITH_WEB &&
-    launch("Web build", ["next", "build"], {
+async function start(): Promise<void> {
+  let ready = false;
+  await startWorkos({
+    ready: () => ready,
+    makePro: (email) =>
+      runInternal("features/admin/e2e:ensureE2EUserPro", { email }),
+  });
+  await Promise.all([
+    startConvex(),
+    WITH_WEB &&
+      launch("Web build", ["next", "build"], {
+        cwd: WEB_DIR,
+        env: WEB_ENV,
+      }).done(),
+  ]);
+  if (WITH_WEB) {
+    await launch("Web", ["next", "start", "-p", new URL(WEB_URL).port], {
       cwd: WEB_DIR,
       env: WEB_ENV,
-    }).done(),
-]);
-if (WITH_WEB) {
-  await launch("Web", ["next", "start", "-p", new URL(WEB_URL).port], {
-    cwd: WEB_DIR,
-    env: WEB_ENV,
-  }).until("Ready in");
+    }).until("Ready in");
+  }
+  ready = true;
+  console.log(
+    `Test stack ready.\n  Web     ${WITH_WEB ? WEB_URL : "off"}\n  Convex  ${CONVEX_URL}`
+  );
 }
-ready = true;
-console.log(
-  `Test stack ready.\n  Web     ${WITH_WEB ? WEB_URL : "off"}\n  Convex  ${CONVEX_URL}`
-);
+
+// The children are detached, so a failed start has to stop them itself.
+start().catch((error: unknown) => {
+  console.error(error);
+  stop(1);
+});
