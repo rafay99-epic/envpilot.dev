@@ -92,7 +92,7 @@ export async function createCore(
 
   const project = await ctx.db.get(args.projectId);
   if (!project || project.deletedAt) {
-    throw new Error("Project not found");
+    throw new ConvexError("Project not found");
   }
 
   // Authorization: capability project.accounts.create (assignment-gated)
@@ -110,7 +110,7 @@ export async function createCore(
 
   // An account must belong to at least one environment
   if (args.environments.length === 0) {
-    throw new Error("An account must have at least one environment");
+    throw new ConvexError("An account must have at least one environment");
   }
 
   // Protected environments: refuse a direct write, unless this is the apply
@@ -136,7 +136,7 @@ export async function createCore(
     gate
   );
   if (!boolGate.allowed) {
-    throw new Error(
+    throw new ConvexError(
       boolGate.reason ?? "Shared accounts are not enabled for your tier."
     );
   }
@@ -152,7 +152,7 @@ export async function createCore(
     gate
   );
   if (!numGate.allowed) {
-    throw new Error(
+    throw new ConvexError(
       numGate.reason ??
         `Shared account limit reached (${numGate.current}/${numGate.limit}). Upgrade your tier for more.`
     );
@@ -291,12 +291,12 @@ export async function updateCore(
 
   const account = await ctx.db.get(accountId);
   if (!account || account.deletedAt) {
-    throw new Error("Account not found");
+    throw new ConvexError("Account not found");
   }
 
   const project = await ctx.db.get(account.projectId);
   if (!project) {
-    throw new Error("Project not found");
+    throw new ConvexError("Project not found");
   }
 
   // Authorization: effective write access — owner, assigned PM/team lead,
@@ -309,7 +309,7 @@ export async function updateCore(
   // an out-of-scope environment (mirror variables.update's second check).
   if (updates.environments !== undefined) {
     if (updates.environments.length === 0) {
-      throw new Error("An account must have at least one environment");
+      throw new ConvexError("An account must have at least one environment");
     }
 
     const editorMembership = await ctx.db
@@ -475,12 +475,12 @@ export async function removeCore(
 
   const account = await ctx.db.get(args.accountId);
   if (!account) {
-    throw new Error("Account not found");
+    throw new ConvexError("Account not found");
   }
 
   const project = await ctx.db.get(account.projectId);
   if (!project) {
-    throw new Error("Project not found");
+    throw new ConvexError("Project not found");
   }
 
   // Authorization: owner, or assigned PM / team lead (role-only, no grant
@@ -625,27 +625,27 @@ export async function restoreCore(
 
   const account = await ctx.db.get(args.accountId);
   if (!account) {
-    throw new Error(
+    throw new ConvexError(
       "Account not found — it may have been permanently deleted after the 7-day retention period."
     );
   }
 
   if (!account.deletedAt) {
-    throw new Error("Account is not deleted");
+    throw new ConvexError("Account is not deleted");
   }
 
   // Past the retention window the account is purge-eligible: its vault
   // object may be destroyed at any moment, so restoring would race the
   // GC and could resurrect an account whose credentials no longer exist.
   if (account.deletedAt < now - PURGE_RETENTION_DAYS * 24 * 60 * 60 * 1000) {
-    throw new Error(
+    throw new ConvexError(
       `Account can no longer be restored — the ${PURGE_RETENTION_DAYS}-day retention window has passed and it is scheduled for permanent deletion.`
     );
   }
 
   const project = await ctx.db.get(account.projectId);
   if (!project) {
-    throw new Error("Project not found");
+    throw new ConvexError("Project not found");
   }
 
   // Authorization: owner, or assigned PM / team lead (parity with
@@ -739,12 +739,12 @@ export const logAccess = mutation({
     const caller = await requireAuthedUser(ctx);
     const account = await ctx.db.get(args.accountId);
     if (!account) {
-      throw new Error("Account not found");
+      throw new ConvexError("Account not found");
     }
 
     const project = await ctx.db.get(account.projectId);
     if (!project) {
-      throw new Error("Project not found");
+      throw new ConvexError("Project not found");
     }
 
     // Authorization: anyone with effective access to this account

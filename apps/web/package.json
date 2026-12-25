@@ -1,6 +1,6 @@
 {
   "name": "@envpilot/web",
-  "version": "1.76.0",
+  "version": "1.76.1",
   "private": true,
   "description": "Envpilot web dashboard — manage secrets, teams, and projects",
   "author": "Envpilot <hello@envpilot.dev> (https://www.envpilot.dev)",
@@ -13,9 +13,12 @@
     "analyze": "ANALYZE=true next build",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test:unit": "vitest run",
-    "test:unit:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:app": "playwright test",
+    "test:roles": "TEST_STACK=backend playwright test --project=roles",
+    "test:stack": "bun tests/stack/start.ts",
+    "test:report": "open test-report/index.html"
   },
   "dependencies": {
     "@envpilot/ui": "workspace:*",
@@ -54,7 +57,6 @@
     "@envpilot/eslint-config": "workspace:*",
     "@envpilot/tsconfig": "workspace:*",
     "@next/bundle-analyzer": "^16.5.3",
-    "@next/playwright": "^16.5.3",
     "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@tanstack/react-query-devtools": "^5.108.9",

@@ -17,7 +17,6 @@ name: CI
 # + per-surface builds + main-only deploys + release) lives here. CircleCI
 # is gone — .circleci/ was deleted once the repo went public and Actions
 # became free for it.
-# The E2E gate stays disabled (see the e2e job's `false &&`).
 on:
   push:
     branches: [main]
@@ -344,6 +343,40 @@ jobs:
         # a Convex deployment. See convex/tsconfig.ci.json.
         run: bunx tsc --noEmit -p convex/tsconfig.ci.json
 
+  # Role grid, browser flows and agent (MCP) checks against a stack the job
+  # boots itself: a local Convex, a fake WorkOS and a production web build.
+  # No secrets and no cloud usage, so fork PRs run it too. The artifact is a
+  # page with the who-can-do-what grid and a video of every flow.
+  test-stack:
+    name: Role and flow tests
+    needs: changes
+    if: needs.changes.outputs.run_web == 'true' || needs.changes.outputs.run_convex == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Cache the Convex backend
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/convex/binaries
+          key: convex-${{ runner.os }}-${{ hashFiles('apps/web/tests/stack/config.ts') }}
+      # Chrome is on the runner already; only the video encoder is missing.
+      - name: Install the video encoder
+        working-directory: apps/web
+        run: bunx playwright install ffmpeg
+      - name: Run the tests
+        working-directory: apps/web
+        run: bunx playwright test
+      - name: Upload the results page
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-page
+          path: apps/web/test-report
+          if-no-files-found: ignore
+          retention-days: 14
+
   # React Doctor lives in its own workflow now (react-doctor.yml). The job
   # here scanned apps/web only, ran on main pushes only, and printed a bare
   # score into the log — no PR comment, no inline findings, no other surface.
@@ -358,6 +391,7 @@ jobs:
     needs:
       - changes
       - checks
+      - test-stack
       - build-jetbrains
       - smoke-docker-image
     if: always()
@@ -373,120 +407,6 @@ jobs:
             exit 1
           fi
           echo "All required checks passed (skipped = not applicable)."
-
-  # ------------------------------------------------------------------
-  # Stage 2.5: E2E gate — full Playwright suite against a real backend.
-  # Runs on main pushes only (deploys are main-only) and BLOCKS every
-  # deploy below: if the suite fails, nothing ships.
-  #
-  # Requires an isolated e2e Convex deployment + a WorkOS test account,
-  # configured as repo secrets (see the guard step for the full list).
-  # The job pushes the NEW convex functions to that deployment first, so
-  # the suite exercises exactly the code that is about to deploy.
-  # ------------------------------------------------------------------
-  e2e:
-    name: E2E gate (Playwright)
-    needs: [changes, checks-passed]
-    # ── E2E GATE DISABLED (2026-07-11) ──────────────────────────────────
-    # Every gate run drives a cloud Convex dev deployment and the team's
-    # free-tier Database I/O quota is exhausted — CI runs were the main
-    # burner. Run the suite locally before merging instead
-    # (cd apps/web && bunx playwright test).
-    #
-    # TO RE-ENABLE: replace `false &&` below with nothing. The deploy jobs'
-    # `needs.e2e.result` conditions accept 'skipped' OR 'success', so they
-    # keep working while this is off, and a FAILING e2e still blocks
-    # deploys the moment it's turned back on.
-    #
-    # Planned replacement: run the suite against a self-hosted local Convex
-    # backend in CI (zero cloud quota) — see .frugal-fable/local-e2e/.
-    if: |
-      false &&
-      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      needs.changes.outputs.any == 'true'
-    runs-on: ubuntu-latest
-    environment: development
-    timeout-minutes: 30
-    env:
-      NEXT_PUBLIC_APP_URL: http://localhost:3000
-      WORKOS_REDIRECT_URI: http://localhost:3000/callback
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/load-env
-        with:
-          token: ${{ secrets.ENVPILOT_DEV_TOKEN }}
-          environment: development
-          required: |
-            CONVEX_DEPLOY_KEY
-            NEXT_PUBLIC_CONVEX_URL
-            WORKOS_API_KEY
-            WORKOS_CLIENT_ID
-            WORKOS_COOKIE_PASSWORD
-            E2E_TEST_EMAIL
-            E2E_TEST_PASSWORD
-      - uses: ./.github/actions/setup
-      # A gate that silently skips is fake safety: the authenticated specs
-      # self-skip without credentials and the suite would go green having
-      # tested nothing. Fail loudly instead until the variables exist.
-      - name: Verify e2e variables are configured
-        run: |
-          missing=""
-          [ -z "$CONVEX_DEPLOY_KEY" ] && missing="$missing CONVEX_DEPLOY_KEY"
-          [ -z "$NEXT_PUBLIC_CONVEX_URL" ] && missing="$missing NEXT_PUBLIC_CONVEX_URL"
-          [ -z "$WORKOS_API_KEY" ] && missing="$missing WORKOS_API_KEY"
-          [ -z "$WORKOS_CLIENT_ID" ] && missing="$missing WORKOS_CLIENT_ID"
-          [ -z "$WORKOS_COOKIE_PASSWORD" ] && missing="$missing WORKOS_COOKIE_PASSWORD"
-          [ -z "$E2E_TEST_EMAIL" ] && missing="$missing E2E_TEST_EMAIL"
-          [ -z "$E2E_TEST_PASSWORD" ] && missing="$missing E2E_TEST_PASSWORD"
-          if [ -n "$missing" ]; then
-            echo "::error::E2E gate cannot run — missing Envpilot variables:$missing. Deploys are blocked until they are configured (isolated e2e Convex deployment + WorkOS test account)."
-            exit 1
-          fi
-          echo "All e2e variables present ✓"
-
-      - name: Push convex functions to the e2e deployment
-        run: bunx convex deploy --yes
-
-      # The suite runs parallel workers against per-worker fixture projects
-      # (support.ts getWorkerProjectSlug). Free-tier caps (max_projects: 3,
-      # max_variables_per_project: 50) would block that scale, so the e2e
-      # account is provisioned on the pro tier. Idempotent; no-ops when the
-      # user hasn't signed in yet or is already pro.
-      - name: Ensure the e2e account is on the pro tier
-        run: |
-          bunx convex run features/admin/e2e:ensureE2EUserPro "{\"email\": \"$E2E_TEST_EMAIL\"}"
-
-      - name: Install Playwright browsers
-        working-directory: apps/web
-        run: bunx playwright install --with-deps chromium
-
-      # Test against a PRODUCTION build, not `next dev`: a cold dev server
-      # compiles every route on demand on the runner, stretching the suite
-      # ~7× (12m vs 1.7m) and widening every timing window — that's what
-      # failed the first gate run (transient pre-auth Convex queries +
-      # navigation timeouts). `next start` serves prebuilt pages instantly
-      # and matches what actually ships.
-      - name: Build web app (production)
-        working-directory: apps/web
-        run: bun run build
-
-      # Parallel workers (pinned in playwright.config.ts: 4 on CI) are safe
-      # now that every worker mutates its OWN fixture project — the old
-      # serial pin existed because workers contended on one shared project.
-      # Retries stay pinned here so a config refactor can't drop them.
-      - name: Run Playwright suite
-        working-directory: apps/web
-        env:
-          PLAYWRIGHT_WEB_CMD: bun run start
-        run: bunx playwright test --retries=2
-
-      - name: Upload Playwright report
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: playwright-report-${{ github.sha }}
-          path: apps/web/playwright-report
-          retention-days: 14
 
   # ------------------------------------------------------------------
   # Stage 3: artifact builds — only after every check is green
@@ -639,10 +559,10 @@ jobs:
   # ------------------------------------------------------------------
   # Stage 4: deploys — main only, fully verified, via reusable workflows.
   #
-  # Strict ordering (each arrow is a hard dependency; an e2e or upstream
-  # deploy failure blocks everything downstream):
+  # Strict ordering (each arrow is a hard dependency; a failed check or
+  # upstream deploy blocks everything downstream):
   #
-  #   e2e gate → deploy-convex (backend FIRST)
+  #   checks   → deploy-convex (backend FIRST)
   #            → deploy-cli + deploy-extension (clients call the paths the
   #              backend just deployed)
   #            → deploy-homebrew (formula points at the npm publish)
@@ -652,11 +572,10 @@ jobs:
   # ------------------------------------------------------------------
   deploy-convex:
     name: Deploy Convex
-    needs: [changes, checks-passed, e2e]
+    needs: [changes, checks-passed]
     if: |
       !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') &&
       needs.changes.outputs.deploy_convex == 'true'
     uses: ./.github/workflows/deploy-convex.yml
     # Each seed runs only when its own source data moved.
@@ -681,11 +600,10 @@ jobs:
   # touch Convex, so they deploy in parallel with it.
   deploy-web:
     name: Deploy web (Vercel)
-    needs: [changes, checks-passed, e2e, deploy-convex]
+    needs: [changes, checks-passed, deploy-convex]
     if: |
       !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') &&
       needs.changes.outputs.deploy_web == 'true'
     uses: ./.github/workflows/deploy-vercel.yml
     with:
@@ -694,11 +612,10 @@ jobs:
 
   deploy-admin:
     name: Deploy admin (Vercel)
-    needs: [changes, checks-passed, e2e, deploy-convex]
+    needs: [changes, checks-passed, deploy-convex]
     if: |
       !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') &&
       needs.changes.outputs.deploy_admin == 'true'
     uses: ./.github/workflows/deploy-vercel.yml
     with:
@@ -708,11 +625,10 @@ jobs:
   deploy-blog:
     name: Deploy blog (Vercel)
     # No deploy-convex dependency: blog.envpilot.dev is static MDX.
-    needs: [changes, checks-passed, e2e]
+    needs: [changes, checks-passed]
     if: |
       !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') &&
       needs.changes.outputs.deploy_blog == 'true'
     uses: ./.github/workflows/deploy-vercel.yml
     with:
@@ -722,11 +638,10 @@ jobs:
   deploy-docs:
     name: Deploy docs (Vercel)
     # No deploy-convex dependency: docs.envpilot.dev is static MDX.
-    needs: [changes, checks-passed, e2e]
+    needs: [changes, checks-passed]
     if: |
       !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') &&
       needs.changes.outputs.deploy_docs == 'true'
     uses: ./.github/workflows/deploy-vercel.yml
     with:
@@ -735,11 +650,10 @@ jobs:
 
   deploy-cli:
     name: Deploy CLI
-    needs: [changes, build-cli, e2e, deploy-convex]
+    needs: [changes, build-cli, deploy-convex]
     if: |
       !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') &&
       needs.changes.outputs.run_cli == 'true'
     uses: ./.github/workflows/deploy-cli.yml
     with:
@@ -755,11 +669,10 @@ jobs:
     # a release that changes both must never ship the action before the
     # backend it talks to. The !failure() guard lets a SKIPPED deploy-convex
     # (no convex changes) fall through, while a FAILED one blocks.
-    needs: [changes, checks-passed, e2e, deploy-convex]
+    needs: [changes, checks-passed, deploy-convex]
     if: |
       !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') &&
       needs.changes.outputs.run_action == 'true'
     uses: ./.github/workflows/deploy-action.yml
     secrets: inherit
@@ -785,11 +698,10 @@ jobs:
     # a release changing both must never ship the image before the backend it
     # calls. The !failure() guard lets a SKIPPED deploy-convex (no convex
     # changes) fall through, while a FAILED one blocks.
-    needs: [changes, checks-passed, e2e, deploy-convex, smoke-docker-image]
+    needs: [changes, checks-passed, deploy-convex, smoke-docker-image]
     if: |
       !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') &&
       needs.smoke-docker-image.result == 'success' &&
       needs.changes.outputs.run_docker_image == 'true'
     uses: ./.github/workflows/deploy-docker-image.yml
@@ -802,11 +714,10 @@ jobs:
 
   deploy-extension:
     name: Deploy extension
-    needs: [changes, build-extension, e2e, deploy-convex]
+    needs: [changes, build-extension, deploy-convex]
     if: |
       !failure() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') &&
       needs.changes.outputs.run_extension == 'true'
     uses: ./.github/workflows/deploy-extension.yml
     with:
@@ -854,7 +765,6 @@ jobs:
       - checks-passed
       - build-cli
       - build-extension
-      - e2e
       - deploy-convex
       - deploy-web
       - deploy-admin
@@ -868,9 +778,9 @@ jobs:
       - deploy-docker-image
     # Skipped deploys (surface unchanged) must not block the release,
     # so check for failure/cancelled explicitly instead of success().
-    # A failed e2e gate DOES block the release — nothing shipped.
-    # So do red checks and a failed artifact build: the deploys after them
-    # report "skipped", not "failure", which the list below would accept.
+    # Red checks and a failed artifact build DO block the release: the
+    # deploys after them report "skipped", not "failure", which the list
+    # below would accept.
     # A failed Vercel deploy also blocks: a tagged release must never
     # advertise a revision whose site never reached production.
     #
@@ -887,7 +797,6 @@ jobs:
       needs.changes.result == 'success' &&
       needs.changes.outputs.any == 'true' &&
       needs.checks-passed.result == 'success' &&
-      (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') &&
       needs.build-cli.result != 'failure' &&
       needs.build-cli.result != 'cancelled' &&
       needs.build-extension.result != 'failure' &&

@@ -42,26 +42,30 @@ The developer has the **production `@envpilot/cli` installed globally** and uses
   - Reset the sandbox: `rm -rf /tmp/envpilot-dev-home`.
 - The device-flow `login` requires a **human browser approval** (WorkOS-hosted device page) — it cannot be fully automated. Use a throwaway/dev WorkOS account, never the production login.
 
-### Testing Policy (every feature PR)
+### Testing
 
-1. **Playwright end-to-end tests are mandatory for every feature.** Cover the happy path and the reachable edge cases by driving the REAL UI (existing components, existing flows — never test-only shortcuts). New specs go in `apps/web/tests/e2e/authenticated/` and must follow the suite's existing conventions (`support.ts` helpers, unique test-data naming, cleanup so reruns stay green, self-skip when preconditions are unavailable). Playwright reuses the already-running dev server on :3000.
-2. **Smoke test before opening/finishing the PR:** the FULL e2e suite (`cd apps/web && bunx playwright test`) must pass, not just the new spec — the point is catching regressions in existing flows. All tests must pass (self-skips are acceptable); a failing existing test is a blocker, and bending a test to pass instead of fixing the product is never acceptable. **The FULL suite run is done by the developer (the human), not by Claude** — Claude writes the specs and may run its own NEW spec file in isolation to verify it, but must never launch the full suite; hand off to the developer for the suite run instead.
-3. **Final testing is done by the developer** (the human) on the PR before merge — automated green is necessary but not sufficient; do not merge on the AI's say-so.
+`bun run test:app` boots its own stack on this machine and tests the product
+in about a minute: a local Convex running this checkout's functions, a fake
+WorkOS (sign-in and vault) and a production web build. No secrets, no cloud
+usage, and nothing shared with a dev setup, so agents may run it freely. CI
+runs the same thing on every PR (`test-stack` in `ci.yml`).
 
-#### E2E in CI is DISABLED — the local suite is the gate of record
-
-CI runs NO Playwright suite (it was disabled on the old GitHub Actions CI
-because every run exhausted the Convex free-tier Database I/O quota, and the
-`e2e` job in ci.yml is deliberately skipped). Consequences:
-
-- **The full local run before every merge is mandatory and is the only
-  gate** — never skip it.
-- Suite characteristics: fully parallel (per-worker fixture projects via
-  `support.ts getWorkerProjectSlug`), e2e account is PRO-tier, a `cleanup`
-  setup project purges stale `E2E_*` debris (age-gated 30 min) before runs.
-  Only ONE suite run at a time — concurrent runs share port 3000.
-- Planned replacement: run CI e2e against a self-hosted local Convex backend
-  (`ghcr.io/get-convex/convex-backend` — zero cloud quota).
+- **`apps/web/tests/roles/`** calls Convex as each person. `row()` in
+  `grid.ts` makes everybody try one action and checks both the answer and
+  whether the data really changed. A new action on a project resource gets a
+  row, with who is allowed written by hand, never derived from the code.
+- **`apps/web/tests/flows/`** drives the browser, MCP and the public API.
+  Keep it to flows that must never break; anything provable without a browser
+  belongs in `roles/`.
+- Every test starts with `createWorld()`: a new organization with one person
+  per role. Tests share no data and clean nothing up.
+- `bun run test:roles` skips the web build. `bun run test:stack` keeps the
+  stack up on http://localhost:4300 so reruns start at once; any id shaped
+  `user_<name>_<group>` signs in there.
+- Results land in `apps/web/test-report/index.html`: the who-can-do-what grid
+  and a video of every flow. CI uploads the same page as `test-results-page`.
+- Not covered, check by hand when touched: the real WorkOS login, Polar
+  payments and email delivery.
 
 ### Feature Registry & Tier Gating (CRITICAL)
 
@@ -238,8 +242,8 @@ For every release, in `apps/web/src/lib/versions.ts`:
    published and installable.** Setting a minimum above the latest published
    build locks out **every** user with no valid upgrade target — a total
    lockout. Rule: `min ≤ latest`, and `latest` must already be (or be
-   simultaneously) published. The Playwright spec
-   `apps/web/tests/e2e/version-endpoint.spec.ts` asserts `min ≤ latest` as a
+   simultaneously) published. `apps/web/tests/flows/public.spec.ts` asserts
+   `min ≤ latest` as a
    backstop, but it cannot verify "actually published" — that's on you.
 
 **Enforcement wiring** (don't move without updating both ends): `/api/version`
@@ -277,9 +281,10 @@ bunx prettier --check .                            # prettier check (no standalo
 bun run format:fix                                 # prettier fix
 bun run check:all                                  # full CI check
 
-# E2E tests (Playwright, Chromium only, auto-starts dev server)
-bun run test:e2e
-cd apps/web && bunx playwright test tests/e2e/specific.spec.ts
+# Role grid, browser flows and agent checks on a local stack
+bun run test:app
+bun run test:roles                                 # role grid only, no web build
+bun run test:stack                                 # keep the stack running
 
 # CLI tests
 bun run test:cli
@@ -326,9 +331,8 @@ went public and Actions became free for it; do not re-add config there.
 - **Vercel git integration is fully OFF** (previews included) in all four
   apps' `vercel.json` — prod deploys go ONLY through the `deploy-vercel.yml`
   workflow (builds still run on Vercel's infra).
-- **The E2E gate is disabled** — the `e2e` job is skipped, and every
-  downstream `needs.e2e.result` condition accepts `skipped` OR `success`.
-  The local Playwright run is the gate of record (see the testing policy).
+- **`test-stack` gates deploys too**: `checks-passed` needs it, so a broken
+  role rule or flow ships nothing. It has no secrets; fork PRs run it.
 - **Manual control**: `workflow_dispatch` on `ci.yml`, or on an individual
   `deploy-*.yml` to retry one surface. Dispatch `envpilot-smoke.yml` with
   `development` or `production` to validate that Environment's bootstrap key

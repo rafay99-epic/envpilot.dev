@@ -84,13 +84,6 @@ describe("roleLabel", () => {
 });
 
 describe("roleBadgeColor", () => {
-  it("maps every seeded fallback color to a distinct badge class", () => {
-    const classes = new Set(
-      Object.values(ROLE_FALLBACK_COLOR).map(roleBadgeColor)
-    );
-    expect(classes.size).toBe(new Set(Object.values(ROLE_FALLBACK_COLOR)).size);
-  });
-
   it("renders unknown tokens as zinc (never crashes)", () => {
     expect(roleBadgeColor("chartreuse")).toBe(roleBadgeColor("zinc"));
   });

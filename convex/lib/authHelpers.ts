@@ -34,7 +34,7 @@ export async function authorizeVariableAccess(
   // Verify user exists
   const user = await ctx.db.get(args.userId);
   if (!user) {
-    throw new Error("Not authorized");
+    throw new ConvexError("Not authorized");
   }
 
   return await assertProjectAction(
@@ -68,7 +68,7 @@ export async function requireVariableAccess(
   // Verify user exists
   const user = await ctx.db.get(userId);
   if (!user) {
-    throw new Error("Not authorized");
+    throw new ConvexError("Not authorized");
   }
 
   const access = await getVariableAccess(
@@ -78,7 +78,7 @@ export async function requireVariableAccess(
     preloadedProject
   );
   if (!access || (minimum === "write" && access !== "write")) {
-    throw new Error("Insufficient permissions");
+    throw new ConvexError("Insufficient permissions");
   }
 
   return access;
@@ -107,7 +107,7 @@ export async function authorizeAccountAccess(
   // Verify user exists
   const user = await ctx.db.get(args.userId);
   if (!user) {
-    throw new Error("Not authorized");
+    throw new ConvexError("Not authorized");
   }
 
   return await assertProjectAction(
@@ -141,12 +141,12 @@ export async function requireAccountAccess(
   // Verify user exists
   const user = await ctx.db.get(userId);
   if (!user) {
-    throw new Error("Not authorized");
+    throw new ConvexError("Not authorized");
   }
 
   const access = await getAccountAccess(ctx, userId, account, preloadedProject);
   if (!access || (minimum === "write" && access !== "write")) {
-    throw new Error("Insufficient permissions");
+    throw new ConvexError("Insufficient permissions");
   }
 
   return access;

@@ -175,7 +175,7 @@ export const update = mutation({
 
     const org = await ctx.db.get(organizationId);
     if (!org) {
-      throw new Error("Organization not found");
+      throw new ConvexError("Organization not found");
     }
 
     // If logoUrl is being set, check custom_branding feature gate
@@ -186,7 +186,7 @@ export const update = mutation({
         "custom_branding"
       );
       if (!brandingCheck.allowed) {
-        throw new Error(
+        throw new ConvexError(
           "Custom branding is not available on your current tier."
         );
       }
@@ -479,7 +479,7 @@ export const removeMember = mutation({
       .first();
 
     if (!membership) {
-      throw new Error("User is not a member of this organization");
+      throw new ConvexError("User is not a member of this organization");
     }
 
     // Prevent removing the last owner of the organization
@@ -494,7 +494,7 @@ export const removeMember = mutation({
         (m) => normalizeOrgRole(m.role) === "owner"
       ).length;
       if (ownerCount <= 1) {
-        throw new Error(
+        throw new ConvexError(
           "Cannot remove the last owner of the organization. Transfer ownership or promote another member to owner first."
         );
       }
@@ -668,7 +668,7 @@ export const updateMemberRole = mutation({
       .first();
 
     if (!membership) {
-      throw new Error("User is not a member of this organization");
+      throw new ConvexError("User is not a member of this organization");
     }
 
     const oldRoleNormalized = normalizeOrgRole(membership.role);
@@ -685,7 +685,7 @@ export const updateMemberRole = mutation({
         (m) => normalizeOrgRole(m.role) === "owner"
       ).length;
       if (ownerCount <= 1) {
-        throw new Error(
+        throw new ConvexError(
           "Cannot demote the last owner of the organization. Promote another member to owner first."
         );
       }
@@ -805,7 +805,7 @@ export const transferOwnership = mutation({
 
     const org = await ctx.db.get(args.organizationId);
     if (!org) {
-      throw new Error("Organization not found");
+      throw new ConvexError("Organization not found");
     }
 
     // Resolve the target INSIDE the mutation. This used to be a public

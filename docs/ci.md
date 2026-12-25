@@ -104,11 +104,11 @@ VERCEL_PROJECT_ID_BLOG  VERCEL_PROJECT_ID_DOCS
 `ADMIN_SECRET` is read from the Convex deployment's own env (via the deploy
 key), so it isn't a GitHub secret. `GITHUB_TOKEN` is automatic.
 
-## E2E
+## Role and flow tests
 
-The Playwright `e2e` job is **disabled** (guarded by `false &&` in its `if:`)
-— it drove a cloud Convex dev deployment and burned the free-tier quota. Deploy
-jobs accept an `e2e` result of `skipped`, so they keep working. The full local
-suite is the gate of record; see
-[`apps/web/tests/e2e/README.md`](../apps/web/tests/e2e/README.md). To re-enable,
-remove the `false &&` in the `e2e` job's condition.
+The `test-stack` job boots a local Convex, a fake WorkOS and a production web
+build, then checks what every role can do and drives the main flows. It needs
+no secrets, so fork PRs run it, and `checks-passed` needs it, so a failure
+blocks the merge and every deploy. Download `test-results-page` from the run
+and open `index.html` for the grid and the videos. Run the same thing locally
+with `bun run test:app`.

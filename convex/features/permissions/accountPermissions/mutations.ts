@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import {
   mutation,
   internalMutation,
@@ -38,7 +38,7 @@ async function authorizeAccountGrantManager(
 ): Promise<{ orgRole: OrgRole; organizationId: Id<"organizations"> }> {
   const project = await ctx.db.get(projectId);
   if (!project || project.deletedAt) {
-    throw new Error("Project not found");
+    throw new ConvexError("Project not found");
   }
 
   const { orgRole } = await assertProjectAction(
@@ -75,7 +75,7 @@ async function assertGrantTarget(
     .first();
 
   if (!targetMembership) {
-    throw new Error("Target user is not a member of the organization");
+    throw new ConvexError("Target user is not a member of the organization");
   }
 
   // Owner-class actors (org.manage) may grant to anyone, peers included.
@@ -129,7 +129,7 @@ export const grant = mutation({
 
     const account = await ctx.db.get(args.accountId);
     if (!account || account.deletedAt) {
-      throw new Error("Account not found");
+      throw new ConvexError("Account not found");
     }
 
     // Unified authorization: owner (bypass), or project manager / team lead
@@ -147,7 +147,7 @@ export const grant = mutation({
       "granular_permissions"
     );
     if (!permCheck.allowed) {
-      throw new Error(
+      throw new ConvexError(
         "Granular permissions are not available on your current tier."
       );
     }
@@ -168,7 +168,9 @@ export const grant = mutation({
     );
 
     if (existingPermission) {
-      throw new Error("User already has an active permission for this account");
+      throw new ConvexError(
+        "User already has an active permission for this account"
+      );
     }
 
     const permissionId = await ctx.db.insert("accountPermissions", {
@@ -217,16 +219,16 @@ export const update = mutation({
     const actor = await requireAuthedUser(ctx);
     const existingPerm = await ctx.db.get(args.permissionId);
     if (!existingPerm) {
-      throw new Error("Permission not found");
+      throw new ConvexError("Permission not found");
     }
 
     if (!existingPerm.isActive) {
-      throw new Error("Cannot update an inactive permission");
+      throw new ConvexError("Cannot update an inactive permission");
     }
 
     const account = await ctx.db.get(existingPerm.accountId);
     if (!account || account.deletedAt) {
-      throw new Error("Account not found");
+      throw new ConvexError("Account not found");
     }
 
     // Unified authorization: owner (bypass), or project manager / team lead
@@ -244,7 +246,7 @@ export const update = mutation({
       "granular_permissions"
     );
     if (!updatePermCheck.allowed) {
-      throw new Error(
+      throw new ConvexError(
         "Granular permissions are not available on your current tier."
       );
     }
@@ -301,7 +303,7 @@ export const revoke = mutation({
 
     const account = await ctx.db.get(args.accountId);
     if (!account || account.deletedAt) {
-      throw new Error("Account not found");
+      throw new ConvexError("Account not found");
     }
 
     // Unified authorization: owner (bypass), or project manager / team lead
@@ -315,7 +317,7 @@ export const revoke = mutation({
     const permission = await findActiveGrant(ctx, args.accountId, args.userId);
 
     if (!permission) {
-      throw new Error("No active permission found");
+      throw new ConvexError("No active permission found");
     }
 
     // Target rule: org member, strictly below the actor (owners exempt)

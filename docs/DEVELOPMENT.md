@@ -74,7 +74,7 @@ envpilot/
 | `bunx prettier --check .` | Check formatting (no standalone script)              |
 | `bun run format:fix`      | Auto-format all files                                |
 | `bun run check:all`       | Full CI check (lint + typecheck + build + format)    |
-| `bun run test:e2e`        | Playwright E2E tests (web)                           |
+| `bun run test:app`        | Role grid, browser flows and agent checks            |
 | `bun run test:cli`        | CLI unit tests (vitest)                              |
 | `bunx convex deploy`      | Deploy Convex to production                          |
 
@@ -209,7 +209,8 @@ Three-tier roles defined in `apps/web/src/lib/auth.ts`:
 
 ## Testing
 
-- **E2E**: Playwright (Chromium only) — `bun run test:e2e`
+- **Roles, flows, agents**: a self-contained local stack — `bun run test:app`
+- **Web units**: vitest — `bun run test:unit`
 - **CLI**: vitest — `bun run test:cli`
 - **Extension**: vitest — `bun run test:extension`
 

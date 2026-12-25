@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internalQuery, query, type QueryCtx } from "../../_generated/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import {
@@ -221,7 +221,7 @@ export const get = internalQuery({
   handler: async (ctx, args) => {
     const account = await ctx.db.get(args.accountId);
     if (!account || account.deletedAt) {
-      throw new Error("Account not found");
+      throw new ConvexError("Account not found");
     }
 
     // Authorization: owner / assigned PM/TL / developer or viewer with a grant

@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { action, query } from "../../_generated/server";
 import { api, internal } from "../../_generated/api";
 import { requireAuthedUser } from "../../lib/identity";
@@ -83,7 +83,7 @@ export const reveal = action({
       }
     );
     if (!allowed) {
-      throw new Error("Forbidden: no access to this secret");
+      throw new ConvexError("Forbidden: no access to this secret");
     }
     const value = await ctx.runAction(
       internal.features.vault.vault.readSecret,

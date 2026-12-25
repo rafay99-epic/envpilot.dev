@@ -15,7 +15,7 @@ envpilot/
 │   │   │   ├── hooks/             # Custom hooks (Convex wrappers)
 │   │   │   ├── lib/               # Auth, vault, polar, email, tier-limits
 │   │   │   └── stores/            # Zustand state stores
-│   │   └── tests/e2e/             # Playwright test specs
+│   │   └── tests/                 # Role grid, browser flows, local test stack
 │   │
 │   ├── blog/                      # Blog — blog.envpilot.dev, port 3001 (@envpilot/blog)
 │   │

@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import {
   mutation,
   query,
@@ -119,7 +119,7 @@ export const acknowledgeTombstone = mutation({
     const actor = await requireAuthedUser(ctx);
     const row = await ctx.db.get(args.tombstoneId);
     if (!row || row.userId !== actor._id) {
-      throw new Error("Notice not found");
+      throw new ConvexError("Notice not found");
     }
     if (!row.acknowledged) {
       await ctx.db.patch(args.tombstoneId, { acknowledged: true });

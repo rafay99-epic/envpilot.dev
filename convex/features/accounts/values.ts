@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import { v, type ObjectType } from "convex/values";
 import { action } from "../../_generated/server";
 import type { ActionCtx } from "../../_generated/server";
@@ -46,7 +47,9 @@ const accountWriteResultValidator = v.union(
 async function requireCurrentUserId(ctx: ActionCtx): Promise<Id<"users">> {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) {
-    throw new Error("Unauthenticated: no verified user identity on request");
+    throw new ConvexError(
+      "Unauthenticated: no verified user identity on request"
+    );
   }
   const user = await ctx.runQuery(
     internal.features.users.users._getByWorkosId,
@@ -55,7 +58,7 @@ async function requireCurrentUserId(ctx: ActionCtx): Promise<Id<"users">> {
     }
   );
   if (!user) {
-    throw new Error("User not found");
+    throw new ConvexError("User not found");
   }
   return user._id;
 }
@@ -110,7 +113,7 @@ export async function createAccountAs(
     }
   );
   if (!project) {
-    throw new Error("Project not found");
+    throw new ConvexError("Project not found");
   }
 
   // Protection is resolved before the vault write so a proposal and a
@@ -275,7 +278,7 @@ export async function updateAccountAs(
         { projectId: account.projectId }
       );
       if (!project) {
-        throw new Error("Project not found");
+        throw new ConvexError("Project not found");
       }
       const staged = await ctx.runAction(
         internal.features.vault.vault.createSecret,

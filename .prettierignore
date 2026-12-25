@@ -14,7 +14,7 @@ bun.lock
 **/routeTree.gen.ts
 .agents
 test-results
-playwright-report
+test-report
 .convex/
 
 # Multi-entry changelog. Frontmatter fences sit mid-file, where markdown

@@ -430,7 +430,7 @@ export async function assertOrgAction(
     .first();
 
   if (!membership) {
-    throw new Error("Not a member of this organization");
+    throw new ConvexError("Not a member of this organization");
   }
   assertNotSuspended(membership);
 
@@ -501,7 +501,7 @@ export async function assertProjectCapability(
       ? preloadedProject
       : await ctx.db.get(projectId);
   if (!project || project.deletedAt) {
-    throw new Error("Project not found");
+    throw new ConvexError("Project not found");
   }
 
   // The shared holder, asked about as a whole, is authorized against every
@@ -530,7 +530,7 @@ export async function assertProjectCapability(
     .first();
 
   if (!membership) {
-    throw new Error("Not a member of this organization");
+    throw new ConvexError("Not a member of this organization");
   }
   assertNotSuspended(membership);
 
@@ -766,7 +766,7 @@ export async function assertOrgMembership(
     .first();
 
   if (!membership) {
-    throw new Error("Not a member of this organization");
+    throw new ConvexError("Not a member of this organization");
   }
   assertNotSuspended(membership);
 
@@ -871,7 +871,7 @@ export async function resolveProjectOrg(
 }> {
   const project = await ctx.db.get(projectId);
   if (!project || (project as Record<string, unknown>).deletedAt) {
-    throw new Error("Project not found");
+    throw new ConvexError("Project not found");
   }
   return {
     project,

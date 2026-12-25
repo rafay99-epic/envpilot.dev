@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { mutation, query } from "../../_generated/server";
 import { requireAuthedUser, getAuthedUser } from "../../lib/identity";
 import {
@@ -52,13 +52,13 @@ export const suspendMemberAccess = mutation({
       "security_hold"
     );
     if (!gate.allowed) {
-      throw new Error(
+      throw new ConvexError(
         "Security hold is a Pro feature. Upgrade your organization to suspend member access."
       );
     }
 
     if (actor._id === args.targetUserId) {
-      throw new Error("You cannot suspend your own access.");
+      throw new ConvexError("You cannot suspend your own access.");
     }
 
     const membership = await ctx.db
@@ -71,11 +71,11 @@ export const suspendMemberAccess = mutation({
       .first();
 
     if (!membership) {
-      throw new Error("User is not a member of this organization");
+      throw new ConvexError("User is not a member of this organization");
     }
 
     if (normalizeOrgRole(membership.role) === "owner") {
-      throw new Error(
+      throw new ConvexError(
         "Owners cannot be suspended. Transfer ownership first if this is an incident."
       );
     }
@@ -164,7 +164,7 @@ export const reinstateMemberAccess = mutation({
       .first();
 
     if (!membership) {
-      throw new Error("User is not a member of this organization");
+      throw new ConvexError("User is not a member of this organization");
     }
 
     await assertCanManageUserAsync(
@@ -277,7 +277,7 @@ export const listMemberCredentials = query({
       )
       .first();
     if (!targetMembership) {
-      throw new Error("User is not a member of this organization");
+      throw new ConvexError("User is not a member of this organization");
     }
     await assertCanManageUserAsync(
       ctx,

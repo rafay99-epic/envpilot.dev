@@ -394,7 +394,7 @@ export const getVersionHistory = query({
 
     const access = await getVariableAccess(ctx, actor._id, variable);
     if (access === null) {
-      throw new Error("No access to this variable");
+      throw new ConvexError("No access to this variable");
     }
 
     const versionHistoryCheck = await checkBooleanFeature(

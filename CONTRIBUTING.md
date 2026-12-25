@@ -71,11 +71,7 @@ secrets** — `.env.local` is gitignored and a gitleaks check runs in CI.
 ## Testing
 
 - **Unit tests** run via the package's own runner (`bun run test`).
-- **E2E (Playwright)** specs live in `apps/web/tests/e2e/authenticated/`. Feature PRs should cover the happy path and reachable edge cases by driving the real UI. Run the full local suite before opening a feature PR:
-  ```bash
-  cd apps/web && bunx playwright test
-  ```
-  E2E does **not** run in CI (it burned the cloud Convex quota) — the local suite is the gate of record.
+- **Roles and flows:** `bun run test:app` boots a local Convex, a fake WorkOS and the web app, then checks what every role can do and drives the main flows in a browser. It takes about a minute, needs no accounts or keys, and runs on every PR. Results open with `cd apps/web && bun run test:report`. See "Testing" in [`CLAUDE.md`](./CLAUDE.md) for where a new test goes.
 
 ## Commit & PR conventions
 

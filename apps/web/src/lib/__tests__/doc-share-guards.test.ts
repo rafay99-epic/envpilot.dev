@@ -3,7 +3,7 @@
 // plus the passphrase derivation in @/lib/doc-share-crypto.
 //
 // `resolveShare` itself needs a Convex ctx and is covered end to end by
-// tests/e2e/authenticated/doc-sharing.spec.ts. What is unit-testable here is
+// tests/roles/docs.spec.ts and rules.spec.ts. What is unit-testable here is
 // the part that is pure and easy to get subtly wrong: the TTL bounds, the
 // note bounds, the constant-time compare, and the property the whole
 // passphrase design rests on — the same passphrase and salt always derive the
