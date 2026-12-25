@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { api } from "@convex/_generated/api";
 import { ConvexError } from "convex/values";
 
 import { PEOPLE, createWorld, type PersonName, type World } from "../world";
@@ -30,7 +31,8 @@ type Row<Item> = {
   environment?: string;
   /** Who can. Written by hand: deriving it from the code would test nothing. */
   yes: readonly PersonName[];
-  request?: readonly PersonName[];
+  /** Who gets a change request instead, and the id it should be about. */
+  request?: { who: readonly PersonName[]; target: (item: Item) => string };
   setUp?: (world: World) => Promise<unknown>;
   /** Makes a fresh target for each person, usually as the owner. */
   prepare: (world: World, person: PersonName) => Promise<Item>;
@@ -52,12 +54,29 @@ export function visible<T>(found: T | undefined | null | false): T {
   return found;
 }
 
-function wasFiled(result: unknown): boolean {
-  return (
-    typeof result === "object" &&
-    result !== null &&
-    "requested" in result &&
-    result.requested === true
+/** The id of the change request an answer says it filed, if it says so. */
+function filedRequest(result: unknown): string | undefined {
+  if (typeof result !== "object" || result === null) return undefined;
+  if (!("requested" in result) || result.requested !== true) return undefined;
+  return "requestId" in result ? String(result.requestId) : "missing";
+}
+
+/** Whether that request is really waiting, from this person, about `target`. */
+async function isWaiting(
+  world: World,
+  person: PersonName,
+  requestId: string,
+  target: string | undefined
+): Promise<boolean> {
+  const pending = await world.owner.convex.query(
+    api.features.changeRequests.queries.listForProject,
+    { projectId: world.projectId, status: "pending" }
+  );
+  return pending.some(
+    (request) =>
+      request._id === requestId &&
+      request.requestedBy === world[person].userId &&
+      request.targetId === target
   );
 }
 
@@ -69,7 +88,7 @@ async function runCell<Item>(
 ): Promise<Cell> {
   const expected: Outcome = row.yes.includes(person)
     ? "yes"
-    : row.request?.includes(person)
+    : row.request?.who.includes(person)
       ? "request"
       : "no";
   const cell = (got: Cell["got"], detail: string): Cell => ({
@@ -83,8 +102,15 @@ async function runCell<Item>(
   let detail: string;
   try {
     const result = await row.attempt(world[person], item, world);
-    outcome = wasFiled(result) ? "request" : "yes";
-    detail = outcome === "yes" ? "Done" : "Filed a change request";
+    const requestId = filedRequest(result);
+    outcome = requestId ? "request" : "yes";
+    detail = requestId ? "Filed a change request" : "Done";
+    if (
+      requestId &&
+      !(await isWaiting(world, person, requestId, row.request?.target(item)))
+    ) {
+      return cell("broken", "It said a request was filed, but none is waiting");
+    }
   } catch (error) {
     outcome = "no";
     detail =

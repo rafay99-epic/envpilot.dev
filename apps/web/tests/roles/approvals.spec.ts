@@ -57,7 +57,7 @@ row({
   resource,
   action: "change a value",
   yes: [],
-  request: LEADERS,
+  request: { who: LEADERS, target: ({ id }) => id },
   setUp: protect,
   prepare: addLive,
   attempt: (person, { id }) =>
