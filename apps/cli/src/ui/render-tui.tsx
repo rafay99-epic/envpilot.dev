@@ -1,9 +1,5 @@
 import { executeCommand } from "./execute-command.js";
 
-// Ink's raw-mode input requires a real interactive terminal on both ends.
-// Piped/CI/non-TTY stdin or stdout throws "Raw mode is not supported on the
-// current process.stdin" as soon as the TUI tries to render, so callers must
-// gate on this before ever invoking openTUI().
 export function isInteractiveTerminal(): boolean {
   return Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY);
 }
@@ -32,16 +28,12 @@ export async function openTUI(): Promise<void> {
       return false;
     }
 
-    // Run the selected command with a clean terminal.
     const code = await executeCommand(selectedArgv);
 
     if (code !== 0) {
       process.exitCode = code;
     }
 
-    // Let the user read the command output, then wait for a keypress.
-    // Rendered through Ink (not raw process.stdin) so the stdin lifecycle
-    // stays consistent after the child process inherited the terminal.
     let quit = false;
     const prompt = render(
       <PressAnyKey

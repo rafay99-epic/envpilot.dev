@@ -22,6 +22,4 @@ async function main(): Promise<void> {
   }
 }
 
-// Run inside a function (not top-level await) so an empty event loop can never
-// surface a "Detected unsettled top-level await" warning to users.
 main().catch(handleError);

@@ -16,12 +16,10 @@ import {
 } from "../lib/errors.js";
 import { pickEnvironment } from "../lib/validators.js";
 
-/** Printed once a create/update-with-value action auto-files a proposal. */
 export function requestedSuccessMessage(requestId: string): string {
   return `Sent for approval (request ${requestId}).`;
 }
 
-/** The confirm prompt / non-interactive message before proposing a delete. */
 export function protectedDeletePrompt(environments: string[]): string {
   return `${formatProtectedEnvironments(environments)}. File a change request to delete it?`;
 }
@@ -33,11 +31,6 @@ export const PROTECTED_DELETE_HINT =
 
 const KEY_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 
-/**
- * Parse a `KEY=VALUE` assignment. Splits on the FIRST `=` only, so values may
- * contain `=` (connection strings, base64). Validates the key shape. Returns
- * a discriminated result rather than throwing, so it's unit-testable.
- */
 export function parseAssignment(
   assignment: string
 ): { ok: true; key: string; value: string } | { ok: false; error: string } {
@@ -70,10 +63,6 @@ interface SecretsOptions {
   allEnvs?: boolean;
 }
 
-/**
- * Resolve the target project + environment for a single-secret op, or exit
- * with a helpful message. Shared by every `secrets` subcommand.
- */
 function resolveTarget(options: SecretsOptions): {
   projectId: string;
   projectName: string;
@@ -98,11 +87,6 @@ function resolveTarget(options: SecretsOptions): {
   };
 }
 
-/**
- * RBAC pre-check for routing and readable errors ONLY — the Convex mutations
- * remain the enforcement boundary (one enforcement core; the CLI never
- * decides authorization, it just phrases the flow).
- */
 async function resolveWriteRoute(projectId: string): Promise<{
   role: string;
   canWrite: boolean;
@@ -147,7 +131,6 @@ const setCommand = new Command("set")
       try {
         const { projectId, projectName, environment } = resolveTarget(options);
 
-        // Gate 1 — RBAC routing (server still enforces; this shapes UX).
         const route = await withSpinner("Checking role and plan...", () =>
           resolveWriteRoute(projectId)
         );
@@ -167,7 +150,6 @@ const setCommand = new Command("set")
           process.exit(3);
         }
 
-        // Step 1 — the key (validated BEFORE any secret is typed).
         let key: string;
         let inlineValue: string | undefined;
         if (keyOrAssignment && keyOrAssignment.includes("=")) {
@@ -203,10 +185,6 @@ const setCommand = new Command("set")
           key = answer.key;
         }
 
-        // Shared-variable guard: a value can be shared by several
-        // environments on ONE variable — updating it here updates all of
-        // them. Detect that BEFORE the value is typed and require explicit
-        // consent (--all-envs, or an interactive confirm).
         const existing = await withSpinner(`Checking ${key}...`, () =>
           createAPIClient().findVariable(projectId, environment, key)
         );
@@ -230,7 +208,6 @@ const setCommand = new Command("set")
           }
         }
 
-        // Step 2 — the value, masked (never echoed, never in history).
         let value: string;
         let isSensitive = options.sensitive ?? false;
         if (inlineValue !== undefined) {
@@ -268,11 +245,6 @@ const setCommand = new Command("set")
         const api = createAPIClient();
 
         if (route.canWrite) {
-          // Direct write — plan/tier limits enforced server-side; a tier
-          // denial arrives as a readable ConvexError via handleError. A
-          // protected environment is not an error here: create/update-with-
-          // value auto-files a change request instead of writing, and the
-          // result carries `requested` rather than `_id`.
           const result = await withSpinner(
             `Setting ${key} in ${environment}...`,
             () =>
@@ -302,9 +274,6 @@ const setCommand = new Command("set")
           return;
         }
 
-        // Request-only role — route into the request workflow instead of
-        // rejecting. Interactive: confirm first. Non-interactive: file it
-        // directly with a notice (prompting would hang CI).
         if (canPrompt() && inlineValue === undefined) {
           const { proceed } = await ask(SET_USAGE)<{ proceed: boolean }>([
             {
@@ -356,7 +325,6 @@ const rmCommand = new Command("rm")
     try {
       const { projectId, projectName, environment } = resolveTarget(options);
 
-      // RBAC pre-check for a readable denial (server still enforces).
       const api = createAPIClient();
       const roles = await withSpinner("Checking role...", () =>
         api.resolveProjectRoles(projectId)
@@ -381,8 +349,6 @@ const rmCommand = new Command("rm")
         process.exit(1);
       }
 
-      // A variable shared across environments is RE-SCOPED (this environment
-      // is removed from it), not deleted — its value stays live elsewhere.
       const shared = found.environments.length > 1;
       const consequence = shared
         ? `remove ${key} from ${environment} (still live in: ${found.environments.filter((e) => e !== environment).join(", ")})`
@@ -469,9 +435,6 @@ const rmCommand = new Command("rm")
     }
   });
 
-// `secrets` matches the category convention (Doppler and Infisical both use
-// `secrets set` / `secrets delete`); `var` stays as a silent alias so the
-// earlier spelling keeps working.
 export const secretsCommand = new Command("secrets")
   .alias("var")
   .description("Manage a single secret (set, delete)")

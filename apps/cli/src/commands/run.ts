@@ -30,9 +30,6 @@ import { startHeal } from "../lib/secrets/heal.js";
 import { mountSecrets } from "../lib/secrets/mount.js";
 import type { SecretsPipe } from "../lib/secrets/pipe.js";
 
-// 0 = fingerprint-check every run (one cheap metadata query, no vault calls)
-// so a variable changed in the dashboard is picked up on the very next run.
-// Vault decryption still only happens when variables actually changed.
 const DEFAULT_TTL = 0;
 
 interface RunOptions {
@@ -43,14 +40,12 @@ interface RunOptions {
   preserveEnv?: string;
   require?: string[];
   allowPartial?: boolean;
-  /** Commander sets this to `false` when --no-heal is passed */
   heal?: boolean;
   mount?: string;
   mountMaxReads?: string;
   print?: boolean;
   quiet?: boolean;
   shell?: boolean;
-  /** Commander sets this to `false` when --no-cache is passed */
   cache?: boolean;
   cacheTtl?: string;
 }
@@ -161,8 +156,6 @@ export const runCommand = new Command("run")
 
       const finalEnv = composeEnv(resolved.values, options);
 
-      // Required keys are checked against the COMPOSED environment, so a value
-      // already exported in the caller's shell counts as satisfied.
       const problems = [...resolved.problems];
       const missing = checkRequired(finalEnv, parseKeyList(options.require));
       if (missing) problems.push(missing);
@@ -181,13 +174,7 @@ export const runCommand = new Command("run")
         return;
       }
 
-      // Heal AFTER the gate: there is no point re-delivering a set we already
-      // decided is unusable. Failing to start heal is never fatal; the child
-      // still gets the inherited copy.
       if (options.heal !== false) {
-        // Heal is an enhancement over plain inheritance, so a failure to set
-        // it up must never take the run down. The child still gets the
-        // inherited copy, and --require would only have re-delivered it.
         try {
           const healed = startHeal(resolved.values);
           if (healed) {
@@ -224,25 +211,15 @@ export const runCommand = new Command("run")
       for (const close of teardown) {
         try {
           close();
-        } catch {
-          // Best effort — a leaked pipe in a temp dir beats a crash on exit.
-        }
+        } catch {}
       }
     }
   });
 
-// ── Option parsing ──────────────────────────────────────────────────────────
-
-/** Commander collector so --require can be repeated as well as comma-joined. */
 function collect(value: string, previous: string[]): string[] {
   return [...previous, value];
 }
 
-/**
- * Parse the TTL honestly: 0 is a valid value meaning "always fingerprint
- * check", so it must NOT fall back to the default. Only a non-finite or
- * negative parse does.
- */
 function parseTtl(raw: string | undefined): number {
   const parsed = Number.parseInt(raw ?? String(DEFAULT_TTL), 10);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_TTL;
@@ -254,14 +231,6 @@ function parsePositiveInt(raw: string | undefined): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
-// ── Environment composition ─────────────────────────────────────────────────
-
-/**
- * Secrets win over the parent shell by default. `--preserve-env=A,B` pins
- * individual keys to their shell value, which is what you want for a local
- * DEBUG or PORT override without surrendering precedence wholesale.
- * `--keep-existing` is the old all-or-nothing form of the same idea.
- */
 function composeEnv(
   values: Map<string, string>,
   options: RunOptions
@@ -277,8 +246,6 @@ function composeEnv(
   }
   return composed;
 }
-
-// ── Reporting ───────────────────────────────────────────────────────────────
 
 function reportProblems(
   problems: readonly Problem[],
@@ -361,36 +328,18 @@ function printInjectionPreview(
   success("Dry run — no command executed.");
 }
 
-/**
- * Mask a secret for the --print preview. Reveals at most the 2 leading
- * characters (never any trailing ones), and fully masks anything shorter than
- * ~12 chars so short secrets are not partially leaked.
- */
 function maskForPreview(value: string): string {
   const dots = "•".repeat(6);
   if (value.length < 12) return `${dots} (${value.length} chars)`;
   return `${value.slice(0, 2)}${dots} (${value.length} chars)`;
 }
 
-// ── Child process ───────────────────────────────────────────────────────────
-
-/**
- * Spawn the child with the composed environment and resolve with the exit code
- * the parent should adopt. Never calls process.exit itself, so Node can flush
- * stdio and run the caller's teardown.
- *
- * Resolution follows shell conventions: normal exit is the child's code,
- * killed by N is 128+N, ENOENT is 127, EACCES is 126, any other spawn error 1.
- */
 function runChild(
   commandArgs: string[],
   env: NodeJS.ProcessEnv,
   options: RunOptions
 ): Promise<number> {
   return new Promise((resolve) => {
-    // With shell:false, cross-spawn resolves Windows .cmd/.exe and escapes
-    // args correctly, and no shell means no injection surface. --shell is the
-    // explicit opt-in to shell semantics.
     const [command, ...args] = options.shell
       ? [process.env.SHELL || "/bin/sh", "-c", commandArgs.join(" ")]
       : commandArgs;
@@ -406,9 +355,6 @@ function runChild(
       shell: false,
     });
 
-    // Forward only SIGTERM/SIGHUP. SIGINT (Ctrl-C) and SIGQUIT are delivered
-    // by the terminal to the whole foreground process group, so the child
-    // already receives them; re-forwarding would double-signal it.
     const signals: NodeJS.Signals[] = ["SIGTERM", "SIGHUP"];
     const handlers = new Map<NodeJS.Signals, () => void>();
     for (const sig of signals) {
@@ -416,9 +362,7 @@ function runChild(
         if (!child.killed) {
           try {
             child.kill(sig);
-          } catch {
-            // Child may already be exiting.
-          }
+          } catch {}
         }
       };
       handlers.set(sig, handler);

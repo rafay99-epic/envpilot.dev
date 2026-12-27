@@ -1,38 +1,15 @@
-/**
- * Problems a secret resolve can surface.
- *
- * The point of this module is that a problem is a VALUE, not a console
- * warning. `run` used to print a yellow line and spawn the command anyway,
- * so a half-populated environment reached the app and failed later somewhere
- * unrelated. Returning problems lets every caller decide, and lets `doctor`
- * report the same conditions `run` refuses to start on.
- */
-
-/** Keys that live in the project but not in the environment being loaded. */
 export interface ForeignKey {
   key: string;
   environments: string[];
 }
 
 export type Problem =
-  /** Vault decryption failed; these keys are absent from the resolved set. */
   | { kind: "decrypt-failed"; keys: string[] }
-  /** The server capped its read, so the set is short by an unknown amount. */
   | { kind: "truncated"; limit: number }
-  /** Required keys that no source supplied. */
   | { kind: "missing-required"; keys: string[] }
-  /** The caller's role narrowed the set. Advisory: may well be intended. */
   | { kind: "scope-restricted" }
-  /** Accessible keys that exist only in other environments. Advisory. */
   | { kind: "other-environments"; keys: ForeignKey[] };
 
-/**
- * Whether a problem means the resolved set cannot be trusted to boot an app.
- *
- * Advisory problems describe a set that is complete for what was asked;
- * blocking problems describe a set that is silently short. Only the latter
- * stops a spawn.
- */
 export function isBlocking(problem: Problem): boolean {
   switch (problem.kind) {
     case "decrypt-failed":
@@ -45,7 +22,6 @@ export function isBlocking(problem: Problem): boolean {
   }
 }
 
-/** One line a human can act on. */
 export function describeProblem(problem: Problem): string {
   switch (problem.kind) {
     case "decrypt-failed":
@@ -61,14 +37,6 @@ export function describeProblem(problem: Problem): string {
   }
 }
 
-/**
- * Required keys that nothing supplied.
- *
- * Checked against the COMPOSED environment rather than the fetched set, so a
- * value already exported in the caller's shell counts as satisfied. Returns
- * null when nothing is missing so callers can `if (problem)` without
- * inspecting an array length.
- */
 export function checkRequired(
   composed: NodeJS.ProcessEnv,
   required: readonly string[]
@@ -82,7 +50,6 @@ export function checkRequired(
     : null;
 }
 
-/** Parse comma-joined and/or repeated flag values into unique, trimmed keys. */
 export function parseKeyList(raw: string[] | undefined): string[] {
   if (!raw) return [];
   const keys = new Set<string>();

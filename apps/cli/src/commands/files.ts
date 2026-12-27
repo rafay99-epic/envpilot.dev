@@ -37,25 +37,12 @@ import {
   formatProtectedEnvironments,
 } from "../lib/errors.js";
 
-/**
- * `envpilot files` — secret files that are not strings.
- *
- * Keystores, SSH keys, service-account JSON. Each carries a destination path
- * and a POSIX mode, so a fresh clone can materialise everything the build
- * needs without anyone remembering where the keystore goes.
- *
- * `list` and `status` are METADATA ONLY: they never decrypt, never touch the
- * vault, and never write a download audit entry. Only `pull` and `get` fetch
- * content, one file per call, each audited.
- */
-
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Resolve the active project for the cwd, or exit with the standard error. */
 function requireProject(projectOption?: string): {
   projectId: string;
   projectName: string;
@@ -81,7 +68,6 @@ function requireProject(projectOption?: string): {
   };
 }
 
-/** The salt only exists to compare digests, so it stays out of the output. */
 function fileJson({ digestSalt: _, ...file }: SecretFileRow) {
   return file;
 }
@@ -167,8 +153,6 @@ const statusCommand = new Command("status")
       const fileStatuses = await Promise.all(
         files.map(async (file) => {
           const status = await statusOf(file, root);
-          // Hash the LOCAL copy and compare: no network, no decrypt, no audit.
-          // A byte-identical file left world-readable is still wrong.
           const wrongMode =
             status === "in-sync" && !modeMatches(root, file.path, file.mode);
           return { file, status: wrongMode ? "wrong-mode" : status };
@@ -231,9 +215,6 @@ const pullCommand = new Command("pull")
 
       const root = process.cwd();
 
-      // Read each local file ONCE. statusOf hashes the file on disk, so
-      // calling it in both the conflict filter and the write loop hashed
-      // every keystore twice per pull.
       const statusEntries = await Promise.all(
         files.map(async (file): Promise<[string, FileStatus]> => [
           file._id,
@@ -242,9 +223,6 @@ const pullCommand = new Command("pull")
       );
       const statuses = new Map(statusEntries);
 
-      // Refuse silently-destructive overwrites. A local keystore that differs
-      // may be someone's debug copy; losing it without a word is worse than
-      // making them pass --force.
       const conflicts = files.filter(
         (file) => statuses.get(file._id) === "modified"
       );
@@ -257,8 +235,6 @@ const pullCommand = new Command("pull")
         return;
       }
 
-      // .gitignore FIRST, so no window exists where a secret is on disk and
-      // still offerable to git.
       const ignored = ignoreSecretFilePaths(
         root,
         files.map((f) => f.path)
@@ -392,10 +368,6 @@ const addCommand = new Command("add")
       }
 
       const contents = readFileSync(localPath);
-      // Destination defaults to the local path made relative. An absolute
-      // source ("envpilot files add /tmp/upload.jks") has no meaningful
-      // in-project location, so fall back to the bare filename rather than
-      // sending an absolute path the server will reject.
       const destination =
         options.path ??
         (isAbsolute(localPath)
@@ -478,10 +450,6 @@ const getCommand = new Command("get")
       }
       const match = matches[0];
 
-      // Same preflight `files pull` runs. `get` writes to exactly the same
-      // place with the same consequences, so it cannot be the one command
-      // that silently clobbers a local keystore or leaves a secret
-      // untracked-and-offerable to git.
       const root = process.cwd();
       if ((await statusOf(match, root)) === "modified" && !options.force) {
         error(`Local ${match.path} differs from the server.`);
@@ -545,10 +513,6 @@ const rmCommand = new Command("rm")
       }
       const match = matches[0];
 
-      // A file shared across environments is ONE row, so trashing it removes
-      // production's copy too. Detaching just the named environment is what
-      // "remove it from staging" actually means; full deletion needs
-      // --all-envs (or is implied when this is the only environment left).
       const detachOnly =
         !options.allEnvs &&
         match.environments.length > 1 &&
@@ -578,9 +542,6 @@ const rmCommand = new Command("rm")
 
       try {
         if (detachOnly) {
-          // The server derives the surviving set itself — sending a computed
-          // array would overwrite an environment change another user made
-          // between the listing above and this call.
           const result = await withSpinner(`Removing from ${env}...`, () =>
             client.detachSecretFileEnvironment(match._id, env)
           );

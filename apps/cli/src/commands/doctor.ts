@@ -56,8 +56,6 @@ export const doctorCommand = new Command("doctor")
         renderText(report, options.quiet ?? false);
       }
 
-      // Not-signed-in outranks a check failure: the caller needs to know to run
-      // `login` rather than to go read the report.
       process.exitCode = !report.authenticated
         ? 2
         : report.summary.failed > 0
@@ -75,7 +73,6 @@ const TOKENS: Record<Status, string> = {
   skip: chalk.dim("skip"),
 };
 
-/** Indent for detail and fix lines: two spaces, a four-wide token, two spaces. */
 const DETAIL_INDENT = " ".repeat(8);
 
 function renderText(report: DoctorReport, quiet: boolean): void {

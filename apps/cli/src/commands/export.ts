@@ -22,12 +22,6 @@ import {
 } from "../lib/secrets/problems.js";
 import { serialize, type FormatType } from "../lib/format-converter.js";
 
-/**
- * Formats this command emits. `shell` is the one that does not exist in
- * format-converter, because it is not a file format: it is a stream of
- * `export K=V` lines meant to be eval'd, and it must shell-quote rather than
- * dotenv-quote.
- */
 const FORMATS = ["shell", "env", "json", "yaml", "docker-compose"] as const;
 type ExportFormat = (typeof FORMATS)[number];
 
@@ -83,8 +77,6 @@ export const exportCommand = new Command("export")
         organizationId: options.organization || project.organizationId,
         useCache: options.cache !== false,
         ttlSeconds: 0,
-        // Everything informational goes to stderr or nowhere: stdout is the
-        // payload and is very often being eval'd.
         quiet: true,
       });
 
@@ -100,7 +92,6 @@ export const exportCommand = new Command("export")
     }
   });
 
-/** Advisories go to stderr so `eval "$(envpilot export)"` stays clean. */
 function reportToStderr(problems: readonly Problem[]): void {
   for (const problem of problems) {
     process.stderr.write(`envpilot: ${describeProblem(problem)}\n`);

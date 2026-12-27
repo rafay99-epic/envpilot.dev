@@ -33,8 +33,6 @@ export const unlinkCommand = new Command("unlink")
       const config = readProjectConfigV2();
       if (!config) throw notInitialized();
 
-      // A worktree without its own link uses the main checkout's. Removing it
-      // from here would unlink every other worktree too.
       const mainDir = findLocalConfigDir() ? null : findMainCheckoutConfigDir();
       if (mainDir) {
         error("This worktree uses the link in your main folder.");
@@ -42,7 +40,6 @@ export const unlinkCommand = new Command("unlink")
         process.exit(1);
       }
 
-      // Resolve which project to unlink
       let targetProject;
 
       if (projectArg) {
@@ -51,7 +48,6 @@ export const unlinkCommand = new Command("unlink")
           throw unknownProject(config, projectArg);
         }
       } else if (config.projects.length > 1) {
-        // Interactive picker
         const { projectId } = await ask(
           `Name the project: ${config.projects.map((p) => p.projectName || p.projectId).join(", ")}.`
         )([
@@ -75,7 +71,6 @@ export const unlinkCommand = new Command("unlink")
 
       const displayName = targetProject.projectName || targetProject.projectId;
 
-      // Confirm
       if (!options.force) {
         const { proceed } = await ask("Pass --force to confirm.")([
           {
@@ -92,11 +87,9 @@ export const unlinkCommand = new Command("unlink")
         }
       }
 
-      // Remove from config
       const updated = removeProjectFromConfig(config, targetProject.projectId);
 
       if (!updated) {
-        // Last project — delete the config file entirely
         deleteProjectConfig();
         const mainLink = findMainCheckoutConfigDir();
         if (mainLink) {
@@ -109,7 +102,6 @@ export const unlinkCommand = new Command("unlink")
       } else {
         writeProjectConfigV2(updated);
 
-        // Update global active project if it changed
         const newActive = getActiveProject(updated);
         if (newActive) {
           setActiveProjectId(newActive.projectId);

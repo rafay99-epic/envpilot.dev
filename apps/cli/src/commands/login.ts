@@ -10,7 +10,6 @@ export const loginCommand = new Command("login")
   .option("--no-browser", "Do not automatically open the browser")
   .action(async (options) => {
     try {
-      // Set API URL if provided
       if (options.apiUrl) {
         setApiUrl(options.apiUrl);
       }

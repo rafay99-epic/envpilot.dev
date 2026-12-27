@@ -54,7 +54,6 @@ const KINDS: Record<string, "env" | "project" | "organization"> = {
 
 const SWITCH_FLAGS = "Pass -e, -p, -o or --active.";
 
-/** Resolve an organization's unified role from its additive/legacy fields. */
 function orgUnifiedRole(org: Organization): OrgRole {
   return normalizeOrgRole(org.unifiedRole ?? org.role);
 }
@@ -91,7 +90,6 @@ export const switchCommand = new Command("switch")
       const api = createAPIClient();
       const projectConfig = readProjectConfig();
 
-      // Handle --active: switch active project among linked projects
       if (options.active) {
         const configV2 = readProjectConfigV2();
         if (!configV2 || configV2.projects.length < 2) {
@@ -122,7 +120,6 @@ export const switchCommand = new Command("switch")
         return;
       }
 
-      // Handle environment switch
       if (
         options.env ||
         (target && ["development", "staging", "production"].includes(target))
@@ -138,7 +135,6 @@ export const switchCommand = new Command("switch")
         return;
       }
 
-      // Handle organization switch
       if (options.organization && !options.project) {
         const organizations = await withSpinner(
           "Fetching organizations...",
@@ -167,7 +163,6 @@ export const switchCommand = new Command("switch")
         return;
       }
 
-      // Handle project switch
       if (options.project || target) {
         const projectIdentifier = options.project || target;
         let named: Organization | undefined;
@@ -185,7 +180,6 @@ export const switchCommand = new Command("switch")
           }
         }
 
-        // Check if it's already a linked project
         const configV2 = readProjectConfigV2();
         if (configV2) {
           const linked = configV2.projects.find(
@@ -195,7 +189,6 @@ export const switchCommand = new Command("switch")
                 p.projectName.toLowerCase() === projectIdentifier.toLowerCase())
           );
           if (linked) {
-            // Already linked — just set as active
             const updated = setActiveProjectInConfig(
               configV2,
               linked.projectId
@@ -211,7 +204,6 @@ export const switchCommand = new Command("switch")
           }
         }
 
-        // Not linked — fetch from API and replace active project entry
         let organizationId =
           named?._id ??
           projectConfig?.organizationId ??
@@ -287,7 +279,6 @@ export const switchCommand = new Command("switch")
         return;
       }
 
-      // Interactive mode - no arguments provided
       if (
         !target &&
         !options.project &&

@@ -14,8 +14,6 @@ export function createProgram(): Command {
     .name("envpilot")
     .description("Envpilot CLI - Sync, secure, and share environment variables")
     .version(CLI_VERSION)
-    // Required so subcommands (like `run`) can use passThroughOptions()
-    // to forward args/flags to a spawned child process after `--`.
     .enablePositionalOptions();
 
   for (const command of getCommandCatalog()) {
@@ -25,19 +23,11 @@ export function createProgram(): Command {
     }
   }
 
-  // Called by the git hooks we install, not by people.
   program.addCommand(hookCommand, { hidden: true });
 
-  // Enforce the version policy BEFORE any command runs (parseAsync awaits this).
-  // Below the server's minimum supported version → hard-block and exit, since
-  // the command would otherwise call server/Convex contracts that no longer
-  // exist. Merely-outdated just prints a soft update notice and proceeds.
-  // `--version`/`--help` short-circuit Commander before actions, so they are
-  // naturally exempt (users can always check their version / read help).
   program.hook("preAction", async (_command, actionCommand) => {
     setCommandContext(actionCommand.name());
     if (actionCommand.optsWithGlobals().json) enableJsonOutput();
-    // Git is waiting on this one, and it must never fail a checkout.
     if (actionCommand.parent === hookCommand) return;
     const blocked = await enforceVersion();
     if (blocked && isJsonOutput()) {

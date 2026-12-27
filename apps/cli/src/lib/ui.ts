@@ -4,9 +4,6 @@ import { isJsonOutput } from "./json-output.js";
 import ora, { type Ora } from "ora";
 import { formatRoleLabel, normalizeOrgRole } from "./roles.js";
 
-/**
- * Create a spinner with a message
- */
 export function createSpinner(text: string): Ora {
   return ora({
     text,
@@ -14,9 +11,6 @@ export function createSpinner(text: string): Ora {
   });
 }
 
-/**
- * Run an async operation with a spinner
- */
 export async function withSpinner<T>(
   text: string,
   operation: () => Promise<T>,
@@ -42,46 +36,28 @@ function say(mark: string, message: string): void {
   (isJsonOutput() ? console.error : console.log)(mark, message);
 }
 
-/**
- * Print a success message
- */
 export function success(message: string): void {
   say(chalk.green("✓"), message);
 }
 
-/**
- * Print an info message
- */
 export function info(message: string): void {
   say(chalk.blue("ℹ"), message);
 }
 
-/**
- * Print a warning message
- */
 export function warning(message: string): void {
   say(chalk.yellow("⚠"), message);
 }
 
-/**
- * Print an error message
- */
 export function error(message: string): void {
   say(chalk.red("✗"), message);
 }
 
-/**
- * Print a header
- */
 export function header(text: string): void {
   console.log();
   console.log(chalk.bold(text));
   console.log(chalk.dim("─".repeat(text.length)));
 }
 
-/**
- * Print a table
- */
 export function table(
   data: Array<Record<string, string | number | boolean | undefined>>,
   columns: Array<{ key: string; header: string; width?: number }>
@@ -91,7 +67,6 @@ export function table(
     return;
   }
 
-  // Calculate column widths
   const widths = columns.map((col) => {
     const headerWidth = col.header.length;
     const maxDataWidth = Math.max(
@@ -100,14 +75,12 @@ export function table(
     return col.width ?? Math.max(headerWidth, maxDataWidth);
   });
 
-  // Print header
   const headerLine = columns
     .map((col, i) => col.header.padEnd(widths[i]))
     .join("  ");
   console.log(chalk.bold(headerLine));
   console.log(chalk.dim("─".repeat(headerLine.length)));
 
-  // Print rows
   for (const row of data) {
     const line = columns
       .map((col, i) => String(row[col.key] ?? "").padEnd(widths[i]))
@@ -116,9 +89,6 @@ export function table(
   }
 }
 
-/**
- * Print key-value pairs
- */
 export function keyValue(pairs: Array<[string, string | undefined]>): void {
   const maxKeyLength = Math.max(...pairs.map(([key]) => key.length));
 
@@ -128,9 +98,6 @@ export function keyValue(pairs: Array<[string, string | undefined]>): void {
   }
 }
 
-/**
- * Print a diff view
- */
 export function diff(
   added: Record<string, string>,
   removed: Record<string, string>,
@@ -145,46 +112,32 @@ export function diff(
     return;
   }
 
-  // Added
   for (const [key, value] of Object.entries(added)) {
     console.log(chalk.green(`+ ${key}=${maskValue(value)}`));
   }
 
-  // Removed
   for (const [key, value] of Object.entries(removed)) {
     console.log(chalk.red(`- ${key}=${maskValue(value)}`));
   }
 
-  // Changed
   for (const [key, { local, remote }] of Object.entries(changed)) {
     console.log(chalk.red(`- ${key}=${maskValue(remote)}`));
     console.log(chalk.green(`+ ${key}=${maskValue(local)}`));
   }
 }
 
-/** Stands in for a value without showing any part of it. */
 export function maskValue(value: string): string {
   return value ? `•••• (${value.length} chars)` : "(empty)";
 }
 
-/**
- * Print a horizontal line
- */
 export function line(): void {
   console.log(chalk.dim("─".repeat(50)));
 }
 
-/**
- * Print blank line
- */
 export function blank(): void {
   console.log();
 }
 
-/**
- * Format a role name with color. Accepts any legacy or unified role string and
- * renders the unified label (never "Unknown") via roles.ts normalization.
- */
 export function formatRole(role: string | null | undefined): string {
   const label = formatRoleLabel(role);
   switch (normalizeOrgRole(role)) {
@@ -197,18 +150,10 @@ export function formatRole(role: string | null | undefined): string {
     case "developer":
       return chalk.yellow(label);
     default:
-      // Custom registry roles (open slug set) — plain label, never crash.
       return label;
   }
 }
 
-/**
- * Print a role-based access notice for developers.
- *
- * Under the unified model there are no pending approval requests: a developer
- * simply needs a per-variable write grant to change a value, and an
- * environment-scoped assignment may withhold production entirely.
- */
 export function roleNotice(role: string | null | undefined): void {
   if (normalizeOrgRole(role) === "developer") {
     console.log(
@@ -219,10 +164,6 @@ export function roleNotice(role: string | null | undefined): void {
   }
 }
 
-/**
- * Format a project-level role name with color. Kept for callers that surface a
- * per-project role string; normalizes onto the unified label set.
- */
 export function formatProjectRole(role: string | null | undefined): string {
   if (role === undefined || role === null || role === "") {
     return chalk.dim("-");
@@ -230,12 +171,6 @@ export function formatProjectRole(role: string | null | undefined): string {
   return formatRole(role);
 }
 
-/**
- * Print an access notice for a developer's project view.
- *
- * Developers read only the variables granted to them; a scoped assignment can
- * also withhold whole environments (e.g. production).
- */
 export function projectRoleNotice(role: string | null | undefined): void {
   if (normalizeOrgRole(role) === "developer") {
     console.log(
@@ -256,7 +191,6 @@ export function severalOrganizations(
   );
 }
 
-/** What to pass in place of a picker over `items`. */
 export function passOneOf(
   flag: string,
   items: readonly { _id: string; slug?: string }[]
@@ -264,15 +198,6 @@ export function passOneOf(
   return `Pass ${flag} with one of: ${items.map((item) => item.slug || item._id).join(", ")}.`;
 }
 
-/**
- * Build picker rows for a project list.
- *
- * The name alone, because `icon` holds an identifier like "framework:t3" and
- * printing it produced rows reading "framework:t3 hello-2". Only slug is
- * unique per organization though, so when two projects share a name the slug
- * is appended dimmed. Without that the picker shows two identical rows and
- * there is no way to tell which one you are choosing.
- */
 export function projectChoices<
   T extends { _id: string; name: string; slug?: string },
 >(projects: readonly T[]): Array<{ name: string; value: string }> {

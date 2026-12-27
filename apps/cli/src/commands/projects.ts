@@ -38,10 +38,6 @@ type CreateOptions = {
   json?: boolean;
 };
 
-/**
- * The organization to create in: the one named, else the only one. With
- * several and none named, a person is asked; a script or agent gets the list.
- */
 export async function pickOrganization(
   organizations: readonly Organization[],
   wanted: string | undefined,
@@ -94,7 +90,6 @@ async function askOrganization(
 
 type LinkResult = "linked" | "kept" | "failed" | "skipped";
 
-/** Link the directory, unless it already has a link: that is a working setup. */
 function linkDirectory(
   project: Project,
   organization: Organization,
@@ -116,15 +111,11 @@ function linkDirectory(
     ],
   });
   addToGitignore();
-  // Linked from here on. The active project is only a default for commands run
-  // elsewhere, so failing to save it does not undo the link.
   try {
     setActiveOrganizationId(organization._id);
     setActiveProjectId(project._id);
     setUnifiedRole(orgUnifiedRole(organization));
-  } catch {
-    // `envpilot switch` sets it again.
-  }
+  } catch {}
   return "linked";
 }
 
@@ -153,8 +144,6 @@ async function createProject(
     ? await create()
     : await withSpinner("Creating project...", create);
 
-  // The project exists from here on, so a link that fails is reported next to
-  // it: failing the whole command would send the caller back to create it again.
   let link: LinkResult = "skipped";
   let linkError: string | undefined;
   try {
@@ -166,7 +155,6 @@ async function createProject(
   const linkCommand = `envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug || project._id} -e ${environment}`;
 
   if (options.json) {
-    // stdout carries the JSON alone.
     if (link === "linked") setUpWorktrees({ quiet: true });
     console.log(
       JSON.stringify({

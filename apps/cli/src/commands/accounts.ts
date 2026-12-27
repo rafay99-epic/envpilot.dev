@@ -11,12 +11,6 @@ import type { Account } from "../types/index.js";
 import { handleError } from "../lib/errors.js";
 import { printJson } from "../lib/json-output.js";
 
-/**
- * Resolve a user-provided identifier against the known accounts, matching on
- * account id (exact) or user email (case-insensitive). Pure and side-effect
- * free so it can be exercised directly in tests without touching the real
- * on-disk config store.
- */
 export function resolveAccount(
   accounts: Account[],
   identifier: string

@@ -13,8 +13,6 @@ import {
 } from "../lib/command-catalog.js";
 import { isAuthenticated, getUser, getApiUrl } from "../lib/config.js";
 
-// Pre-compute a single searchable string per command so matchesQuery
-// avoids repeated array allocation, join, and toLowerCase on every keystroke.
 const searchIndex = new WeakMap<CLICommandDefinition, string>();
 
 function getSearchableText(command: CLICommandDefinition): string {
@@ -47,7 +45,6 @@ function matchesQuery(command: CLICommandDefinition, query: string): boolean {
   return getSearchableText(command).includes(query.trim().toLowerCase());
 }
 
-// Computed once at module load — the catalog never changes at runtime.
 const TOP_LEVEL_CATALOG = getTopLevelCommandCatalog();
 
 function useCommandSearch() {
@@ -88,7 +85,6 @@ function Section({
 }
 
 export interface CLIAppProps {
-  /** Called when the user selects a command to run. */
   onSelectCommand?: (argv: string[]) => void;
 }
 
@@ -118,11 +114,8 @@ export function CLIApp({ onSelectCommand }: CLIAppProps) {
     }
 
     if (key.return && selectedCommand) {
-      // Guard against double-press before Ink unmounts.
       setIsRunning(true);
 
-      // Signal the selected command to the parent loop, then unmount Ink
-      // so the child process gets a clean terminal.
       onSelectCommand?.(selectedCommand.argv);
       exit();
       return;

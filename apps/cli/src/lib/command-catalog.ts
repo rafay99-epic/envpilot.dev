@@ -681,7 +681,6 @@ export function getCommandCatalog(): CLICommandDefinition[] {
   return COMMAND_CATALOG;
 }
 
-// Cached once — the catalog is static for the lifetime of the process.
 let _topLevelCache: CLICommandDefinition[] | null = null;
 
 export function getTopLevelCommandCatalog(): CLICommandDefinition[] {

@@ -22,22 +22,13 @@ import {
 import type { ProjectConfigV2, ProjectEntry } from "../types/index.js";
 import { accessFromMeta } from "./pull.js";
 
-/** Creating a worktree must never wait on us for longer than this. */
 const TIMEOUT_MS = 10_000;
 
-/**
- * Git passes an all-zero previous commit when it fills a new worktree, and a
- * real one when switching branches. The flag is 1 for both, 0 for files.
- */
 export function isNewCheckout(previous: string, flag: string): boolean {
   return flag === "1" && /^0+$/.test(previous);
 }
 
-/**
- * What to download into a new worktree: every linked project, grouped by the
- * env file it lands in, the active project last so its values win. Never
- * production: agents work in these folders, so that has to be asked for.
- */
+/** Never production: agents work in these folders, so that has to be asked for. */
 export function filesToPrepare(
   config: ProjectConfigV2
 ): Map<string, ProjectEntry[]> {
@@ -63,7 +54,6 @@ function exists(path: string): boolean {
   return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
-/** Write one env file from its projects, unless one is already there. */
 async function writeEnvironment(
   root: string,
   path: string,
@@ -88,7 +78,6 @@ async function writeEnvironment(
       api.listVariables(project.projectId, environment, project.organizationId)
     )
   );
-  // A file with some secrets missing looks fine until the app breaks.
   const unreadable = responses.flatMap((r) => r.decryptionFailures).length;
   if (unreadable > 0 || responses.some((r) => r.truncatedAt !== undefined)) {
     throw new Error("the server could not return every variable");
@@ -108,7 +97,6 @@ async function writeEnvironment(
   if (isAlreadyHere()) return;
   writeEnvFile(path, values, { sort: true });
 
-  // Several projects can share one file: the strictest one decides.
   projects.forEach((project, index) => {
     if (index > 0 && !isWritable(path)) return;
     const { meta, variables } = responses[index];
@@ -123,10 +111,6 @@ async function writeEnvironment(
   );
 }
 
-/**
- * Every folder of the repo with a link, `apps/web` as well as the root: a
- * monorepo can link each app on its own, and git only runs the hook once.
- */
 function linkedDirectories(root: string, mainRoot: string): string[] {
   return [...new Set([".", ...trackedDirectories(root)])].filter((directory) =>
     existsSync(join(mainRoot, directory, CONFIG_FILE_NAME))
@@ -152,7 +136,6 @@ export async function prepareWorktree(
   if (directories.includes(".")) linkRootFiles(root, mainRoot, directories);
 }
 
-/** Give apps without a link of their own the root's env files again. */
 function linkRootFiles(
   root: string,
   mainRoot: string,

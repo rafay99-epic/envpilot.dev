@@ -27,11 +27,6 @@ import {
 } from "../lib/variable-requests.js";
 import type { ProjectEntry, VariablesMeta } from "../types/index.js";
 
-/**
- * The /api/cli/variables meta block, including the legacy role/projectRole
- * fields the server still returns (passthrough keys not surfaced by the typed
- * VariablesMeta schema). Mirrors pull.ts's CliVariablesMeta.
- */
 type CliVariablesMeta = VariablesMeta & {
   role?: string | null;
   projectRole?: string | null;
@@ -58,12 +53,8 @@ export const requestCommand = new Command("request")
       const api = createAPIClient();
       const projectPassed = Boolean(options.project);
 
-      // Resolve the default target from the linked config (cwd / --project).
       const defaultEntry = resolveDefaultEntry(options.project);
 
-      // The chosen target + the developer's environment scope for it. Scope
-      // comes from the /api/cli/variables meta for the linked project, or from
-      // the /api/cli/projects listing when the user switches via the picker.
       let target: RequestTarget | null = null;
       let scope: string[] | null | undefined;
 
@@ -78,7 +69,6 @@ export const requestCommand = new Command("request")
 
         printBanner(email, defaultTarget);
 
-        // --project is scripting-friendly: banner only, no confirm.
         let useDefault = projectPassed;
         if (!projectPassed) {
           const { proceed } = await ask(SCRIPTED)<{ proceed: boolean }>([
@@ -109,8 +99,6 @@ export const requestCommand = new Command("request")
         }
       }
 
-      // No linked project, or the user declined the default → interactive
-      // picker over every project they are an assigned developer on.
       if (!target) {
         const picked = await pickRequestTarget(api);
         if (!picked) {
@@ -124,7 +112,6 @@ export const requestCommand = new Command("request")
         printBanner(email, target);
       }
 
-      // Environments the developer may request, scoped to the PICKED project.
       const envChoices = allowedRequestEnvironments(scope);
       if (envChoices.length === 0) {
         error(
@@ -185,7 +172,6 @@ export const requestCommand = new Command("request")
         },
       ]);
 
-      // Final confirmation summary before submit.
       console.log();
       console.log(
         formatRequestSummary({
@@ -232,19 +218,10 @@ export const requestCommand = new Command("request")
       );
       info(`Status: ${created.status} · Id: ${created._id}`);
     } catch (err) {
-      // createVariableRequest goes DIRECT to Convex, so it never throws an
-      // APIError with a statusCode — handleError renders the ConvexError
-      // payload (env conflict, pending-duplicate, tier limit) as-is.
       await handleError(err);
     }
   });
 
-/**
- * Resolve the default linked project from the .envpilot config. When --project
- * is passed we require a config and a matching entry; without --project a
- * missing config simply means "no default" (the caller falls back to the
- * picker), so we return null rather than throwing.
- */
 function resolveDefaultEntry(projectOption?: string): ProjectEntry | null {
   const configV2 = readProjectConfigV2();
   if (!configV2) {
@@ -263,7 +240,6 @@ function resolveDefaultEntry(projectOption?: string): ProjectEntry | null {
   return project;
 }
 
-/** Print the always-visible context banner before any prompt. */
 function printBanner(email: string, target: RequestTarget): void {
   console.log();
   console.log(
@@ -278,10 +254,6 @@ function printBanner(email: string, target: RequestTarget): void {
   console.log();
 }
 
-/**
- * Resolve display names for a linked project, filling any the config lacks
- * (older/migrated .envpilot entries) from the API, and falling back to raw ids.
- */
 async function resolveEntryNames(
   api: APIClient,
   entry: ProjectEntry
@@ -293,9 +265,7 @@ async function resolveEntryNames(
     try {
       const project = await api.getProject(entry.projectId);
       projectName = project.name;
-    } catch {
-      // Fall through to the id fallback below.
-    }
+    } catch {}
   }
 
   if (!organizationName) {
@@ -303,9 +273,7 @@ async function resolveEntryNames(
       const orgs = await api.listOrganizations();
       organizationName =
         orgs.find((o) => o._id === entry.organizationId)?.name ?? "";
-    } catch {
-      // Fall through to the id fallback below.
-    }
+    } catch {}
   }
 
   return {
@@ -314,7 +282,6 @@ async function resolveEntryNames(
   };
 }
 
-/** Fetch the caller's role + environment scope for a linked project. */
 async function fetchProjectMeta(
   api: APIClient,
   entry: ProjectEntry
@@ -327,11 +294,6 @@ async function fetchProjectMeta(
   return response.meta;
 }
 
-/**
- * Interactive picker over every project the user is an assigned developer on,
- * across all their organizations. Returns the chosen target, or null when there
- * are no eligible projects.
- */
 async function pickRequestTarget(
   api: APIClient
 ): Promise<RequestTarget | null> {

@@ -224,7 +224,6 @@ async function listVariables(
     return response.variables;
   });
 
-  // Filter by tag name if specified
   const tagFilter = options.tag?.toLowerCase();
   const filtered = tagFilter
     ? variables.filter((v) =>
@@ -253,7 +252,6 @@ async function listVariables(
   );
   console.log();
 
-  // Check if any variable has tags to show the column
   const hasTags = filtered.some((v) => v.tags && v.tags.length > 0);
 
   table(

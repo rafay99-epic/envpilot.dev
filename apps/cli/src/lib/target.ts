@@ -20,10 +20,6 @@ function refuseDamagedLink(): void {
   if (linkProblem()) throw notInitialized();
 }
 
-/**
- * The organization a read command is about: the one named by id or slug, else
- * the linked one, else the active one, else the only one.
- */
 export async function pickOrganizationId(
   api: APIClient,
   requested?: string
@@ -46,7 +42,6 @@ export async function pickOrganizationId(
   return organizations[0]._id;
 }
 
-/** The same for a project, which may also be named the way the link names it. */
 export async function pickProjectId(
   api: APIClient,
   requested?: string,

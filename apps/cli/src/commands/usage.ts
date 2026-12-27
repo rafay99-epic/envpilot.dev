@@ -18,9 +18,6 @@ import {
 } from "../lib/errors.js";
 import { printJson } from "../lib/json-output.js";
 
-/**
- * Format a usage ratio with color coding
- */
 function formatUsage(current: number, limit: number | null): string {
   const limitStr = limit === null ? "unlimited" : String(limit);
   const ratio = `${current}/${limitStr}`;
@@ -31,9 +28,6 @@ function formatUsage(current: number, limit: number | null): string {
   return chalk.green(ratio);
 }
 
-/**
- * Format a feature status
- */
 function featureStatus(enabled: boolean): string {
   return enabled ? chalk.green("Enabled") : chalk.dim("Disabled (Pro)");
 }
@@ -60,7 +54,6 @@ export const usageCommand = new Command("usage")
 
       if (options.json) return printJson(usage);
 
-      // Plan header
       const tierLabel =
         usage.tier === "pro" ? chalk.green("Pro") : chalk.white("Free");
       header(`Plan: ${tierLabel}`);
@@ -71,7 +64,6 @@ export const usageCommand = new Command("usage")
         blank();
       }
 
-      // Resource usage
       header("Resource Usage");
       blank();
 
@@ -86,7 +78,6 @@ export const usageCommand = new Command("usage")
       ]);
       blank();
 
-      // Variables per project
       if (usage.usage.variablesPerProject.length > 0) {
         header("Variables per Project");
         blank();
@@ -104,7 +95,6 @@ export const usageCommand = new Command("usage")
         blank();
       }
 
-      // Features
       header("Features");
       blank();
 

@@ -1,18 +1,3 @@
-/**
- * Rehydrate secrets in child processes that a task runner stripped them from.
- *
- * Turborepo (and anything else with a strict env allowlist) filters the
- * environment it hands to each task, so secrets injected by `envpilot run`
- * never reach the process that needs them. `NODE_OPTIONS` survives that
- * filter. So we ride it: a generated `--require` shim reattaches to the
- * payload from inside the child, after the filter has already run.
- *
- * The shim source carries the FIFO path baked in, not an env var pointing at
- * it, because a custom variable like ENVPILOT_MOUNT gets stripped by the same
- * filter we are working around. The shim file itself holds a path and nothing
- * else; no secret value is ever written to disk here.
- */
-
 import {
   existsSync,
   readdirSync,
@@ -31,38 +16,22 @@ import {
 } from "./pipe.js";
 
 export interface HealHandle {
-  /**
-   * The fragment to APPEND to any existing NODE_OPTIONS. Callers compose:
-   * `existing ? `${existing} ${nodeOptions}` : nodeOptions`.
-   */
   nodeOptions: string;
   close(): void;
 }
 
-/**
- * A trailing comment line the shim requires before it injects anything.
- *
- * Two child processes can open the same FIFO at once and split one payload
- * between them. Demanding the terminator turns that race into "this child got
- * nothing" instead of "this child got half the secrets and booted anyway".
- */
+/** Two readers can split one payload. Without this last line, inject nothing. */
 const PAYLOAD_END = "#envpilot:end";
 
 const PIPE_NAME = "secrets.pipe";
 const SHIM_NAME = "rehydrate.cjs";
 
-/** Grace period before a scratch dir that still has a live pipe is reaped. */
 const ORPHAN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export function isHealSupported(): boolean {
   return isPipeSupported();
 }
 
-/**
- * Start serving `values` and return the NODE_OPTIONS fragment that rehydrates
- * them. Returns null where FIFOs do not exist (Windows), so the caller can
- * carry on without the shim rather than handle an exception.
- */
 export function startHeal(values: Map<string, string>): HealHandle | null {
   if (!isHealSupported()) return null;
 
@@ -86,11 +55,8 @@ export function startHeal(values: Map<string, string>): HealHandle | null {
 
     return {
       nodeOptions: `--require ${quoteForNodeOptions(shimPath)}`,
-      // Only the pipe goes. Deleting the shim would turn any process that
-      // still carries our NODE_OPTIONS into a fatal MODULE_NOT_FOUND, and a
-      // detached dev server outliving the CLI is exactly the case heal exists
-      // for. Left in place the shim finds no pipe and does nothing; the next
-      // run sweeps the directory.
+      // Only the pipe goes: a process still carrying our NODE_OPTIONS crashes
+      // without the shim file.
       close(): void {
         if (closed) return;
         closed = true;
@@ -104,13 +70,6 @@ export function startHeal(values: Map<string, string>): HealHandle | null {
   }
 }
 
-/**
- * Reap scratch directories left by earlier runs.
- *
- * A directory with no pipe belongs to a run that already called close(); one
- * that still has a pipe belongs either to a live run or to a crash, so it is
- * only removed once it is a day old.
- */
 function sweepStaleDirs(): void {
   const root = tmpdir();
   let entries: string[];
@@ -129,29 +88,14 @@ function sweepStaleDirs(): void {
         if (Date.now() - statSync(dir).mtimeMs < ORPHAN_MAX_AGE_MS) continue;
       }
       rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // Another run owns it, or it vanished mid-sweep. Either way, not ours.
-    }
+    } catch {}
   }
 }
 
-/** NODE_OPTIONS is whitespace-split, so a path with spaces needs quoting. */
 function quoteForNodeOptions(path: string): string {
   return /\s/.test(path) ? `"${path}"` : path;
 }
 
-/**
- * The preload shim, as CommonJS because `--require` cannot load ESM.
- *
- * Two things it must get right. It takes an exclusive lock before touching
- * the pipe, because a FIFO hands its bytes to whichever reader is attached
- * and a monorepo starts many processes at once; without the lock a child can
- * splice the head of one payload onto the tail of the next and inject a
- * truncated value. And everything is wrapped in a catch that swallows: a
- * stale pipe, a lock it never wins or a missing file must never stop the
- * user's server from booting. Worst case the child starts with the
- * environment it already had.
- */
 function shimSource(pipePath: string): string {
   return String.raw`/* Envpilot rehydration shim. Holds a pipe path, never a secret value. */
 "use strict";

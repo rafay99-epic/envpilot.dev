@@ -26,10 +26,6 @@ import type { ProjectEntry } from "../types/index.js";
 const FILE_PROTECTION_VALUES = ["auto", "always", "never"] as const;
 const ENVIRONMENT_VALUES = ["development", "staging", "production"] as const;
 
-/**
- * Apply an update to the active project's entry in the linked .envpilot config.
- * Throws with a clear message when no project is initialized in this directory.
- */
 function updateActiveProjectEntry(updates: Partial<ProjectEntry>): void {
   const v2 = readProjectConfigV2();
   if (!v2) throw notInitialized();
@@ -159,8 +155,6 @@ async function handleSet(key: string | undefined, value: string | undefined) {
 
   switch (key) {
     case "apiUrl": {
-      // Normalize first (adds https:// if missing, canonicalizes host),
-      // then validate the result so bare domains like "envpilot.dev" work.
       const normalized = normalizeApiUrl(value);
       try {
         new URL(normalized);

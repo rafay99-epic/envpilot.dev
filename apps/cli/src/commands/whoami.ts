@@ -41,7 +41,6 @@ export const whoamiCommand = new Command("whoami")
       const user = getUser();
       const projectId = getActiveProjectId();
       const organizationId = getActiveOrganizationId();
-      // Listing organizations also proves the session still works.
       const [organizations, project] = await Promise.all([
         api.listOrganizations(),
         projectId ? api.getProject(projectId).catch(() => null) : null,

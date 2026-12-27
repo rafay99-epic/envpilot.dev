@@ -17,7 +17,6 @@ import {
   resolve,
 } from "node:path";
 
-/** The nearest directory at or above `directory` that holds a `.git`. */
 export function findRepoRoot(directory: string): string | null {
   let current = resolve(directory);
   for (;;) {
@@ -28,13 +27,6 @@ export function findRepoRoot(directory: string): string | null {
   }
 }
 
-/**
- * The main checkout a linked worktree belongs to, or null when `worktreeRoot`
- * is not one. Read from git's own files, so it needs no git process: a
- * worktree's `.git` is a file naming its git dir, whose `commondir` file names
- * the shared one. A submodule has no `commondir`, and a bare repository has no
- * checkout, so both give null.
- */
 export function mainCheckoutOf(worktreeRoot: string): string | null {
   const dotGit = join(worktreeRoot, ".git");
   try {
@@ -52,7 +44,6 @@ export function mainCheckoutOf(worktreeRoot: string): string | null {
   }
 }
 
-/** Directories holding tracked files: where a link or an env file can matter. */
 export function trackedDirectories(root: string): string[] {
   const files = execFileSync("git", ["ls-files", "-z"], {
     cwd: root,
@@ -71,12 +62,6 @@ export function trackedDirectories(root: string): string[] {
   return [...directories];
 }
 
-/**
- * Recreate the env symlinks a monorepo keeps in its main checkout, such as
- * `apps/web/.env.local` pointing at the root file. Git ignores them, so a new
- * worktree has none. Only links to one of `fileNames` at the root are copied,
- * and none into the folders in `except`.
- */
 export function copyEnvLinks(
   mainRoot: string,
   worktreeRoot: string,
@@ -107,15 +92,12 @@ export function copyEnvLinks(
           target
         );
         created.push(join(directory, name));
-      } catch {
-        // No such link in the main checkout, or one is already here.
-      }
+      } catch {}
     }
   }
   return created;
 }
 
-/** Whether git ignores this path, whether or not it exists yet. */
 export function isIgnored(path: string, root: string): boolean {
   try {
     execFileSync("git", ["check-ignore", "-q", path], {

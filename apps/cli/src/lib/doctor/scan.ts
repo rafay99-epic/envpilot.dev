@@ -1,33 +1,14 @@
-/**
- * Static scan of the things between `envpilot run` and the running process.
- *
- * Every support thread that starts with "envpilot injected the variable but my
- * app still says it is undefined" ends at one of these: turbo filtering the
- * environment, a compose service with no env passthrough, a wrapper command
- * that rebuilds the environment, or a local .env file overwriting the injected
- * value. None of it needs a login or a network, so this module takes a
- * directory and returns findings. That keeps it unit-testable and lets
- * `doctor` run the half that matters most before a user has an account.
- */
-
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { z } from "zod";
 import { readEnvFile } from "../env-file.js";
 import { isEnvTemplate } from "../project-config.js";
 
-// ── Result shapes ───────────────────────────────────────────────────────────
-
 export interface TurboScan {
-  /** No turbo.json at the root: nothing to say. */
   present: boolean;
-  /** Effective root mode. Turbo 2.x defaults to strict when unset. */
   envMode: "strict" | "loose";
-  /** Tasks running strict that declare neither `env` nor `passThroughEnv`. */
   filteringTasks: string[];
-  /** True when `globalPassThroughEnv` contains "*", which unblocks every task. */
   globalPassThroughAll: boolean;
-  /** Set when the file exists but could not be read as JSON. */
   parseError?: string;
 }
 
@@ -38,31 +19,24 @@ export interface ComposeService {
 
 export interface ComposeScan {
   files: string[];
-  /** Services declaring neither `env_file` nor `environment`. */
   servicesWithoutEnv: ComposeService[];
 }
 
 export interface WrapperHit {
-  /** Where the script lives, e.g. "package.json" or "apps/web/package.json". */
   source: string;
-  /** Script name, or the Procfile process name. */
   name: string;
-  /** Wrapper commands found in the script body. */
   wrappers: string[];
 }
 
 export interface ShadowFile {
   file: string;
-  /** Key NAMES only. A scan never reads a value into its output. */
   keys: string[];
-  /** Keys that also exist in the injected set. Empty when the set is unknown. */
   overlapping: string[];
 }
 
 export interface RuntimeScan {
   nodeMajor: number;
   nodeVersion: string;
-  /** `envpilot mount` needs a FIFO; Windows has none. */
   hasMkfifo: boolean;
   platform: NodeJS.Platform;
 }
@@ -77,18 +51,9 @@ export interface DeliveryScan {
 }
 
 export interface ScanOptions {
-  /**
-   * Keys Envpilot would inject. Supplied, the shadow check reports which local
-   * .env keys overwrite an injected value; omitted (signed out), it reports
-   * the files and their keys without the overlap.
-   */
   injectedKeys?: ReadonlySet<string>;
 }
 
-/**
- * Scan `root` for anything that drops an injected environment variable on the
- * way to the child process.
- */
 export function scanDelivery(
   root: string,
   options: ScanOptions = {}
@@ -103,8 +68,6 @@ export function scanDelivery(
   };
 }
 
-// ── Turbo ───────────────────────────────────────────────────────────────────
-
 const turboTaskSchema = z.object({
   env: z.array(z.string()).optional(),
   passThroughEnv: z.array(z.string()).nullish(),
@@ -115,7 +78,6 @@ const turboTaskSchema = z.object({
 const turboSchema = z.object({
   envMode: z.string().optional(),
   globalPassThroughEnv: z.array(z.string()).nullish(),
-  // `pipeline` is the turbo 1.x spelling of `tasks`.
   tasks: z.record(z.string(), turboTaskSchema).optional(),
   pipeline: z.record(z.string(), turboTaskSchema).optional(),
 });
@@ -165,10 +127,6 @@ function scanTurbo(root: string): TurboScan {
   };
 }
 
-/**
- * Turbo accepts comments in turbo.json, JSON.parse does not. Only whole-line
- * comments are stripped, so the `//` inside the `$schema` URL survives.
- */
 function stripJsonComments(source: string): string {
   return source
     .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -176,8 +134,6 @@ function stripJsonComments(source: string): string {
     .filter((line) => !line.trimStart().startsWith("//"))
     .join("\n");
 }
-
-// ── Docker Compose ──────────────────────────────────────────────────────────
 
 const COMPOSE_FILES = [
   "docker-compose.yml",
@@ -202,14 +158,6 @@ function scanCompose(root: string): ComposeScan {
   return { files, servicesWithoutEnv };
 }
 
-/**
- * Indentation walk of the top-level `services:` block.
- *
- * ponytail: no YAML dependency for one block. The ceiling is flow style
- * (`services: {web: {...}}`), anchors and multi-document files, which this
- * reads as "no services" rather than guessing. Pull in `yaml` if that stops
- * being acceptable.
- */
 function servicesMissingEnv(content: string): string[] {
   const lines = content.split("\n");
   const start = lines.findIndex((line) => /^services:\s*(#.*)?$/.test(line));
@@ -227,7 +175,6 @@ function servicesMissingEnv(content: string): string[] {
   for (const line of lines.slice(start + 1)) {
     if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
     const indent = line.length - line.trimStart().length;
-    // Back to column zero: the services block ended.
     if (indent === 0) break;
 
     if (serviceIndent === null) serviceIndent = indent;
@@ -254,12 +201,6 @@ function servicesMissingEnv(content: string): string[] {
   return missing;
 }
 
-// ── Wrapper commands ────────────────────────────────────────────────────────
-
-/**
- * Commands that build their own environment for the process they start, so an
- * injected variable reaches them and stops there.
- */
 const WRAPPER_PATTERN =
   /\b(turbo|docker-compose|docker|sudo|ssh|cross-env|dotenv-cli|dotenv)\b|\benv\s+-i\b/g;
 
@@ -324,7 +265,6 @@ function readPackageJson(
   }
 }
 
-/** Expand `["apps/*"]` style workspace globs one level deep. */
 function workspaceDirs(root: string, globs: string[] | undefined): string[] {
   const dirs: string[] = [];
   for (const glob of globs ?? []) {
@@ -340,14 +280,10 @@ function workspaceDirs(root: string, globs: string[] | undefined): string[] {
       })) {
         if (entry.isDirectory()) dirs.push(`${parent}/${entry.name}`);
       }
-    } catch {
-      // Missing workspace directory is not a finding.
-    }
+    } catch {}
   }
   return dirs;
 }
-
-// ── Local .env shadowing ────────────────────────────────────────────────────
 
 function scanShadows(
   root: string,
@@ -371,7 +307,6 @@ function scanShadows(
       if (!parsed) continue;
       keys = Object.keys(parsed);
     } catch {
-      // A directory or an unreadable file is not a shadowing finding.
       continue;
     }
     shadows.push({
@@ -385,8 +320,6 @@ function scanShadows(
   return shadows;
 }
 
-// ── Runtime ─────────────────────────────────────────────────────────────────
-
 function scanRuntime(): RuntimeScan {
   const nodeVersion = process.versions.node;
   return {
@@ -397,7 +330,6 @@ function scanRuntime(): RuntimeScan {
   };
 }
 
-/** PATH lookup without spawning a shell, so the scan stays side-effect free. */
 function isOnPath(binary: string): boolean {
   if (process.platform === "win32") return false;
   return (process.env.PATH ?? "")

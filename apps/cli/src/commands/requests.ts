@@ -31,12 +31,6 @@ import {
 } from "../types/index.js";
 import type { ChangeRequestRow, ChangeRequestStatus } from "../lib/api.js";
 
-/**
- * Row shape for the change-requests table under `envpilot requests`.
- * Change requests are the protected-environment proposal queue — a separate
- * table from ordinary variable requests, which route/scope has nothing to
- * do with protection.
- */
 interface ChangeRequestDisplayRow {
   id: string;
   label: string;
@@ -68,7 +62,6 @@ export function formatChangeRequestRows(
   }));
 }
 
-/** Read all of stdin (for --value-stdin approvals in CI). */
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) {
@@ -108,10 +101,6 @@ async function runList(options: ListOptions): Promise<void> {
 
   const api = createAPIClient();
 
-  // `--changes` swaps the listing to the change-request queue (protected-
-  // environment proposals) instead of ordinary variable requests. Keeping
-  // the two outputs separate — rather than combining them under `--json` —
-  // preserves the pre-existing `--json` array shape for scripts.
   if (options.changes) {
     const changeStatus: ChangeRequestStatus | undefined =
       status === undefined
@@ -196,16 +185,6 @@ const listSub = new Command("list")
     }
   });
 
-/**
- * Look up `id` as a change request (protected-environment proposal) directly
- * by id, so approve/reject/cancel can route it to the change-request
- * endpoints instead of the ordinary variable-request ones. Queries by id
- * rather than scanning a project's list — a list page has a bounded size and
- * would miss an older request. Returns null (never throws) when the backend
- * reports the id isn't a change request; the caller then falls back to the
- * variable-request flow, unchanged from before. Any other error (denied,
- * network) propagates.
- */
 export async function findChangeRequest(
   api: APIClient,
   id: string
@@ -260,9 +239,6 @@ const approveSub = new Command("approve")
           return;
         }
 
-        // A machine (valueless) request needs the reviewer to supply the
-        // secret at approval. Detect that up front so interactive users get a
-        // masked prompt instead of an error — and never put the secret in argv.
         const request = await withSpinner("Loading request...", () =>
           api.getVariableRequest(id)
         );
@@ -373,7 +349,6 @@ const cancelSub = new Command("cancel")
     }
   });
 
-// `requests` bare = list (back-compat); subcommands add the review loop.
 export const requestsCommand = new Command("requests")
   .description("List and review variable requests")
   .option(

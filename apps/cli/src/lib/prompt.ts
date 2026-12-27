@@ -4,7 +4,6 @@ import { CLIError, ErrorCodes } from "./errors.js";
 const isOn = (value: string | undefined): boolean =>
   value !== undefined && !["", "0", "false"].includes(value.toLowerCase());
 
-/** Whether a person is there to answer. */
 export function canPrompt(): boolean {
   return (
     Boolean(process.stdin.isTTY) &&
