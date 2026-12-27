@@ -189,8 +189,10 @@ jobs:
     needs: publish
     runs-on: ubuntu-latest
     environment: Production
+    # Never `true` or `false`: load-env masks every value it pulls, one of them is
+    # `true`, and GitHub drops a job output that contains a masked value.
     outputs:
-      needed: ${{ steps.guard.outputs.needed }}
+      release: ${{ steps.guard.outputs.release }}
     env:
       VERSION: ${{ needs.publish.outputs.version }}
     steps:
@@ -211,13 +213,13 @@ jobs:
             2> /dev/null || true)
           if [ "$COMPLETE" = true ]; then
             echo "cli-v$VERSION is already released."
-            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "release=complete" >> "$GITHUB_OUTPUT"
           else
-            echo "needed=true" >> "$GITHUB_OUTPUT"
+            echo "release=missing" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: ./.github/actions/load-env
-        if: steps.guard.outputs.needed == 'true'
+        if: steps.guard.outputs.release == 'missing'
         with:
           token: ${{ secrets.ENVPILOT_PROD_TOKEN }}
           environment: production
@@ -227,10 +229,10 @@ jobs:
             SENTRY_CLI_DSN
 
       - uses: ./.github/actions/setup
-        if: steps.guard.outputs.needed == 'true'
+        if: steps.guard.outputs.release == 'missing'
 
       - name: Build and pack
-        if: steps.guard.outputs.needed == 'true'
+        if: steps.guard.outputs.release == 'missing'
         working-directory: apps/cli
         run: |
           bun run build:binary --all
@@ -245,7 +247,7 @@ jobs:
           scripts/package-binaries.sh
 
       - uses: actions/upload-artifact@v7
-        if: steps.guard.outputs.needed == 'true'
+        if: steps.guard.outputs.release == 'missing'
         with:
           name: cli-binaries
           path: apps/cli/binaries/release
@@ -257,7 +259,7 @@ jobs:
   smoke:
     name: Start binaries
     needs: [publish, binaries]
-    if: needs.binaries.outputs.needed == 'true'
+    if: needs.binaries.outputs.release != 'complete'
     uses: ./.github/workflows/start-cli-binaries.yml
     with:
       version: ${{ needs.publish.outputs.version }}
@@ -290,7 +292,9 @@ jobs:
   latest:
     name: Point the installer at the release
     needs: [publish, binaries, release]
-    if: ${{ !failure() && !cancelled() && needs.binaries.result == 'success' }}
+    if: |
+      !failure() && !cancelled() &&
+      (needs.release.result == 'success' || needs.binaries.outputs.release == 'complete')
     runs-on: ubuntu-latest
     steps:
       - name: Update cli-latest
