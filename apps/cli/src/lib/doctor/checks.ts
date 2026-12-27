@@ -29,6 +29,7 @@ import {
   unignoredEnvFiles,
   findLocalConfigDir,
   linkDirIn,
+  linkProblem,
   findProjectConfigDir,
   getActiveProject,
   getTrackedEnvFiles,
@@ -142,7 +143,15 @@ export async function runDoctor(
   const groups: CheckGroup[] = [
     identityGroup(session, version),
     linkGroup(
-      { cwd, root, configDir, project, requestedEnv, environment },
+      {
+        cwd,
+        root,
+        configDir,
+        problem: linkProblem(cwd),
+        project,
+        requestedEnv,
+        environment,
+      },
       projectProbe,
       options,
       fixesApplied
@@ -435,6 +444,8 @@ interface LinkContext {
   cwd: string;
   root: string;
   configDir: string | null;
+  /** Why the link cannot be read, when it cannot. */
+  problem: string | null;
   project: ProjectEntry | null;
   requestedEnv: string | undefined;
   environment: string | null;
@@ -490,8 +501,10 @@ function projectCheck(ctx: LinkContext, probe: ProjectProbe): CheckResult {
       id: "link.project",
       label: "Project resolves",
       status: "fail",
-      detail: "No project entry in .envpilot",
-      fix: "envpilot init",
+      detail: ctx.problem ?? "No project entry in .envpilot",
+      fix: ctx.problem
+        ? "correct the file, or envpilot init --force"
+        : "envpilot init",
     };
   }
   const local = `${ctx.project.projectName || ctx.project.projectId} · org ${ctx.project.organizationId}`;

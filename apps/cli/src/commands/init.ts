@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { ask, canPrompt } from "../lib/prompt.js";
+import { pickEnvironment } from "../lib/validators.js";
 import {
   success,
   error,
@@ -267,6 +268,7 @@ export async function selectOrgProjectEnv(options: {
   selectedProject: Project;
   selectedEnvironment: Environment;
 }> {
+  const wantedEnvironment = pickEnvironment(options.environment, undefined);
   const api = createAPIClient();
 
   // Get organizations
@@ -351,18 +353,9 @@ export async function selectOrgProjectEnv(options: {
   }
 
   // Select environment
-  let selectedEnvironment: Environment = "development";
-
-  if (options.environment) {
-    if (
-      !["development", "staging", "production"].includes(options.environment)
-    ) {
-      error(
-        "Invalid environment. Must be: development, staging, or production"
-      );
-      process.exit(1);
-    }
-    selectedEnvironment = options.environment as Environment;
+  let selectedEnvironment: Environment;
+  if (wantedEnvironment) {
+    selectedEnvironment = wantedEnvironment;
   } else {
     const { environment } = await ask(
       "Pass -e with one of: development, staging, production."

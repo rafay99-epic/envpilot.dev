@@ -12,7 +12,7 @@ import {
   incompleteSecrets,
   handleError,
 } from "../lib/errors.js";
-import { resolveEnvironment, ENVIRONMENTS } from "../lib/validators.js";
+import { pickEnvironment } from "../lib/validators.js";
 import { resolveSecrets } from "../lib/secrets/resolve.js";
 import {
   describeProblem,
@@ -73,10 +73,7 @@ export const exportCommand = new Command("export")
         : getActiveProject(config);
       if (!project) throw notInitialized();
 
-      const environment = resolveEnvironmentOrThrow(
-        options.env,
-        project.environment
-      );
+      const environment = pickEnvironment(options.env, project.environment);
 
       const resolved = await resolveSecrets({
         projectId: project.projectId,
@@ -101,20 +98,6 @@ export const exportCommand = new Command("export")
       await handleError(err);
     }
   });
-
-function resolveEnvironmentOrThrow(
-  requested: string | undefined,
-  fallback: string
-): string {
-  if (requested === undefined) return fallback;
-  const canonical = resolveEnvironment(requested);
-  if (!canonical) {
-    throw invalidInput(
-      `Unknown environment "${requested}". Valid environments: ${ENVIRONMENTS.join(", ")}.`
-    );
-  }
-  return canonical;
-}
 
 /** Advisories go to stderr so `eval "$(envpilot export)"` stays clean. */
 function reportToStderr(problems: readonly Problem[]): void {

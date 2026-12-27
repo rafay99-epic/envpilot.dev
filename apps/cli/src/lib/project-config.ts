@@ -228,6 +228,25 @@ export function readProjectConfigV2(
   }
 }
 
+/** Why the link that applies here cannot be read, or null when it can. */
+export function linkProblem(directory: string = process.cwd()): string | null {
+  const configDir = findProjectConfigDir(directory);
+  if (!configDir || readProjectConfigV2(directory)) return null;
+  const path = join(configDir, CONFIG_FILE_NAME);
+  const raw = readRawConfig(directory);
+  if (!raw || typeof raw !== "object") return `${path} is not valid JSON.`;
+  const result =
+    "version" in raw
+      ? projectConfigV2Schema.safeParse(
+          raw.version === 2 ? { ...raw, version: 1 } : raw
+        )
+      : projectConfigSchema.safeParse(raw);
+  const issue = result.error?.issues[0];
+  return issue
+    ? `${path} has a problem at "${issue.path.join(".")}": ${issue.message}.`
+    : `${path} cannot be read.`;
+}
+
 /**
  * Write multi-project config to disk
  */

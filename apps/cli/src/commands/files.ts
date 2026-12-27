@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { ask } from "../lib/prompt.js";
+import { pickEnvironment } from "../lib/validators.js";
 import { basename, isAbsolute } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import {
@@ -79,22 +80,6 @@ function requireProject(projectOption?: string): {
   };
 }
 
-/**
- * Which environment a command acts on.
- *
- * Commands that WRITE to disk or mutate must resolve to exactly one
- * environment. The same path may legitimately exist in several (a dev and a
- * prod google-services.json), so an unscoped `pull` would race two files onto
- * one path and an unscoped `rm` would silently pick whichever came back
- * first. Default to the linked environment, exactly like `envpilot pull`.
- */
-function resolveEnvironment(
-  option: string | undefined,
-  linked: string
-): string {
-  return option ?? linked;
-}
-
 function printFileRow(file: SecretFileRow, status?: string): void {
   const marker =
     status === "in-sync"
@@ -129,8 +114,10 @@ const listCommand = new Command("list")
       if (!isAuthenticated()) throw notAuthenticated();
       const { projectId, projectName } = requireProject(options.project);
 
+      const env = pickEnvironment(options.env, undefined);
+
       const files = await withSpinner("Loading secret files...", () =>
-        createAPIClient().listSecretFiles(projectId, options.env)
+        createAPIClient().listSecretFiles(projectId, env)
       );
 
       if (files.length === 0) {
@@ -160,7 +147,7 @@ const statusCommand = new Command("status")
       const { projectId, projectName, environment } = requireProject(
         options.project
       );
-      const env = resolveEnvironment(options.env, environment);
+      const env = pickEnvironment(options.env, environment);
 
       const files = await withSpinner("Checking secret files...", () =>
         createAPIClient().listSecretFiles(projectId, env)
@@ -213,7 +200,7 @@ const pullCommand = new Command("pull")
       const { projectId, projectName, environment } = requireProject(
         options.project
       );
-      const env = resolveEnvironment(options.env, environment);
+      const env = pickEnvironment(options.env, environment);
       const client = createAPIClient();
 
       const files = await withSpinner("Loading secret files...", () =>
@@ -355,10 +342,15 @@ const addCommand = new Command("add")
       }
 
       const environments: string[] = options.env
-        ? String(options.env)
-            .split(",")
-            .map((e: string) => e.trim())
-            .filter(Boolean)
+        ? [
+            ...new Set(
+              String(options.env)
+                .split(",")
+                .map((e: string) => e.trim())
+                .filter(Boolean)
+                .map((e: string) => pickEnvironment(e, e))
+            ),
+          ]
         : (
             await ask(
               "Pass -e with one of: development, staging, production."
@@ -449,7 +441,7 @@ const getCommand = new Command("get")
     try {
       if (!isAuthenticated()) throw notAuthenticated();
       const { projectId, environment } = requireProject(options.project);
-      const env = resolveEnvironment(options.env, environment);
+      const env = pickEnvironment(options.env, environment);
       const client = createAPIClient();
 
       const files = await client.listSecretFiles(projectId, env);
@@ -517,7 +509,7 @@ const rmCommand = new Command("rm")
     try {
       if (!isAuthenticated()) throw notAuthenticated();
       const { projectId, environment } = requireProject(options.project);
-      const env = resolveEnvironment(options.env, environment);
+      const env = pickEnvironment(options.env, environment);
       const client = createAPIClient();
 
       const files = await client.listSecretFiles(projectId, env);

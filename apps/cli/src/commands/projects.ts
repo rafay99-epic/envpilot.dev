@@ -3,6 +3,7 @@ import chalk from "chalk";
 import { ask, canPrompt } from "../lib/prompt.js";
 import { info, passOneOf, success, warning, withSpinner } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
+import { pickEnvironment } from "../lib/validators.js";
 import { orgUnifiedRole, setUpWorktrees } from "./init.js";
 import {
   isAuthenticated,
@@ -23,7 +24,6 @@ import {
   notAuthenticated,
 } from "../lib/errors.js";
 import {
-  environmentSchema,
   type Environment,
   type Organization,
   type Project,
@@ -133,14 +133,7 @@ async function createProject(
   options: CreateOptions
 ): Promise<void> {
   if (!isAuthenticated()) throw notAuthenticated();
-  const environment = environmentSchema.safeParse(options.env);
-  if (!environment.success) {
-    throw new CLIError(
-      `Unknown environment: ${options.env}`,
-      ErrorCodes.INVALID_INPUT,
-      "Use development, staging or production."
-    );
-  }
+  const environment = pickEnvironment(options.env, "development");
 
   const api = createAPIClient();
   const canAsk = canPrompt() && !options.json;
@@ -165,13 +158,12 @@ async function createProject(
   let link: LinkResult = "skipped";
   let linkError: string | undefined;
   try {
-    if (options.link)
-      link = linkDirectory(project, organization, environment.data);
+    if (options.link) link = linkDirectory(project, organization, environment);
   } catch (err) {
     link = "failed";
     linkError = err instanceof Error ? err.message : String(err);
   }
-  const linkCommand = `envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug || project._id} -e ${environment.data}`;
+  const linkCommand = `envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug || project._id} -e ${environment}`;
 
   if (options.json) {
     // stdout carries the JSON alone.
@@ -192,7 +184,7 @@ async function createProject(
     `Created ${chalk.bold(project.name)} (${project.slug || project._id}) in ${organization.name}`
   );
   if (link === "linked") {
-    info(`This directory is now linked to it (${environment.data}).`);
+    info(`This directory is now linked to it (${environment}).`);
     console.log(
       `  ${chalk.cyan("envpilot push")}     Upload your local .env to it`
     );

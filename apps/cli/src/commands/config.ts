@@ -16,8 +16,9 @@ import {
   updateProjectInConfig,
   writeProjectConfigV2,
   getProjectConfigPath,
+  linkProblem,
 } from "../lib/project-config.js";
-import { handleError } from "../lib/errors.js";
+import { handleError, notInitialized } from "../lib/errors.js";
 import { ask } from "../lib/prompt.js";
 import type { ProjectEntry } from "../types/index.js";
 
@@ -30,12 +31,7 @@ const ENVIRONMENT_VALUES = ["development", "staging", "production"] as const;
  */
 function updateActiveProjectEntry(updates: Partial<ProjectEntry>): void {
   const v2 = readProjectConfigV2();
-  if (!v2) {
-    error(
-      "No project initialized in this directory. Run `envpilot init` first."
-    );
-    process.exit(1);
-  }
+  if (!v2) throw notInitialized();
   const active = getActiveProject(v2);
   if (!active) {
     error("No active project found in this directory.");
@@ -257,7 +253,9 @@ async function handleList() {
 
     console.log();
   } else {
-    info("No project configuration found in current directory.");
+    info(
+      linkProblem() ?? "No project configuration found in current directory."
+    );
     console.log();
   }
 }

@@ -13,7 +13,7 @@ import {
   isProtectedEnvironmentError,
   formatProtectedEnvironments,
 } from "../lib/errors.js";
-import { resolveEnvironment, ENVIRONMENTS } from "../lib/validators.js";
+import { pickEnvironment } from "../lib/validators.js";
 
 /** Printed once a create/update-with-value action auto-files a proposal. */
 export function requestedSuccessMessage(requestId: string): string {
@@ -94,17 +94,7 @@ function resolveTarget(options: SecretsOptions): {
     process.exit(1);
   }
 
-  // Validates BOTH the -e flag and the stored config value (guards against a
-  // hand-edited .envpilot). resolveEnvironment also folds shorthand like
-  // "prod" into the canonical name the request path needs.
-  const requested =
-    options.env !== undefined ? options.env : project.environment;
-  const environment = resolveEnvironment(requested);
-  if (!environment) {
-    throw invalidInput(
-      `Unknown environment "${requested}". Valid environments: ${ENVIRONMENTS.join(", ")}.`
-    );
-  }
+  const environment = pickEnvironment(options.env, project.environment);
 
   return {
     projectId: project.projectId,

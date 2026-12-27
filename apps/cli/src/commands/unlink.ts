@@ -13,7 +13,11 @@ import {
   findLocalConfigDir,
   findMainCheckoutConfigDir,
 } from "../lib/project-config.js";
-import { notAuthenticated, handleError } from "../lib/errors.js";
+import {
+  notAuthenticated,
+  notInitialized,
+  handleError,
+} from "../lib/errors.js";
 
 export const unlinkCommand = new Command("unlink")
   .description("Remove a linked project from this directory")
@@ -26,10 +30,7 @@ export const unlinkCommand = new Command("unlink")
       }
 
       const config = readProjectConfigV2();
-      if (!config || config.projects.length === 0) {
-        error("No projects linked. Run `envpilot init` first.");
-        process.exit(1);
-      }
+      if (!config) throw notInitialized();
 
       // A worktree without its own link uses the main checkout's. Removing it
       // from here would unlink every other worktree too.

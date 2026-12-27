@@ -16,7 +16,7 @@ import {
   incompleteSecrets,
   handleError,
 } from "../lib/errors.js";
-import { resolveEnvironment, ENVIRONMENTS } from "../lib/validators.js";
+import { pickEnvironment } from "../lib/validators.js";
 import { resolveSecrets } from "../lib/secrets/resolve.js";
 import {
   checkRequired,
@@ -146,10 +146,7 @@ export const runCommand = new Command("run")
         throw notInitialized();
       }
 
-      const environment = resolveRequestedEnvironment(
-        options.env,
-        project.environment
-      );
+      const environment = pickEnvironment(options.env, project.environment);
       const organizationId = options.organization || project.organizationId;
 
       const resolved = await resolveSecrets({
@@ -239,20 +236,6 @@ export const runCommand = new Command("run")
 /** Commander collector so --require can be repeated as well as comma-joined. */
 function collect(value: string, previous: string[]): string[] {
   return [...previous, value];
-}
-
-function resolveRequestedEnvironment(
-  requested: string | undefined,
-  fallback: string
-): string {
-  if (requested === undefined) return fallback;
-  const canonical = resolveEnvironment(requested);
-  if (!canonical) {
-    throw invalidInput(
-      `Unknown environment "${requested}". Valid environments: ${ENVIRONMENTS.join(", ")}.`
-    );
-  }
-  return canonical;
 }
 
 /**

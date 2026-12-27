@@ -14,9 +14,15 @@ import { formatRoleLabel } from "../lib/roles.js";
 import {
   readProjectConfig,
   readProjectConfigV2,
+  linkProblem,
 } from "../lib/project-config.js";
 import { getEnvPathForEnvironment } from "../lib/env-file.js";
-import { notAuthenticated, handleError } from "../lib/errors.js";
+import { pickEnvironment } from "../lib/validators.js";
+import {
+  notAuthenticated,
+  notInitialized,
+  handleError,
+} from "../lib/errors.js";
 import type { VariablesMeta } from "../types/index.js";
 
 export const listCommand = new Command("list")
@@ -82,6 +88,7 @@ export const listCommand = new Command("list")
 function listLinked(): void {
   const configV2 = readProjectConfigV2();
   if (!configV2) {
+    if (linkProblem()) throw notInitialized();
     info("No projects linked. Run `envpilot init` to get started.");
     return;
   }
@@ -235,7 +242,7 @@ async function listVariables(
   }
 ) {
   const projectId = options.project || projectConfig?.projectId;
-  const environment = options.env || projectConfig?.environment;
+  const environment = pickEnvironment(options.env, projectConfig?.environment);
 
   if (!projectId) {
     error("No project specified. Use --project or run `envpilot init` first.");

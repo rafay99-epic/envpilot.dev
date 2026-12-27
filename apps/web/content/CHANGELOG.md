@@ -15,6 +15,20 @@
 
 <!-- entry -->
 ---
+title: A mistyped environment can no longer break your folder
+version: v1.26.1
+date: 2026-12-27
+types: [fix]
+---
+
+CLI 1.26.1.
+
+- `envpilot switch -e` accepted any word and saved it. After a typo, every command said the folder was not set up. Now a typo is refused, and the message lists the environments you can use.
+- `pull`, `push`, `list` and `files` check the environment too, and accept short names such as `prod`.
+- If `.envpilot` is damaged, commands and `envpilot doctor` say what is wrong in it instead of telling you to start over.
+
+<!-- entry -->
+---
 title: The CLI never leaves your agent waiting
 version: v1.26.0
 date: 2026-12-27

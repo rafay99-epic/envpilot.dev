@@ -32,8 +32,13 @@ import {
   updateProjectConfig,
   setActiveProjectInConfig,
 } from "../lib/project-config.js";
-import { notAuthenticated, handleError } from "../lib/errors.js";
-import type { Organization, Environment } from "../types/index.js";
+import {
+  notAuthenticated,
+  notInitialized,
+  handleError,
+} from "../lib/errors.js";
+import { pickEnvironment } from "../lib/validators.js";
+import type { Organization } from "../types/index.js";
 
 const SWITCH_FLAGS = "Pass -e, -p, -o or --active.";
 
@@ -107,12 +112,11 @@ export const switchCommand = new Command("switch")
         options.env ||
         (target && ["development", "staging", "production"].includes(target))
       ) {
-        const environment = (options.env || target) as Environment;
-
-        if (!projectConfig) {
-          error("No project initialized. Run `envpilot init` first.");
-          process.exit(1);
-        }
+        const environment = pickEnvironment(
+          options.env ?? target,
+          "development"
+        );
+        if (!projectConfig) throw notInitialized();
 
         updateProjectConfig({ environment });
         success(`Switched to ${chalk.bold(environment)} environment`);
@@ -345,10 +349,7 @@ export const switchCommand = new Command("switch")
         }
 
         if (switchType === "environment") {
-          if (!projectConfig) {
-            error("No project initialized. Run `envpilot init` first.");
-            process.exit(1);
-          }
+          if (!projectConfig) throw notInitialized();
 
           const { environment } = await ask(SWITCH_FLAGS)([
             {

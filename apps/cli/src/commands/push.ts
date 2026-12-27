@@ -29,7 +29,7 @@ import {
   ALL_FORMATS,
   type FormatType,
 } from "../lib/format-converter.js";
-import { validateEnvVars } from "../lib/validators.js";
+import { pickEnvironment, validateEnvVars } from "../lib/validators.js";
 import {
   invalidInput,
   notAuthenticated,
@@ -40,7 +40,7 @@ import {
   formatProtectedEnvironments,
 } from "../lib/errors.js";
 import type { PushBulkResult } from "../lib/api.js";
-import type { VariablesMeta } from "../types/index.js";
+import type { Environment, VariablesMeta } from "../types/index.js";
 
 /** The refusal shown when a push is denied outright (no `--request`). */
 export function protectedPushRefusalMessage(environments: string[]): string {
@@ -117,7 +117,7 @@ export const pushCommand = new Command("push")
       // Resolve project config
       let projectId: string;
       let organizationId: string;
-      let defaultEnvironment: string;
+      let defaultEnvironment: Environment;
 
       if (options.project) {
         const configV2 = readProjectConfigV2();
@@ -169,7 +169,7 @@ export const pushCommand = new Command("push")
 
       const api = createAPIClient();
 
-      const environment = options.env || defaultEnvironment || "development";
+      const environment = pickEnvironment(options.env, defaultEnvironment);
       const fmt = (options.format || "env") as FormatType;
       if (!ALL_FORMATS.includes(fmt)) {
         error(`Unknown format: ${fmt}. Supported: ${ALL_FORMATS.join(", ")}`);

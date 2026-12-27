@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { invalidInput } from "./errors.js";
 
 /**
  * Environment variable key validation
@@ -104,11 +105,29 @@ const ENVIRONMENT_ALIASES: Record<string, Environment> = {
  * when it is not an environment at all. Case-insensitive.
  */
 export function resolveEnvironment(env: string): Environment | null {
-  return ENVIRONMENT_ALIASES[env.trim().toLowerCase()] ?? null;
+  const name = env.trim().toLowerCase();
+  return Object.hasOwn(ENVIRONMENT_ALIASES, name)
+    ? ENVIRONMENT_ALIASES[name]
+    : null;
 }
 
 /** The canonical environment names, for error messages and help text. */
 export const ENVIRONMENTS = ["development", "staging", "production"] as const;
+
+/** The environment asked for, or `fallback` when none was. Throws on a typo. */
+export function pickEnvironment<T>(
+  requested: string | undefined,
+  fallback: T
+): Environment | T {
+  if (requested === undefined) return fallback;
+  const environment = resolveEnvironment(requested);
+  if (!environment) {
+    throw invalidInput(
+      `Unknown environment "${requested}". Use one of: ${ENVIRONMENTS.join(", ")}.`
+    );
+  }
+  return environment;
+}
 
 /**
  * Validate environment name. Accepts aliases, so this is a guard on the

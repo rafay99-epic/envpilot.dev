@@ -1,4 +1,5 @@
 import chalk from "chalk";
+import { linkProblem } from "./project-config.js";
 import { captureError, flushSentry } from "./sentry.js";
 
 /**
@@ -48,6 +49,7 @@ const EXPECTED_ERROR_CODES = new Set([
   ErrorCodes.NOT_AUTHENTICATED,
   ErrorCodes.INVALID_INPUT,
   ErrorCodes.NOT_INITIALIZED,
+  ErrorCodes.INVALID_CONFIG,
   ErrorCodes.NEEDS_INPUT,
   "SESSION_EXPIRED",
   "SESSION_REFRESH_OFFLINE",
@@ -202,7 +204,16 @@ export function notAuthenticated(): CLIError {
   );
 }
 
+/** No usable link here: either there is none, or it is damaged. */
 export function notInitialized(): CLIError {
+  const problem = linkProblem();
+  if (problem) {
+    return new CLIError(
+      problem,
+      ErrorCodes.INVALID_CONFIG,
+      "Correct the file, or run `envpilot init --force` to link again."
+    );
+  }
   return new CLIError(
     "This directory is not initialized with Envpilot.",
     ErrorCodes.NOT_INITIALIZED,

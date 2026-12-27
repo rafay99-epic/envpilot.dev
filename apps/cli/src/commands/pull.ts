@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { ask } from "../lib/prompt.js";
+import { pickEnvironment } from "../lib/validators.js";
 import {
   success,
   error,
@@ -165,8 +166,10 @@ export const pullCommand = new Command("pull")
         ? getActiveProject(configV2ForActive)
         : null;
 
-      const environment =
-        options.env || projectConfig.environment || "development";
+      const environment = pickEnvironment(
+        options.env,
+        projectConfig.environment
+      );
       const fmt = (options.format || "env") as FormatType;
       if (!ALL_FORMATS.includes(fmt)) {
         error(`Unknown format: ${fmt}. Supported: ${ALL_FORMATS.join(", ")}`);
@@ -294,7 +297,7 @@ async function pullSingleProject(
 ): Promise<void> {
   checkTrackedFiles();
 
-  const environment = options.env || project.environment;
+  const environment = pickEnvironment(options.env, project.environment);
   const fmt = (options.format || "env") as FormatType;
   const outputPath =
     options.file ||
