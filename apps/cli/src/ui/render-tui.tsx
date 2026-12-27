@@ -1,3 +1,4 @@
+import { refreshesSettled } from "../lib/api.js";
 import { executeCommand } from "./execute-command.js";
 
 export function isInteractiveTerminal(): boolean {
@@ -16,7 +17,7 @@ export async function openTUI(): Promise<void> {
 
     const app = render(
       <CLIApp
-        onSelectCommand={(argv: string[]) => {
+        onSelect={(argv: string[]) => {
           selectedArgv = argv;
         }}
       />
@@ -28,11 +29,7 @@ export async function openTUI(): Promise<void> {
       return false;
     }
 
-    const code = await executeCommand(selectedArgv);
-
-    if (code !== 0) {
-      process.exitCode = code;
-    }
+    await executeCommand(selectedArgv);
 
     let quit = false;
     const prompt = render(
@@ -61,4 +58,8 @@ export async function openTUI(): Promise<void> {
 
     runNext();
   });
+
+  // The check of the .env file may still be waiting for an answer.
+  await refreshesSettled();
+  process.exit();
 }

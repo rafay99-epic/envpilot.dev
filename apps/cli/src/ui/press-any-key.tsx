@@ -15,7 +15,7 @@ export function PressAnyKey({ onResolve }: PressAnyKeyProps) {
 
   return (
     <Box marginTop={1}>
-      <Text dimColor> Press any key to return to the TUI… (q to quit)</Text>
+      <Text dimColor>Press any key to go back, or Q to quit</Text>
     </Box>
   );
 }

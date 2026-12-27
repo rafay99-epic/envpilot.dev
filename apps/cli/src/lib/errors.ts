@@ -121,7 +121,7 @@ export function sanitizeConvexError(error: unknown): string {
   return `Something went wrong on the server${request ? ` (request ${request})` : ""}. Try again, and contact support if it keeps happening.`;
 }
 
-function errorMessage(error: unknown): string {
+export function errorMessage(error: unknown): string {
   const data = (error as { data?: unknown })?.data;
   const raw = [
     error instanceof Error ? error.message : error ? String(error) : "",

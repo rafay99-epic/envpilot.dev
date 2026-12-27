@@ -249,35 +249,12 @@ jobs:
 
   # Built on Linux, so each one has to start on its own system first.
   smoke:
-    name: Start on ${{ matrix.target }}
+    name: Start binaries
     needs: [publish, binaries]
     if: needs.binaries.outputs.needed == 'true'
-    strategy:
-      matrix:
-        include:
-          - { target: darwin-arm64, os: macos-latest }
-          - { target: darwin-x64, os: macos-15-intel }
-          - { target: linux-arm64, os: ubuntu-24.04-arm }
-          - { target: linux-x64, os: ubuntu-latest }
-          - { target: windows-x64, os: windows-latest }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: cli-binaries
-      - name: Unpack and start
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.publish.outputs.version }}
-        run: |
-          if [ "$TARGET" = windows-x64 ]; then
-            7z x "envpilot-$TARGET.zip" > /dev/null
-          else
-            tar -xzf "envpilot-$TARGET.tar.gz"
-          fi
-          [ "$(./envpilot --version | tr -d '\r')" = "$VERSION" ]
-          ./envpilot config path
+    uses: ./.github/workflows/start-cli-binaries.yml
+    with:
+      version: ${{ needs.publish.outputs.version }}
 
   release:
     name: Release binaries

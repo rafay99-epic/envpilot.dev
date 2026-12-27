@@ -1,0 +1,47 @@
+name: Start CLI binaries
+
+# Starts each file of the `cli-binaries` artifact on the system it is for.
+# ci.yml runs it on PRs, and deploy-cli.yml before it releases the files.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version each binary has to report
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: darwin-arm64, os: macos-latest }
+          - { target: darwin-x64, os: macos-15-intel }
+          - { target: linux-arm64, os: ubuntu-24.04-arm }
+          - { target: linux-x64, os: ubuntu-latest }
+          - { target: windows-x64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: cli-binaries
+      - name: Unpack and start
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$TARGET" = windows-x64 ]; then
+            7z x "envpilot-$TARGET.zip" > /dev/null
+          else
+            tar -xzf "envpilot-$TARGET.tar.gz"
+          fi
+          [ "$(./envpilot --version | tr -d '\r')" = "$VERSION" ]
+          ./envpilot config path

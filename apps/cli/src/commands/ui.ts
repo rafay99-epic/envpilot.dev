@@ -4,7 +4,7 @@ import { openTUI, isInteractiveTerminal } from "../ui/render-tui.js";
 export function createUICommand(): Command {
   return new Command("ui")
     .alias("dashboard")
-    .description("Open the interactive Ink-powered terminal UI")
+    .description("Open the interactive terminal UI")
     .action(async () => {
       if (process.env.ENVPILOT_TUI_CHILD === "1") {
         return;

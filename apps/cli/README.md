@@ -44,13 +44,13 @@ envpilot pull                    # Pull variables into a local .env file
 
 ## Interactive Terminal UI
 
-Run `envpilot` with no arguments to open the interactive TUI. Browse commands, read documentation, and launch any command directly from the keyboard-driven dashboard.
+Run `envpilot` with no arguments. It shows which project this folder uses, whether its `.env` file matches Envpilot, and what you can do next. Move with the arrow keys and press **Enter**. **All commands** lists and searches everything else.
 
 ```bash
 envpilot
 ```
 
-The TUI returns after each command finishes, so you can run multiple commands in one session. Press **Esc** to exit.
+You come back to this screen after each command. Press **Q** to quit.
 
 ## Commands
 

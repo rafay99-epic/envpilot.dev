@@ -23,8 +23,8 @@ Run `envpilot man <command>` for the same information offline.
 
 | Command                       | Group       | What it does                                                                                                                                       |
 | ----------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `envpilot`                    | Get Started | Open the Ink-powered terminal dashboard for discovering and running commands. Aliases: `envpilot ui, envpilot dashboard`.                          |
-| `envpilot ui`                 | Get Started | Open the interactive Ink-powered terminal UI. Aliases: `envpilot dashboard`.                                                                       |
+| `envpilot`                    | Get Started | Show this folder's project, whether its .env file is up to date, and what you can do next. Aliases: `envpilot ui, envpilot dashboard`.             |
+| `envpilot ui`                 | Get Started | Open the interactive terminal UI. Aliases: `envpilot dashboard`.                                                                                   |
 | `envpilot sync`               | Sync        | Authenticate, select a project, pull variables, and set up local protection in one flow.                                                           |
 | `envpilot man`                | Get Started | Show the CLI manual page with commands, workflows, and security guidance.                                                                          |
 | `envpilot login`              | Get Started | Authenticate the CLI against the Envpilot web app.                                                                                                 |
@@ -57,7 +57,7 @@ Run `envpilot man <command>` for the same information offline.
 
 ### `envpilot`
 
-Open the Ink-powered terminal dashboard for discovering and running commands.
+Show this folder's project, whether its .env file is up to date, and what you can do next.
 
 ```bash
 envpilot
@@ -66,18 +66,18 @@ envpilot dashboard
 ```
 
 - This is the default when you run `envpilot` with no subcommand.
-- Supports search, keyboard navigation, and command launch.
+- Choose with the arrow keys and Enter. `All commands` lists and searches everything else.
 
 ### `envpilot ui`
 
-Open the interactive Ink-powered terminal UI.
+Open the interactive terminal UI.
 
 ```bash
 envpilot ui
 envpilot dashboard
 ```
 
-- Use this when you want the UI explicitly instead of relying on the default no-arg launcher.
+- The same screen as `envpilot` with no subcommand.
 
 ### `envpilot sync`
 

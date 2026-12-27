@@ -109,6 +109,7 @@ jobs:
             cli:
               - 'apps/cli/**'
               - '.github/workflows/deploy-cli.yml'
+              - '.github/workflows/start-cli-binaries.yml'
               - '.github/workflows/deploy-homebrew.yml'
             extension:
               - 'apps/vscode-extension/**'
@@ -396,6 +397,40 @@ jobs:
         working-directory: apps/cli
         run: bun run test:binary
 
+  # The release builds these again with the real values. This only proves, before
+  # the merge, that all five build and start on their own system.
+  cli-binaries-build:
+    name: Build CLI binaries
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.run_cli == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Build and pack
+        id: build
+        working-directory: apps/cli
+        run: |
+          bun run build:binary --all
+          scripts/package-binaries.sh
+          echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-binaries
+          path: apps/cli/binaries/release
+          if-no-files-found: error
+          retention-days: 1
+
+  cli-binaries-start:
+    name: Start CLI binaries
+    needs: cli-binaries-build
+    uses: ./.github/workflows/start-cli-binaries.yml
+    with:
+      version: ${{ needs.cli-binaries-build.outputs.version }}
+
   # ------------------------------------------------------------------
   # Stage 2: the gate — the single required status check. The JetBrains build
   # and the Docker smoke test run next to `checks` rather than after it (they
@@ -408,6 +443,8 @@ jobs:
       - checks
       - test-stack
       - cli-binary
+      - cli-binaries-build
+      - cli-binaries-start
       - build-jetbrains
       - smoke-docker-image
     if: always()

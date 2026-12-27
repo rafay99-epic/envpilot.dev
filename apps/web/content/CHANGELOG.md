@@ -15,94 +15,36 @@
 
 <!-- entry -->
 ---
-title: The CLI no longer needs Node.js
-version: v1.29.0
+title: A clearer CLI that no longer needs Node.js
+version: v1.26.0
 date: 2026-12-27
-types: [feature]
+types: [feature, improvement, fix, security]
 ---
 
-CLI 1.29.0 also comes as one file with everything inside, for macOS, Linux and Windows.
+CLI 1.26.0 is one big update. If your scripts use the CLI, two things changed for them: masked values look different, and a command that did nothing now fails instead of reporting success.
+
+**A new home screen.** Run `envpilot` on its own. It shows this folder's project, whether your `.env` file matches Envpilot, and what you can do next.
+
+**No Node.js needed.** The CLI also comes as one file for macOS, Linux and Windows, and Homebrew installs that one. `npm install -g @envpilot/cli` still works. See [Install the CLI](https://docs.envpilot.dev/cli/overview#install).
 
 ```bash
 curl -fsSL https://www.envpilot.dev/install.sh | sh
 ```
 
-- Homebrew installs this version too, so it no longer brings Node.js along.
-- `npm install -g @envpilot/cli` still works as before.
-- When an update is out, the CLI names the right command for the way you installed it.
+**Safer for scripts and AI agents**
 
-Details: [Install the CLI](https://docs.envpilot.dev/cli/overview#install).
+- A command that needs an answer no longer hangs when there is no terminal. It stops and names the flag to pass, with its own [exit code](https://docs.envpilot.dev/cli/ci#exit-codes).
+- `--json` works on every command that reads something, and prints JSON even for an error or an empty list. See [JSON output](https://docs.envpilot.dev/cli/ci#json-output).
+- Running several commands at once no longer signs you out, and a finished command always exits.
+- `secrets rm` without `--yes`, `push` with nothing valid to push, and `pull --all` with a failed project used to report success. Now they fail.
+- Masked values show only how long a value is, not its first and last characters.
 
-<!-- entry -->
----
-title: Hidden values stay hidden in the CLI
-version: v1.28.1
-date: 2026-12-27
-types: [security]
----
+**Fewer surprises**
 
-CLI 1.28.1. `list variables`, `pull` and `push` used to show the first and last four characters of each value, which ended up in terminal logs and in what AI agents read. They now show only how long a value is. `--show-values` still prints the real one.
-
-<!-- entry -->
----
-title: The CLI uses what you already picked, and always finishes
-version: v1.28.0
-date: 2026-12-27
-types: [improvement, fix]
----
-
-CLI 1.28.0.
-
-- `list` and `usage` use your active organization and project, so you no longer pass `--organization` every time. `-o` and `-p` also take the short name from the URL.
-- A finished command could keep running when a server was slow to answer. It now exits right away, and a request without an answer fails after 60 seconds. On Linux, `envpilot run` could also stay open after your command had ended.
-- `switch environment staging`, `switch project api` and `switch org acme` work. Switching no longer leaves the old project's name, or another organization, in the folder's link.
-- A mistyped organization or project lists the ones you have. A bare "Server Error" now says what to do and gives the request number.
-- `whoami` shows names, not only ids.
-
-<!-- entry -->
----
-title: JSON output your scripts can rely on
-version: v1.27.0
-date: 2026-12-27
-types: [feature, fix]
----
-
-CLI 1.27.0.
-
-- `--json` now works on `whoami`, `accounts`, `config list`, `list linked`, `files list` and `files status`, next to the commands that already had it.
-- With `--json`, stdout holds JSON and nothing else. Nothing found is `[]`, and an error is JSON too, with a code you can check.
-- Before, an empty list or a missing `--organization` printed plain text and reported success.
-
-Details: [JSON output](https://docs.envpilot.dev/cli/ci#json-output).
-
-<!-- entry -->
----
-title: A mistyped environment can no longer break your folder
-version: v1.26.1
-date: 2026-12-27
-types: [fix]
----
-
-CLI 1.26.1.
-
-- `envpilot switch -e` accepted any word and saved it. After a typo, every command said the folder was not set up. Now a typo is refused, and the message lists the environments you can use.
-- `pull`, `push`, `list` and `files` check the environment too, and accept short names such as `prod`.
-- If `.envpilot` is damaged, commands and `envpilot doctor` say what is wrong in it instead of telling you to start over.
-
-<!-- entry -->
----
-title: The CLI never leaves your agent waiting
-version: v1.26.0
-date: 2026-12-27
-types: [fix, improvement]
----
-
-CLI 1.26.0 is safer to hand to an AI agent or a script.
-
-- A command that needs an answer no longer hangs when there is no terminal. It stops at once and names the flag to pass, with its own [exit code](https://docs.envpilot.dev/cli/ci#exit-codes).
-- Running several commands at the same time no longer signs you out.
-- `secrets rm` without `--yes`, `push` with nothing valid to push, and `pull --all` with a project that failed used to report success. Now they fail.
-- `switch` takes `-o` and `-p` together, and `config reset` takes `--yes`.
+- A mistyped environment is refused instead of breaking the folder, and a mistyped project or organization lists the ones you have.
+- `list` and `usage` use your active organization and project. `-o` and `-p` also take the short name from the URL.
+- `switch environment staging`, `switch project api` and `switch org acme` work.
+- A bare "Server Error" now says what to do and gives the request number.
 
 <!-- entry -->
 ---

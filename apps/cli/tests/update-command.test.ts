@@ -16,7 +16,7 @@ it.skipIf(process.platform === "win32").each([
     "| ENVPILOT_INSTALL_DIR='/opt/$team/it'\\''s' sh",
   ],
   [
-    "/opt/homebrew/Cellar/envpilot/1.29.0/bin/envpilot",
+    "/opt/homebrew/Cellar/envpilot/1.26.0/bin/envpilot",
     "brew upgrade envpilot",
   ],
 ])("updates the copy at %s", async (path, ending) => {
