@@ -626,7 +626,7 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description:
       "Inspect or update local CLI configuration such as the active API URL.",
     argv: ["config"],
-    args: "[list|get|set|path|reset]",
+    args: "[list|get|set|path|reset] [--yes]",
     examples: [["config"], ["config", "path"]],
     websiteSurface:
       "Local-only state for the CLI shell, pointing at the same website backend.",

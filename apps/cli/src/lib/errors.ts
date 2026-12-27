@@ -31,6 +31,7 @@ export const ErrorCodes = {
   FILE_NOT_FOUND: "FILE_NOT_FOUND",
   INVALID_INPUT: "INVALID_INPUT",
   INCOMPLETE_SECRETS: "INCOMPLETE_SECRETS",
+  NEEDS_INPUT: "NEEDS_INPUT",
   UNKNOWN_ERROR: "UNKNOWN_ERROR",
 } as const;
 
@@ -47,6 +48,7 @@ const EXPECTED_ERROR_CODES = new Set([
   ErrorCodes.NOT_AUTHENTICATED,
   ErrorCodes.INVALID_INPUT,
   ErrorCodes.NOT_INITIALIZED,
+  ErrorCodes.NEEDS_INPUT,
   "SESSION_EXPIRED",
   "SESSION_REFRESH_OFFLINE",
 ]);
@@ -86,6 +88,8 @@ function exitCode(error: unknown): number {
       return 4;
     case ErrorCodes.INCOMPLETE_SECRETS:
       return 5;
+    case ErrorCodes.NEEDS_INPUT:
+      return 6;
     default:
       return 1;
   }
@@ -166,6 +170,14 @@ export function formatError(error: unknown): string {
  * Skips Sentry reporting for user-caused errors (auth, input, init).
  */
 export async function handleError(error: unknown): Promise<never> {
+  if (error instanceof Error && error.name === "ExitPromptError") {
+    console.error("Cancelled.");
+    process.exit(130);
+  }
+
+  // Set before the flush: a closed stdin can end the process while it waits.
+  const exitWith = exitCode(error);
+  process.exitCode = exitWith;
   console.error(formatError(error));
 
   // Offline, DNS and connect timeouts are the user's network, not a bug.
@@ -176,7 +188,7 @@ export async function handleError(error: unknown): Promise<never> {
   if (!expected) captureError(error, telemetryTags(error));
 
   await flushSentry();
-  process.exit(exitCode(error));
+  process.exit(exitWith);
 }
 
 /**

@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
 import {
   success,
   error,
@@ -40,6 +40,8 @@ import {
   type FormatType,
 } from "../lib/format-converter.js";
 import {
+  CLIError,
+  ErrorCodes,
   notAuthenticated,
   notInitialized,
   handleError,
@@ -238,6 +240,9 @@ async function pullAllProjects(options: {
       );
       return true;
     } catch (err) {
+      if (err instanceof CLIError && err.code === ErrorCodes.NEEDS_INPUT) {
+        throw err;
+      }
       if (err instanceof Error) {
         error(`  Failed: ${err.message}`);
       }
@@ -271,6 +276,7 @@ async function pullAllProjects(options: {
     warning(
       `Pulled ${totalPulled}/${totalPulled + totalFailed} projects. ${totalFailed} failed.`
     );
+    process.exitCode = 1;
   }
 }
 
@@ -532,7 +538,9 @@ async function pullProjectVariables(
   }
 
   if (!options.force && Object.keys(localVars).length > 0) {
-    const { proceed } = await inquirer.prompt([
+    const { proceed } = await ask(
+      "Pass --force to overwrite it, or --dry-run to only see the changes."
+    )([
       {
         type: "confirm",
         name: "proceed",

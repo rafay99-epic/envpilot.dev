@@ -15,6 +15,21 @@
 
 <!-- entry -->
 ---
+title: The CLI never leaves your agent waiting
+version: v1.26.0
+date: 2026-12-27
+types: [fix, improvement]
+---
+
+CLI 1.26.0 is safer to hand to an AI agent or a script.
+
+- A command that needs an answer no longer hangs when there is no terminal. It stops at once and names the flag to pass, with its own [exit code](https://docs.envpilot.dev/cli/ci#exit-codes).
+- Running several commands at the same time no longer signs you out.
+- `secrets rm` without `--yes`, `push` with nothing valid to push, and `pull --all` with a project that failed used to report success. Now they fail.
+- `switch` takes `-o` and `-p` together, and `config reset` takes `--yes`.
+
+<!-- entry -->
+---
 title: A refusal now tells you why
 version: v1.76.1
 date: 2026-12-24

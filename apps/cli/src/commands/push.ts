@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
 import {
   success,
   error,
@@ -31,6 +31,7 @@ import {
 } from "../lib/format-converter.js";
 import { validateEnvVars } from "../lib/validators.js";
 import {
+  invalidInput,
   notAuthenticated,
   notInitialized,
   fileNotFound,
@@ -199,8 +200,7 @@ export const pushCommand = new Command("push")
       }
 
       if (Object.keys(localVars).length === 0) {
-        warning(`No variables found in ${inputPath}`);
-        return;
+        throw invalidInput(`No valid variables found in ${inputPath}.`);
       }
 
       // Validate variables
@@ -216,7 +216,7 @@ export const pushCommand = new Command("push")
 
       if (Object.keys(valid).length === 0) {
         error("No valid variables to push.");
-        return;
+        process.exit(1);
       }
 
       // Fetch current remote variables for comparison (and the caller's access
@@ -312,7 +312,9 @@ export const pushCommand = new Command("push")
             ? `Push ${Object.keys(valid).length} variables and delete ${Object.keys(diffResult.removed).length} remote-only variables?`
             : `Push ${Object.keys(valid).length} variables to ${environment}?`;
 
-        const { proceed } = await inquirer.prompt([
+        const { proceed } = await ask(
+          "Pass --force to push, or --dry-run to only see the changes."
+        )([
           {
             type: "confirm",
             name: "proceed",

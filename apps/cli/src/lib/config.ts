@@ -1,6 +1,10 @@
 import Conf from "conf";
 import type { Account, CLIConfig, User } from "../types/index.js";
-import { withConfigLock, withConfigLockSync } from "./config-lock.js";
+import {
+  withConfigLock,
+  withConfigLockSync,
+  withRefreshLock,
+} from "./config-lock.js";
 import { normalizeOrgRole, type OrgRole } from "./roles.js";
 import { clearRunCache } from "./variables-cache.js";
 
@@ -276,6 +280,14 @@ function updateActiveAccountUnlocked(patch: Partial<Account>): void {
   if (!existing) return;
   accounts[id] = { ...existing, ...patch, id: existing.id };
   writeAccounts(accounts);
+}
+
+/** Run `refresh` on the account as it is once no other CLI is refreshing. */
+export function refreshExclusively<T>(
+  accountId: string,
+  refresh: (account: Account | undefined) => Promise<T>
+): Promise<T> {
+  return withRefreshLock(config.path, () => refresh(readAccounts()[accountId]));
 }
 
 export type AccountRefreshAttempt = {

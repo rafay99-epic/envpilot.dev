@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
 import {
   error,
   header,
@@ -302,16 +302,12 @@ const approveSub = new Command("approve")
           }
         }
         if (request.vaultRef === undefined && value === undefined) {
-          if (!process.stdin.isTTY) {
-            error(
-              `Request ${request.key} carries no value — non-interactive approval needs --value.`
-            );
-            process.exit(1);
-          }
           warning(
             `${request.key} is a machine request with no value — you supply it now (encrypted server-side).`
           );
-          const answer = await inquirer.prompt<{ value: string }>([
+          const answer = await ask(
+            `${request.key} carries no value. Pipe it in with --value-stdin.`
+          )<{ value: string }>([
             {
               type: "password",
               name: "value",

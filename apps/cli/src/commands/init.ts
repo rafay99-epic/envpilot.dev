@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask, canPrompt } from "../lib/prompt.js";
 import {
   success,
   error,
@@ -8,6 +8,7 @@ import {
   warning,
   withSpinner,
   projectChoices,
+  passOneOf,
 } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
 import {
@@ -89,7 +90,7 @@ export const initCommand = new Command("init")
       // Existing config without --add or --force
       if (hasProjectConfig() && !options.force) {
         warning("This directory is already initialized with Envpilot.");
-        const { proceed } = await inquirer.prompt([
+        const { proceed } = await ask("Pass --force to replace the link.")([
           {
             type: "confirm",
             name: "proceed",
@@ -211,14 +212,18 @@ async function addProject(
   let updatedConfig = addProjectToConfig(existingConfig, newEntry);
 
   // Ask if this should be the active project
-  const { setActive } = await inquirer.prompt([
-    {
-      type: "confirm",
-      name: "setActive",
-      message: `Set "${selectedProject.name}" as the active project?`,
-      default: false,
-    },
-  ]);
+  const setActive =
+    canPrompt() &&
+    (
+      await ask("Run `envpilot switch --active` afterwards.")([
+        {
+          type: "confirm",
+          name: "setActive",
+          message: `Set "${selectedProject.name}" as the active project?`,
+          default: false,
+        },
+      ])
+    ).setActive;
 
   if (setActive) {
     updatedConfig = {
@@ -293,7 +298,7 @@ export async function selectOrgProjectEnv(options: {
     selectedOrg = organizations[0];
     info(`Using organization: ${chalk.bold(selectedOrg.name)}`);
   } else {
-    const { orgId } = await inquirer.prompt([
+    const { orgId } = await ask(passOneOf("-o", organizations))([
       {
         type: "list",
         name: "orgId",
@@ -334,7 +339,7 @@ export async function selectOrgProjectEnv(options: {
     selectedProject = projects[0];
     info(`Using project: ${chalk.bold(selectedProject.name)}`);
   } else {
-    const { projectId } = await inquirer.prompt([
+    const { projectId } = await ask(passOneOf("-p", projects))([
       {
         type: "list",
         name: "projectId",
@@ -359,7 +364,9 @@ export async function selectOrgProjectEnv(options: {
     }
     selectedEnvironment = options.environment as Environment;
   } else {
-    const { environment } = await inquirer.prompt([
+    const { environment } = await ask(
+      "Pass -e with one of: development, staging, production."
+    )([
       {
         type: "list",
         name: "environment",

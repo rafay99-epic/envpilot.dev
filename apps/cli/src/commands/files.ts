@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
 import { basename, isAbsolute } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import {
@@ -360,7 +360,9 @@ const addCommand = new Command("add")
             .map((e: string) => e.trim())
             .filter(Boolean)
         : (
-            await inquirer.prompt<{ environments: string[] }>([
+            await ask(
+              "Pass -e with one of: development, staging, production."
+            )<{ environments: string[] }>([
               {
                 type: "checkbox",
                 name: "environments",
@@ -544,7 +546,9 @@ const rmCommand = new Command("rm")
       const remaining = match.environments.filter((e) => e !== env);
 
       if (!options.yes) {
-        const { confirmed } = await inquirer.prompt<{ confirmed: boolean }>([
+        const { confirmed } = await ask("Pass --yes to confirm.")<{
+          confirmed: boolean;
+        }>([
           {
             type: "confirm",
             name: "confirmed",
@@ -580,13 +584,9 @@ const rmCommand = new Command("rm")
 
         const prompt = `${formatProtectedEnvironments(err.data.environments)}. File a change request to remove it from ${env}?`;
         if (!options.yes) {
-          if (!process.stdin.isTTY) {
-            error(prompt);
-            info("Re-run with --yes to file a change request.");
-            process.exitCode = 1;
-            return;
-          }
-          const { proceed } = await inquirer.prompt<{ proceed: boolean }>([
+          const { proceed } = await ask(`${prompt} Pass --yes to file it.`)<{
+            proceed: boolean;
+          }>([
             {
               type: "confirm",
               name: "proceed",
@@ -628,13 +628,9 @@ const rmCommand = new Command("rm")
 
         const prompt = `${formatProtectedEnvironments(err.data.environments)}. File a change request to delete it?`;
         if (!options.yes) {
-          if (!process.stdin.isTTY) {
-            error(prompt);
-            info("Re-run with --yes to file a change request.");
-            process.exitCode = 1;
-            return;
-          }
-          const { proceed } = await inquirer.prompt<{ proceed: boolean }>([
+          const { proceed } = await ask(`${prompt} Pass --yes to file it.`)<{
+            proceed: boolean;
+          }>([
             {
               type: "confirm",
               name: "proceed",

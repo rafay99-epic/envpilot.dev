@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
 import { success, error, info, warning, withSpinner } from "../lib/ui.js";
 import { createAPIClient, APIClient } from "../lib/api.js";
 import { isAuthenticated, getUser } from "../lib/config.js";
@@ -35,6 +35,9 @@ type CliVariablesMeta = VariablesMeta & {
   role?: string | null;
   projectRole?: string | null;
 };
+
+const SCRIPTED =
+  "Use `envpilot secrets set KEY=VALUE -e <environment>`: it files a request when your role cannot write.";
 
 export const requestCommand = new Command("request")
   .description(
@@ -77,7 +80,7 @@ export const requestCommand = new Command("request")
         // --project is scripting-friendly: banner only, no confirm.
         let useDefault = projectPassed;
         if (!projectPassed) {
-          const { proceed } = await inquirer.prompt<{ proceed: boolean }>([
+          const { proceed } = await ask(SCRIPTED)<{ proceed: boolean }>([
             {
               type: "confirm",
               name: "proceed",
@@ -129,7 +132,7 @@ export const requestCommand = new Command("request")
         process.exit(1);
       }
 
-      const answers = await inquirer.prompt<{
+      const answers = await ask(SCRIPTED)<{
         key: string;
         value: string;
         description: string;
@@ -194,7 +197,7 @@ export const requestCommand = new Command("request")
       );
       console.log();
 
-      const { submit } = await inquirer.prompt<{ submit: boolean }>([
+      const { submit } = await ask(SCRIPTED)<{ submit: boolean }>([
         {
           type: "confirm",
           name: "submit",
@@ -353,7 +356,7 @@ async function pickRequestTarget(
 
   if (targets.length === 0) return null;
 
-  const { projectId } = await inquirer.prompt<{ projectId: string }>([
+  const { projectId } = await ask(SCRIPTED)<{ projectId: string }>([
     {
       type: "list",
       name: "projectId",

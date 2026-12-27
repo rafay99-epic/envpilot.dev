@@ -18,6 +18,7 @@ import {
   getProjectConfigPath,
 } from "../lib/project-config.js";
 import { handleError } from "../lib/errors.js";
+import { ask } from "../lib/prompt.js";
 import type { ProjectEntry } from "../types/index.js";
 
 const FILE_PROTECTION_VALUES = ["auto", "always", "never"] as const;
@@ -48,7 +49,8 @@ export const configCommand = new Command("config")
   .argument("[action]", "Action: get, set, list, path, reset")
   .argument("[key]", "Config key (for get/set)")
   .argument("[value]", "Config value (for set)")
-  .action(async (action, key, value) => {
+  .option("-y, --yes", "Reset without asking")
+  .action(async (action, key, value, options: { yes?: boolean }) => {
     try {
       switch (action) {
         case "get":
@@ -69,7 +71,7 @@ export const configCommand = new Command("config")
           break;
 
         case "reset":
-          await handleReset();
+          await handleReset(options.yes ?? false);
           break;
 
         default:
@@ -270,22 +272,22 @@ async function handlePath() {
   ]);
 }
 
-async function handleReset() {
-  const inquirer = await import("inquirer");
+async function handleReset(yes: boolean) {
+  if (!yes) {
+    const { confirm } = await ask("This logs you out. Pass --yes to confirm.")([
+      {
+        type: "confirm",
+        name: "confirm",
+        message:
+          "Are you sure you want to reset all configuration? This will log you out.",
+        default: false,
+      },
+    ]);
 
-  const { confirm } = await inquirer.default.prompt([
-    {
-      type: "confirm",
-      name: "confirm",
-      message:
-        "Are you sure you want to reset all configuration? This will log you out.",
-      default: false,
-    },
-  ]);
-
-  if (!confirm) {
-    info("Reset cancelled.");
-    return;
+    if (!confirm) {
+      info("Reset cancelled.");
+      return;
+    }
   }
 
   clearConfig();

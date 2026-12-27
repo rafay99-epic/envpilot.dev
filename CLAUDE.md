@@ -48,6 +48,8 @@ local CLI or extension. It enforces what used to be a convention:
   an empty directory and it exited 1. Children keep the real home; only
   envpilot's own accounts and run cache move.
 - The script refuses to start if the sandbox path is inside the real home.
+- The end-to-end tests are the one exception: `tests/e2e/build.ts` builds with
+  fixed fake values and a clean environment, and never reads an env file.
 - Every invocation fingerprints the production CLI config before and after and
   **aborts loudly if it changed**.
 

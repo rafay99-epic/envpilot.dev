@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import inquirer from "inquirer";
+import { ask, canPrompt } from "../lib/prompt.js";
 import chalk from "chalk";
 import { error, success, info, warning, withSpinner } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
@@ -24,6 +24,8 @@ export function requestedSuccessMessage(requestId: string): string {
 export function protectedDeletePrompt(environments: string[]): string {
   return `${formatProtectedEnvironments(environments)}. File a change request to delete it?`;
 }
+
+const SET_USAGE = "Usage without a terminal: envpilot secrets set KEY=VALUE";
 
 export const PROTECTED_DELETE_HINT =
   "Re-run with --yes to file a change request.";
@@ -203,12 +205,7 @@ const setCommand = new Command("set")
           }
           key = keyOrAssignment;
         } else {
-          if (!process.stdin.isTTY) {
-            throw invalidInput(
-              "No key provided. Non-interactive usage: envpilot secrets set KEY=VALUE"
-            );
-          }
-          const answer = await inquirer.prompt<{ key: string }>([
+          const answer = await ask(SET_USAGE)<{ key: string }>([
             {
               type: "input",
               name: "key",
@@ -230,26 +227,21 @@ const setCommand = new Command("set")
         );
         if (existing && existing.environments.length > 1 && !options.allEnvs) {
           const envList = existing.environments.join(", ");
-          if (process.stdin.isTTY) {
-            const { proceed } = await inquirer.prompt<{ proceed: boolean }>([
-              {
-                type: "confirm",
-                name: "proceed",
-                message: `${key}'s value is shared across [${envList}] — updating it changes ALL of them. Continue?`,
-                default: false,
-              },
-            ]);
-            if (!proceed) {
-              info(
-                "Nothing changed. To give this environment its own value, edit the variable's environments in the dashboard first."
-              );
-              return;
-            }
-          } else {
-            error(
-              `${key} is shared across [${envList}] — updating it changes all of them. Re-run with --all-envs to confirm.`
+          const { proceed } = await ask(
+            `${key} is shared across [${envList}], so updating it changes all of them. Pass --all-envs to confirm.`
+          )<{ proceed: boolean }>([
+            {
+              type: "confirm",
+              name: "proceed",
+              message: `${key}'s value is shared across [${envList}] — updating it changes ALL of them. Continue?`,
+              default: false,
+            },
+          ]);
+          if (!proceed) {
+            info(
+              "Nothing changed. To give this environment its own value, edit the variable's environments in the dashboard first."
             );
-            process.exit(1);
+            return;
           }
         }
 
@@ -259,12 +251,7 @@ const setCommand = new Command("set")
         if (inlineValue !== undefined) {
           value = inlineValue;
         } else {
-          if (!process.stdin.isTTY) {
-            throw invalidInput(
-              "No value provided. Non-interactive usage: envpilot secrets set KEY=VALUE"
-            );
-          }
-          const answers = await inquirer.prompt<{
+          const answers = await ask(SET_USAGE)<{
             value: string;
             isSensitive?: boolean;
           }>([
@@ -333,8 +320,8 @@ const setCommand = new Command("set")
         // Request-only role — route into the request workflow instead of
         // rejecting. Interactive: confirm first. Non-interactive: file it
         // directly with a notice (prompting would hang CI).
-        if (process.stdin.isTTY && inlineValue === undefined) {
-          const { proceed } = await inquirer.prompt<{ proceed: boolean }>([
+        if (canPrompt() && inlineValue === undefined) {
+          const { proceed } = await ask(SET_USAGE)<{ proceed: boolean }>([
             {
               type: "confirm",
               name: "proceed",
@@ -417,11 +404,9 @@ const rmCommand = new Command("rm")
         : `move ${key} (${environment}) to trash`;
 
       if (!options.yes) {
-        if (!process.stdin.isTTY) {
-          warning(`This will ${consequence}. Re-run with --yes to confirm.`);
-          return;
-        }
-        const { proceed } = await inquirer.prompt<{ proceed: boolean }>([
+        const { proceed } = await ask(
+          `This will ${consequence}. Pass --yes to confirm.`
+        )<{ proceed: boolean }>([
           {
             type: "confirm",
             name: "proceed",
@@ -457,12 +442,9 @@ const rmCommand = new Command("rm")
 
         const prompt = protectedDeletePrompt(err.data.environments);
         if (!options.yes) {
-          if (!process.stdin.isTTY) {
-            error(prompt);
-            info(PROTECTED_DELETE_HINT);
-            process.exit(1);
-          }
-          const { proceed } = await inquirer.prompt<{ proceed: boolean }>([
+          const { proceed } = await ask(`${prompt} ${PROTECTED_DELETE_HINT}`)<{
+            proceed: boolean;
+          }>([
             {
               type: "confirm",
               name: "proceed",

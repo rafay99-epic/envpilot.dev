@@ -245,6 +245,14 @@ export function projectRoleNotice(role: string | null | undefined): void {
   }
 }
 
+/** What to pass in place of a picker over `items`. */
+export function passOneOf(
+  flag: string,
+  items: readonly { _id: string; slug?: string }[]
+): string {
+  return `Pass ${flag} with one of: ${items.map((item) => item.slug || item._id).join(", ")}.`;
+}
+
 /**
  * Build picker rows for a project list.
  *

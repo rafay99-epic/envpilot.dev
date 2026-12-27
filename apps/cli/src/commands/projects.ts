@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
-import { info, success, warning, withSpinner } from "../lib/ui.js";
+import { ask, canPrompt } from "../lib/prompt.js";
+import { info, passOneOf, success, warning, withSpinner } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
 import { orgUnifiedRole, setUpWorktrees } from "./init.js";
 import {
@@ -81,7 +81,7 @@ export async function pickOrganization(
 async function askOrganization(
   organizations: readonly Organization[]
 ): Promise<string> {
-  const { orgId } = await inquirer.prompt([
+  const { orgId } = await ask(passOneOf("-o", organizations))([
     {
       type: "list",
       name: "orgId",
@@ -143,7 +143,7 @@ async function createProject(
   }
 
   const api = createAPIClient();
-  const canAsk = Boolean(process.stdin.isTTY && !options.json);
+  const canAsk = canPrompt() && !options.json;
   const organization = await pickOrganization(
     await api.listOrganizations(),
     options.organization,

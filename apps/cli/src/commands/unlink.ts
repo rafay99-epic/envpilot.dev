@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
 import { success, error, info } from "../lib/ui.js";
 import { isAuthenticated, setActiveProjectId } from "../lib/config.js";
 import {
@@ -58,7 +58,9 @@ export const unlinkCommand = new Command("unlink")
         }
       } else if (config.projects.length > 1) {
         // Interactive picker
-        const { projectId } = await inquirer.prompt([
+        const { projectId } = await ask(
+          `Name the project: ${config.projects.map((p) => p.projectName || p.projectId).join(", ")}.`
+        )([
           {
             type: "list",
             name: "projectId",
@@ -81,7 +83,7 @@ export const unlinkCommand = new Command("unlink")
 
       // Confirm
       if (!options.force) {
-        const { proceed } = await inquirer.prompt([
+        const { proceed } = await ask("Pass --force to confirm.")([
           {
             type: "confirm",
             name: "proceed",

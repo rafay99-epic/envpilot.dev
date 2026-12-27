@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
 import {
   success,
   error,
@@ -9,10 +9,12 @@ import {
   roleNotice,
   projectRoleNotice,
   projectChoices,
+  passOneOf,
 } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
 import {
   isAuthenticated,
+  getActiveOrganizationId,
   setActiveOrganizationId,
   setActiveProjectId,
   setUnifiedRole,
@@ -32,6 +34,8 @@ import {
 } from "../lib/project-config.js";
 import { notAuthenticated, handleError } from "../lib/errors.js";
 import type { Organization, Environment } from "../types/index.js";
+
+const SWITCH_FLAGS = "Pass -e, -p, -o or --active.";
 
 /** Resolve an organization's unified role from its additive/legacy fields. */
 function orgUnifiedRole(org: Organization): OrgRole {
@@ -116,7 +120,7 @@ export const switchCommand = new Command("switch")
       }
 
       // Handle organization switch
-      if (options.organization) {
+      if (options.organization && !options.project) {
         const organizations = await withSpinner(
           "Fetching organizations...",
           async () => {
@@ -152,14 +156,30 @@ export const switchCommand = new Command("switch")
       // Handle project switch
       if (options.project || target) {
         const projectIdentifier = options.project || target;
+        let named: Organization | undefined;
+        if (options.organization) {
+          const organizations = await withSpinner(
+            "Fetching organizations...",
+            () => api.listOrganizations()
+          );
+          named = organizations.find(
+            (o) =>
+              o._id === options.organization || o.slug === options.organization
+          );
+          if (!named) {
+            error(`Organization not found: ${options.organization}`);
+            process.exit(1);
+          }
+        }
 
         // Check if it's already a linked project
         const configV2 = readProjectConfigV2();
         if (configV2) {
           const linked = configV2.projects.find(
             (p) =>
-              p.projectId === projectIdentifier ||
-              p.projectName.toLowerCase() === projectIdentifier.toLowerCase()
+              (!named || p.organizationId === named._id) &&
+              (p.projectId === projectIdentifier ||
+                p.projectName.toLowerCase() === projectIdentifier.toLowerCase())
           );
           if (linked) {
             // Already linked — just set as active
@@ -168,6 +188,7 @@ export const switchCommand = new Command("switch")
               linked.projectId
             );
             writeProjectConfigV2(updated);
+            if (named) setUnifiedRole(orgUnifiedRole(named));
             setActiveProjectId(linked.projectId);
             setActiveOrganizationId(linked.organizationId);
             success(
@@ -178,7 +199,10 @@ export const switchCommand = new Command("switch")
         }
 
         // Not linked — fetch from API and replace active project entry
-        let organizationId = projectConfig?.organizationId;
+        let organizationId =
+          named?._id ??
+          projectConfig?.organizationId ??
+          getActiveOrganizationId();
 
         if (!organizationId) {
           const organizations = await withSpinner(
@@ -195,9 +219,9 @@ export const switchCommand = new Command("switch")
 
           if (organizations.length === 1) {
             organizationId = organizations[0]._id;
-            setUnifiedRole(orgUnifiedRole(organizations[0]));
+            named = organizations[0];
           } else {
-            const { orgId } = await inquirer.prompt([
+            const { orgId } = await ask(passOneOf("-o", organizations))([
               {
                 type: "list",
                 name: "orgId",
@@ -209,10 +233,7 @@ export const switchCommand = new Command("switch")
               },
             ]);
             organizationId = orgId;
-            const selectedOrg = organizations.find((o) => o._id === orgId);
-            if (selectedOrg) {
-              setUnifiedRole(orgUnifiedRole(selectedOrg));
-            }
+            named = organizations.find((o) => o._id === orgId);
           }
         }
 
@@ -234,6 +255,7 @@ export const switchCommand = new Command("switch")
           process.exit(1);
         }
 
+        if (named) setUnifiedRole(orgUnifiedRole(named));
         setActiveProjectId(project._id);
         setActiveOrganizationId(organizationId!);
 
@@ -281,7 +303,9 @@ export const switchCommand = new Command("switch")
           { name: "Organization", value: "organization" }
         );
 
-        const { switchType } = await inquirer.prompt([
+        const { switchType } = await ask(
+          "Name what to switch to: an environment or project, or pass -o, -p, -e or --active."
+        )([
           {
             type: "list",
             name: "switchType",
@@ -291,7 +315,7 @@ export const switchCommand = new Command("switch")
         ]);
 
         if (switchType === "active" && configV2) {
-          const { projectId } = await inquirer.prompt([
+          const { projectId } = await ask(SWITCH_FLAGS)([
             {
               type: "list",
               name: "projectId",
@@ -326,7 +350,7 @@ export const switchCommand = new Command("switch")
             process.exit(1);
           }
 
-          const { environment } = await inquirer.prompt([
+          const { environment } = await ask(SWITCH_FLAGS)([
             {
               type: "list",
               name: "environment",
@@ -358,7 +382,7 @@ export const switchCommand = new Command("switch")
             process.exit(1);
           }
 
-          const { orgId } = await inquirer.prompt([
+          const { orgId } = await ask(passOneOf("-o", organizations))([
             {
               type: "list",
               name: "orgId",
@@ -384,9 +408,6 @@ export const switchCommand = new Command("switch")
           }
 
           const selectedOrg = organizations.find((o) => o._id === orgId);
-          if (selectedOrg) {
-            setUnifiedRole(orgUnifiedRole(selectedOrg));
-          }
 
           const projects = await withSpinner(
             "Fetching projects...",
@@ -400,7 +421,7 @@ export const switchCommand = new Command("switch")
             process.exit(1);
           }
 
-          const { projectId } = await inquirer.prompt([
+          const { projectId } = await ask(SWITCH_FLAGS)([
             {
               type: "list",
               name: "projectId",
@@ -413,6 +434,7 @@ export const switchCommand = new Command("switch")
           const project = projects.find((p) => p._id === projectId)!;
           const environment = projectConfig?.environment || "development";
 
+          if (selectedOrg) setUnifiedRole(orgUnifiedRole(selectedOrg));
           setActiveProjectId(projectId);
           setActiveOrganizationId(orgId);
 

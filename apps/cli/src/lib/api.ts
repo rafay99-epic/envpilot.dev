@@ -27,6 +27,7 @@ import {
   commitRefreshedTokens,
   expireAccountSession,
   getActiveAccount,
+  refreshExclusively,
   type AccountRefreshAttempt,
 } from "./config.js";
 import { isTokenExpiring } from "./jwt.js";
@@ -154,7 +155,12 @@ async function ensureFreshAccessTokenForAccount(
   const existing = refreshesInFlight.get(account.id);
   if (existing) return existing;
 
-  const refresh = refreshAccount(account).finally(() => {
+  const refresh = refreshExclusively(account.id, async (current) => {
+    if (!current) throw expiredSessionError();
+    return isTokenExpiring(current.accessToken)
+      ? refreshAccount(current)
+      : current.accessToken;
+  }).finally(() => {
     if (refreshesInFlight.get(account.id) === refresh) {
       refreshesInFlight.delete(account.id);
     }
