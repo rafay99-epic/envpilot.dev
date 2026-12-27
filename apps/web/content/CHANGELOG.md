@@ -15,6 +15,26 @@
 
 <!-- entry -->
 ---
+title: The CLI no longer needs Node.js
+version: v1.29.0
+date: 2026-12-27
+types: [feature]
+---
+
+CLI 1.29.0 also comes as one file with everything inside, for macOS, Linux and Windows.
+
+```bash
+curl -fsSL https://www.envpilot.dev/install.sh | sh
+```
+
+- Homebrew installs this version too, so it no longer brings Node.js along.
+- `npm install -g @envpilot/cli` still works as before.
+- When an update is out, the CLI names the right command for the way you installed it.
+
+Details: [Install the CLI](https://docs.envpilot.dev/cli/overview#install).
+
+<!-- entry -->
+---
 title: Hidden values stay hidden in the CLI
 version: v1.28.1
 date: 2026-12-27

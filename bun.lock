@@ -90,7 +90,7 @@
     },
     "apps/cli": {
       "name": "@envpilot/cli",
-      "version": "1.28.1",
+      "version": "1.29.0",
       "bin": {
         "envpilot": "./dist/index.js",
       },
@@ -125,7 +125,7 @@
     },
     "apps/docs": {
       "name": "@envpilot/docs",
-      "version": "2.10.3",
+      "version": "2.10.4",
       "dependencies": {
         "@envpilot/ui": "workspace:*",
         "gray-matter": "^4.0.3",
@@ -177,7 +177,7 @@
     },
     "apps/web": {
       "name": "@envpilot/web",
-      "version": "1.76.1",
+      "version": "1.76.2",
       "dependencies": {
         "@envpilot/ui": "workspace:*",
         "@modelcontextprotocol/sdk": "^1.32.3",

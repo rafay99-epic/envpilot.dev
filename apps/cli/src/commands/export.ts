@@ -12,6 +12,7 @@ import {
   incompleteSecrets,
   handleError,
 } from "../lib/errors.js";
+import { shellQuote } from "../lib/shell.js";
 import { pickEnvironment } from "../lib/validators.js";
 import { resolveSecrets } from "../lib/secrets/resolve.js";
 import {
@@ -120,13 +121,4 @@ function render(
       .concat("\n");
   }
   return serialize(record, format as FormatType, { environment });
-}
-
-/**
- * POSIX single-quote escaping: wrap in single quotes and replace each embedded
- * single quote with '"'"'. Safe for every byte including newlines, which is
- * why this does not try to be clever about when quoting is unnecessary.
- */
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'"'"'`)}'`;
 }

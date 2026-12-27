@@ -2,6 +2,7 @@ import chalk from "chalk";
 import Conf from "conf";
 import { CLI_VERSION } from "./cli-version.js";
 import { getApiUrl } from "./config.js";
+import { updateCommand } from "./self.js";
 
 const CHECK_INTERVAL = 60 * 60 * 1000; // 1 hour
 
@@ -109,7 +110,7 @@ function printHardBlock(min: string, latest: string | undefined): void {
   );
   console.error(
     chalk.dim("    Update with"),
-    chalk.cyan("npm install -g @envpilot/cli@latest"),
+    chalk.cyan(updateCommand()),
     chalk.dim(`(→ ${target})`)
   );
   console.error();
@@ -131,7 +132,7 @@ function printUpdateAvailable(latest: string): void {
   );
   console.error(
     chalk.dim("  Run"),
-    chalk.cyan("npm install -g @envpilot/cli@latest"),
+    chalk.cyan(updateCommand()),
     chalk.dim("to update")
   );
   console.error();

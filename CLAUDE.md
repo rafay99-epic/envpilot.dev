@@ -410,6 +410,13 @@ went public and Actions became free for it; do not re-add config there.
   Known example/placeholder strings are allowlisted in `.gitleaks.toml` —
   add a path or regex there (with a comment saying why it is not a secret)
   rather than deleting a legitimate test fixture.
+- **The CLI ships twice from one source**: the npm package (tsup) and a
+  single file per platform that needs no Node (`scripts/build-binary.ts`).
+  `deploy-cli.yml` publishes npm, builds the binaries, starts each on its own
+  system, then attaches them to the `cli-vX.Y.Z` release that `install.sh` and
+  the Homebrew formula download from. Keep `autoloadDotenv` and
+  `autoloadBunfig` off: Bun would otherwise let a repo's files configure the
+  CLI. `bun run test:binary` runs the end-to-end tests on the binary.
 - **CLI and extension ALWAYS build directly** (`bun run build`, never turbo —
   turbo once dropped build-time env vars and shipped a broken CLI). Publishes
   verify `WORKOS_CLIENT_ID` + `NEXT_PUBLIC_CONVEX_URL` are embedded in the

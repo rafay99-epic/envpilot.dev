@@ -7,17 +7,32 @@ version: "{{cliVersion}}"
 
 # CLI overview
 
-[`@envpilot/cli`](https://www.npmjs.com/package/@envpilot/cli) v{{cliVersion}} — pull, push, run, request, and manage secret files without leaving the terminal. Requires **Node.js 22+**.
+[`@envpilot/cli`](https://www.npmjs.com/package/@envpilot/cli) v{{cliVersion}} — pull, push, run, request, and manage secret files without leaving the terminal.
 
 ## Install
 
-```bash
-npm install -g @envpilot/cli
-```
+macOS and Linux, no Node.js needed:
 
 ```bash
+curl -fsSL https://www.envpilot.dev/install.sh | sh
+```
+
+With Homebrew:
+
+```bash
+brew install rafay99-epic/apps/envpilot
+```
+
+On Windows, download `envpilot-windows-x64.zip` from the [CLI release](https://github.com/rafay99-epic/envpilot.dev/releases/tag/cli-v{{cliVersion}}), unpack it and put `envpilot.exe` on your PATH.
+
+If you already have **Node.js 22+**, npm and bun work too:
+
+```bash
+npm install -g @envpilot/cli
 bun install -g @envpilot/cli
 ```
+
+The installer checks the download against its published checksum and puts `envpilot` in `~/.local/bin`. Set `ENVPILOT_INSTALL_DIR` to choose another folder. On Alpine Linux, use npm.
 
 Or run one command without installing anything:
 

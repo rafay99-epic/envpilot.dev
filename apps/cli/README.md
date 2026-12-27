@@ -6,14 +6,22 @@ Sync, share, and manage `.env` files across your team without leaking secrets in
 
 ## Install
 
+macOS and Linux, no Node.js needed:
+
 ```bash
-npm install -g @envpilot/cli
+curl -fsSL https://www.envpilot.dev/install.sh | sh
 ```
 
-With bun:
+With Homebrew:
 
 ```bash
-bun install -g @envpilot/cli
+brew install rafay99-epic/apps/envpilot
+```
+
+With Node.js 22 or newer:
+
+```bash
+npm install -g @envpilot/cli
 ```
 
 Or run without installing:

@@ -18,6 +18,8 @@ import {
   resolve,
 } from "node:path";
 import { execSync } from "node:child_process";
+import { selfCommand } from "./self.js";
+import { shellQuote } from "./shell.js";
 
 /**
  * Atomically write a hook file with the given mode: write a sibling temp file,
@@ -226,22 +228,24 @@ const WORKTREE_END_MARKER = "# ENVPILOT_WORKTREE_END";
 /** The line for a hook file we must not edit ourselves. */
 export const WORKTREE_HOOK_LINE = 'envpilot hook post-checkout "$@" || true';
 
-const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-
 /**
  * Apps opened from the Dock hand git a PATH with neither node nor envpilot, so
- * the block carries both full paths. PATH is the fallback, for when an upgrade
+ * the block carries the full paths. PATH is the fallback, for when an upgrade
  * has moved them.
  */
-function worktreeBlock(node: string, cli: string): string {
+function worktreeBlock(command: readonly string[]): string {
+  const paths = command.map(shellQuote);
+  const present = paths
+    .map((path, index) => `[ ${index === 0 ? "-x" : "-f"} ${path} ]`)
+    .join(" && ");
   return `${WORKTREE_START_MARKER} - Do not remove. Installed by Envpilot CLI.
 # Downloads secrets into a new git worktree. Never blocks the checkout.
 if [ "$3" = "1" ]; then
   case "$1" in
     *[!0]*) ;;
     *)
-      if [ -x ${shellQuote(node)} ] && [ -f ${shellQuote(cli)} ]; then
-        ${shellQuote(node)} ${shellQuote(cli)} hook post-checkout "$@" || true
+      if ${present}; then
+        ${paths.join(" ")} hook post-checkout "$@" || true
       elif command -v envpilot >/dev/null 2>&1; then
         ${WORKTREE_HOOK_LINE}
       fi
@@ -251,11 +255,11 @@ fi
 ${WORKTREE_END_MARKER}`;
 }
 
-/** Whether an upgrade moved the node or CLI the block calls. */
+/** Whether an upgrade moved a file the block calls. */
 function pathsAreGone(content: string): boolean {
-  const paths = /\[ -x '(.+)' \] && \[ -f '(.+)' \]/.exec(content)?.slice(1);
-  return (paths ?? []).some(
-    (path) => !existsSync(path.replaceAll("'\\''", "'"))
+  const check = content.split("\n").find((line) => /if \[ -x '/.test(line));
+  return [...(check ?? "").matchAll(/\[ -[xf] '(.+?)' \]/g)].some(
+    ([, path]) => !existsSync(path.replaceAll("'\\''", "'"))
   );
 }
 
@@ -308,12 +312,12 @@ export function installWorktreeHook(directory?: string): WorktreeHookState {
   const current = worktreeHookState(directory);
   if (current.state === "no-repo" || current.state === "manual") return current;
   if (current.state === "installed" && !current.ours) return current;
-  const cli = process.argv[1];
-  if (!cli) return current;
+  const command = selfCommand();
+  if (command.length === 0) return current;
   upsertHookBlock(current.hookPath, {
     start: WORKTREE_START_MARKER,
     end: WORKTREE_END_MARKER,
-    block: worktreeBlock(process.execPath, realpathSync(cli)),
+    block: worktreeBlock(command),
   });
   return { state: "installed", hookPath: current.hookPath, ours: true };
 }

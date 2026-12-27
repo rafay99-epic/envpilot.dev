@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ORGS, sandbox } from "./harness.js";
+import { ORGS, sandbox, TEST_BINARY } from "./harness.js";
 
 const variable = {
   _id: "var_1",
@@ -85,7 +85,8 @@ describe("without a terminal", () => {
   });
 });
 
-describe("several CLIs at once", () => {
+// Needs a Node preload to reach the fake WorkOS, which a binary cannot load.
+describe.skipIf(TEST_BINARY)("several CLIs at once", () => {
   it("refresh the session once between them and stay signed in", async () => {
     await using cli = await sandbox({ tokenLeft: 0 });
 

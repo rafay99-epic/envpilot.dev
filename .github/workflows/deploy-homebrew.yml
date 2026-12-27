@@ -1,8 +1,8 @@
 name: Deploy Homebrew formula
 
 # Updates the Formula/envpilot.rb in the EXISTING public tap
-# (rafay99-epic/homebrew-apps) whenever a new CLI version is published
-# to npm. No separate tap repo needed — the monorepo stays private.
+# (rafay99-epic/homebrew-apps) whenever a new CLI version is released. The
+# formula installs the single-file builds, so it needs no Node.js.
 #
 # inputs.version is NEVER interpolated directly into run: blocks —
 # it's passed through env:, validated, exported to $GITHUB_ENV, then
@@ -61,22 +61,6 @@ jobs:
           fi
           echo "VERSION=$RAW_VERSION" >> "$GITHUB_ENV"
           echo "Version $RAW_VERSION is valid semver ✓"
-
-      - name: Verify npm published the requested version
-        run: |
-          # npm accepts a publish first, lists it minutes later, and serves the
-          # tarball later still. The formula needs both.
-          TARBALL="https://registry.npmjs.org/@envpilot/cli/-/cli-$VERSION.tgz"
-          for _ in $(seq 60); do
-            PUBLISHED_VERSION=$(npm view @envpilot/cli version --prefer-online 2>/dev/null || true)
-            if [ "$PUBLISHED_VERSION" = "$VERSION" ] && curl -sfIo /dev/null "$TARBALL"; then
-              exit 0
-            fi
-            sleep 15
-          done
-
-          echo "::error::npm does not serve $VERSION yet (latest is ${PUBLISHED_VERSION:-unavailable})"
-          exit 1
 
       - name: Checkout main repo (for the update script)
         uses: actions/checkout@v7

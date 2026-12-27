@@ -18,6 +18,17 @@ export const DIST = join(CLI_DIR, "node_modules/.cache/cli-e2e");
 export const CLIENT_ID = "client_test";
 /** A busy CI runner needs up to 20 s to start a CLI. A hang never ends. */
 const HANG_MS = 60_000;
+/** `bun run test:binary` runs these tests on the single-file build. */
+export const TEST_BINARY = Boolean(process.env.TEST_BINARY);
+export const BINARY = join(DIST, "envpilot");
+const CLI: [string, ...string[]] = TEST_BINARY
+  ? [BINARY]
+  : [
+      process.execPath,
+      "--import",
+      pathToFileURL(join(import.meta.dirname, "route-workos.mjs")).href,
+      join(DIST, "index.js"),
+    ];
 
 const jwt = (secondsLeft: number): string =>
   [
@@ -190,26 +201,19 @@ export async function sandbox({
     accounts: () => JSON.parse(readFileSync(configPath, "utf8")).accounts,
     run: (args, { stdin = "closed", env = {} } = {}) =>
       new Promise((resolve) => {
-        const child = spawn(
-          process.execPath,
-          [
-            "--import",
-            pathToFileURL(join(import.meta.dirname, "route-workos.mjs")).href,
-            join(DIST, "index.js"),
-            ...args,
-          ],
-          {
-            cwd: dir,
-            stdio: [stdin === "open" ? "pipe" : "ignore", "pipe", "pipe"],
-            env: {
-              PATH: process.env.PATH,
-              HOME: root,
-              ENVPILOT_CONFIG_DIR: configDir,
-              NEXT_PUBLIC_CONVEX_URL: url,
-              ...env,
-            },
-          }
-        );
+        const [program, ...script] = CLI;
+        const child = spawn(program, [...script, ...args], {
+          cwd: dir,
+          stdio: [stdin === "open" ? "pipe" : "ignore", "pipe", "pipe"],
+          env: {
+            // Only what the system ships, so a binary that needs Node fails.
+            PATH: TEST_BINARY ? "/usr/bin:/bin" : process.env.PATH,
+            HOME: root,
+            ENVPILOT_CONFIG_DIR: configDir,
+            NEXT_PUBLIC_CONVEX_URL: url,
+            ...env,
+          },
+        });
         let stdout = "";
         let stderr = "";
         let hung = false;

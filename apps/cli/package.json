@@ -1,6 +1,6 @@
 {
   "name": "@envpilot/cli",
-  "version": "1.28.1",
+  "version": "1.29.0",
   "description": "Envpilot CLI — sync and manage environment variables from the terminal",
   "type": "module",
   "bin": {
@@ -14,10 +14,12 @@
   ],
   "scripts": {
     "build": "tsup",
+    "build:binary": "bun scripts/build-binary.ts",
     "dev": "tsup --watch",
     "lint": "eslint \"src/**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:binary": "TEST_BINARY=1 vitest run tests/e2e",
     "test:watch": "vitest",
     "prepublishOnly": "npm run build"
   },

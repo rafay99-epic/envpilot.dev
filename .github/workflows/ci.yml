@@ -381,6 +381,21 @@ jobs:
   # here scanned apps/web only, ran on main pushes only, and printed a bare
   # score into the log — no PR comment, no inline findings, no other surface.
 
+  # The single-file CLI, built and used on a runner's own system with no Node on
+  # its PATH. The `checks` job runs the same tests on the npm build.
+  cli-binary:
+    name: CLI binary tests
+    needs: changes
+    if: needs.changes.outputs.run_cli == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Run the tests
+        working-directory: apps/cli
+        run: bun run test:binary
+
   # ------------------------------------------------------------------
   # Stage 2: the gate — the single required status check. The JetBrains build
   # and the Docker smoke test run next to `checks` rather than after it (they
@@ -392,6 +407,7 @@ jobs:
       - changes
       - checks
       - test-stack
+      - cli-binary
       - build-jetbrains
       - smoke-docker-image
     if: always()
