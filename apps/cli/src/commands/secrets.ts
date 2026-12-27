@@ -8,6 +8,7 @@ import { readProjectConfigV2, resolveProject } from "../lib/project-config.js";
 import {
   notAuthenticated,
   notInitialized,
+  unknownProject,
   invalidInput,
   handleError,
   isProtectedEnvironmentError,
@@ -85,13 +86,7 @@ function resolveTarget(options: SecretsOptions): {
 
   const project = resolveProject(config, options.project);
   if (!project) {
-    error(`Project not found: ${options.project ?? "(active)"}`);
-    console.log();
-    console.log("Linked projects:");
-    for (const p of config.projects) {
-      console.log(`  ${p.projectName || p.projectId} (${p.environment})`);
-    }
-    process.exit(1);
+    throw unknownProject(config, options.project ?? "(active)");
   }
 
   const environment = pickEnvironment(options.env, project.environment);

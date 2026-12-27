@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { ask } from "../lib/prompt.js";
+import { printJson } from "../lib/json-output.js";
 import {
   error,
   header,
@@ -15,6 +16,8 @@ import { readProjectConfigV2, resolveProject } from "../lib/project-config.js";
 import {
   notAuthenticated,
   notInitialized,
+  invalidInput,
+  unknownProject,
   handleError,
   isChangeRequestNotFoundError,
 } from "../lib/errors.js";
@@ -89,23 +92,16 @@ async function runList(options: ListOptions): Promise<void> {
 
   const project = resolveProject(configV2, options.project);
   if (!project) {
-    error(`Project not found: ${options.project}`);
-    console.log();
-    console.log("Linked projects:");
-    for (const p of configV2.projects) {
-      console.log(`  ${p.projectName || p.projectId} (${p.environment})`);
-    }
-    process.exit(1);
+    throw unknownProject(configV2, options.project ?? "(active)");
   }
 
   let status: VariableRequestStatus | undefined;
   if (options.status) {
     const parsed = variableRequestStatusSchema.safeParse(options.status);
     if (!parsed.success) {
-      error(
+      throw invalidInput(
         `Invalid status: ${options.status}. Must be one of pending, approved, rejected, canceled.`
       );
-      process.exit(1);
     }
     status = parsed.data;
   }
@@ -128,10 +124,7 @@ async function runList(options: ListOptions): Promise<void> {
       () => api.listChangeRequests(project.projectId, changeStatus)
     );
 
-    if (options.json) {
-      console.log(JSON.stringify(changeRequests, null, 2));
-      return;
-    }
+    if (options.json) return printJson(changeRequests);
 
     header(
       formatRequestsListHeader({
@@ -160,10 +153,7 @@ async function runList(options: ListOptions): Promise<void> {
     api.listVariableRequests(project.projectId, status)
   );
 
-  if (options.json) {
-    console.log(JSON.stringify(requests, null, 2));
-    return;
-  }
+  if (options.json) return printJson(requests);
 
   header(
     formatRequestsListHeader({

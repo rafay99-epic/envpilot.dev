@@ -62,7 +62,13 @@ export type Sandbox = AsyncDisposable & {
 };
 
 /** A signed-in CLI with its own config, project folder and backend. */
-export async function sandbox({ tokenLeft = 3600 } = {}): Promise<Sandbox> {
+export async function sandbox({
+  tokenLeft = 3600,
+  versions,
+}: {
+  tokenLeft?: number;
+  versions?: { cli: string; minCli: string };
+} = {}): Promise<Sandbox> {
   const root = mkdtempSync(join(tmpdir(), "envpilot-e2e-"));
   const dir = join(root, "project");
   const configDir = join(root, "config");
@@ -103,6 +109,7 @@ export async function sandbox({ tokenLeft = 3600 } = {}): Promise<Sandbox> {
         300
       );
     }
+    if (req.url === "/api/version" && versions) return send(200, versions);
     if (!req.url?.startsWith("/api/") || !body) return send(404, {});
     const { path, args } = JSON.parse(body) as {
       path: string;

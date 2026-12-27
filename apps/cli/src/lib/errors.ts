@@ -1,6 +1,8 @@
 import chalk from "chalk";
 import { linkProblem } from "./project-config.js";
+import { isJsonOutput, printJson } from "./json-output.js";
 import { captureError, flushSentry } from "./sentry.js";
+import type { ProjectConfigV2 } from "../types/index.js";
 
 /**
  * Custom error class for CLI errors
@@ -33,6 +35,7 @@ export const ErrorCodes = {
   INVALID_INPUT: "INVALID_INPUT",
   INCOMPLETE_SECRETS: "INCOMPLETE_SECRETS",
   NEEDS_INPUT: "NEEDS_INPUT",
+  UPGRADE_REQUIRED: "UPGRADE_REQUIRED",
   UNKNOWN_ERROR: "UNKNOWN_ERROR",
 } as const;
 
@@ -50,7 +53,9 @@ const EXPECTED_ERROR_CODES = new Set([
   ErrorCodes.INVALID_INPUT,
   ErrorCodes.NOT_INITIALIZED,
   ErrorCodes.INVALID_CONFIG,
+  ErrorCodes.PROJECT_NOT_FOUND,
   ErrorCodes.NEEDS_INPUT,
+  ErrorCodes.UPGRADE_REQUIRED,
   "SESSION_EXPIRED",
   "SESSION_REFRESH_OFFLINE",
 ]);
@@ -137,10 +142,8 @@ export function sanitizeConvexError(error: unknown): string {
   );
 }
 
-/**
- * Format an error for display
- */
-export function formatError(error: unknown): string {
+/** What happened, in words a person can read. */
+function errorMessage(error: unknown): string {
   // ConvexError carries its payload on `.data` (the message body is redacted
   // in prod deployments) — check both.
   const data = (error as { data?: unknown })?.data;
@@ -149,22 +152,21 @@ export function formatError(error: unknown): string {
     typeof data === "string" ? data : "",
   ].join(" ");
   if (raw.includes(ACCESS_SUSPENDED_TOKEN)) {
-    return chalk.red(`Error: ${ACCESS_REVOKED_MESSAGE}`);
+    return ACCESS_REVOKED_MESSAGE;
   }
 
-  if (error instanceof CLIError) {
-    let message = chalk.red(`Error: ${error.message}`);
-    if (error.suggestion) {
-      message += `\n${chalk.yellow("Suggestion:")} ${error.suggestion}`;
-    }
-    return message;
-  }
+  if (error instanceof CLIError) return error.message;
+  return error instanceof Error ? sanitizeConvexError(error) : String(error);
+}
 
-  if (error instanceof Error) {
-    return chalk.red(`Error: ${sanitizeConvexError(error)}`);
-  }
-
-  return chalk.red(`Error: ${String(error)}`);
+/**
+ * Format an error for display
+ */
+export function formatError(error: unknown): string {
+  const message = chalk.red(`Error: ${errorMessage(error)}`);
+  return error instanceof CLIError && error.suggestion
+    ? `${message}\n${chalk.yellow("Suggestion:")} ${error.suggestion}`
+    : message;
 }
 
 /**
@@ -180,7 +182,17 @@ export async function handleError(error: unknown): Promise<never> {
   // Set before the flush: a closed stdin can end the process while it waits.
   const exitWith = exitCode(error);
   process.exitCode = exitWith;
-  console.error(formatError(error));
+  if (isJsonOutput()) {
+    printJson({
+      error: {
+        code: errorCode(error) ?? ErrorCodes.UNKNOWN_ERROR,
+        message: errorMessage(error),
+        suggestion: error instanceof CLIError ? error.suggestion : undefined,
+      },
+    });
+  } else {
+    console.error(formatError(error));
+  }
 
   // Offline, DNS and connect timeouts are the user's network, not a bug.
   const code = errorCode(error);
@@ -218,6 +230,19 @@ export function notInitialized(): CLIError {
     "This directory is not initialized with Envpilot.",
     ErrorCodes.NOT_INITIALIZED,
     "Run `envpilot init` to initialize."
+  );
+}
+
+/** `requested` is not linked in this directory. */
+export function unknownProject(
+  config: ProjectConfigV2,
+  requested: string
+): CLIError {
+  const linked = config.projects.map((p) => p.projectName || p.projectId);
+  return new CLIError(
+    `Project not found in this directory: ${requested}`,
+    ErrorCodes.PROJECT_NOT_FOUND,
+    `Linked here: ${linked.join(", ")}.`
   );
 }
 

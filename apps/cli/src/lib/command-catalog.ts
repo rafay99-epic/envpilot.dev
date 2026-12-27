@@ -543,7 +543,8 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description:
       "Show the authenticated user, API target, and current active CLI context.",
     argv: ["whoami"],
-    examples: [["whoami"]],
+    args: "[--json]",
+    examples: [["whoami"], ["whoami", "--json"]],
     websiteSurface:
       "Uses the same website CLI auth identity endpoint exposed to the terminal client.",
     notes: [
@@ -561,7 +562,7 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description:
       "List authenticated accounts and switch or remove them without logging out.",
     argv: ["accounts"],
-    args: "[list|switch <identifier>|remove <identifier>]",
+    args: "[list [--json]|switch <identifier>|remove <identifier>]",
     examples: [
       ["accounts"],
       ["accounts", "switch", "you@example.com"],
@@ -584,7 +585,7 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description:
       "Manage secret files — keystores, SSH keys, certificates, and service-account JSON — that cannot live in a .env.",
     argv: ["files"],
-    args: "[list|status|pull|add <file>|get <path>|rm <path>]",
+    args: "[list [--json]|status [--json]|pull|add <file>|get <path>|rm <path>]",
     examples: [
       ["files", "list"],
       ["files", "status"],
@@ -626,7 +627,7 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description:
       "Inspect or update local CLI configuration such as the active API URL.",
     argv: ["config"],
-    args: "[list|get|set|path|reset] [--yes]",
+    args: "[list [--json]|get|set|path|reset [--yes]]",
     examples: [["config"], ["config", "path"]],
     websiteSurface:
       "Local-only state for the CLI shell, pointing at the same website backend.",

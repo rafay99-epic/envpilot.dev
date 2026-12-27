@@ -35,6 +35,7 @@ import {
 import {
   notAuthenticated,
   notInitialized,
+  unknownProject,
   handleError,
 } from "../lib/errors.js";
 import { pickEnvironment } from "../lib/validators.js";
@@ -83,17 +84,7 @@ export const switchCommand = new Command("switch")
         );
 
         if (!target) {
-          error(`Project not found: ${options.active}`);
-          console.log();
-          console.log("Linked projects:");
-          for (const p of configV2.projects) {
-            const mark =
-              p.projectId === configV2.activeProjectId ? chalk.green(" *") : "";
-            console.log(
-              `  ${p.projectName || p.projectId} (${p.environment})${mark}`
-            );
-          }
-          process.exit(1);
+          throw unknownProject(configV2, options.active);
         }
 
         const updated = setActiveProjectInConfig(configV2, target.projectId);

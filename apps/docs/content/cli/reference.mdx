@@ -400,8 +400,11 @@ envpilot usage --json
 
 Show the authenticated user, API target, and current active CLI context.
 
+**Arguments** — `[--json]`
+
 ```bash
 envpilot whoami
+envpilot whoami --json
 ```
 
 - Validates the current access token against the website.
@@ -411,7 +414,7 @@ envpilot whoami
 
 List authenticated accounts and switch or remove them without logging out.
 
-**Arguments** — `[list|switch <identifier>|remove <identifier>]`
+**Arguments** — `[list [--json]|switch <identifier>|remove <identifier>]`
 
 ```bash
 envpilot accounts
@@ -426,7 +429,7 @@ envpilot accounts remove you@example.com
 
 Manage secret files — keystores, SSH keys, certificates, and service-account JSON — that cannot live in a .env.
 
-**Arguments** — `[list|status|pull|add <file>|get <path>|rm <path>]`
+**Arguments** — `[list [--json]|status [--json]|pull|add <file>|get <path>|rm <path>]`
 
 ```bash
 envpilot files list
@@ -444,7 +447,7 @@ envpilot files add ./upload.jks --path android/app/upload.jks -e production
 
 Inspect or update local CLI configuration such as the active API URL.
 
-**Arguments** — `[list|get|set|path|reset] [--yes]`
+**Arguments** — `[list [--json]|get|set|path|reset [--yes]]`
 
 ```bash
 envpilot config

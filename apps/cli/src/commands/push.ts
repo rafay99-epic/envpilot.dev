@@ -34,6 +34,7 @@ import {
   invalidInput,
   notAuthenticated,
   notInitialized,
+  unknownProject,
   fileNotFound,
   handleError,
   isProtectedEnvironmentError,
@@ -125,13 +126,7 @@ export const pushCommand = new Command("push")
 
         const resolved = resolveProject(configV2, options.project);
         if (!resolved) {
-          error(`Project not found: ${options.project}`);
-          console.log();
-          console.log("Linked projects:");
-          for (const p of configV2.projects) {
-            console.log(`  ${p.projectName || p.projectId} (${p.environment})`);
-          }
-          process.exit(1);
+          throw unknownProject(configV2, options.project);
         }
 
         projectId = resolved.projectId;

@@ -9,6 +9,7 @@ import {
 } from "../lib/config.js";
 import type { Account } from "../types/index.js";
 import { handleError } from "../lib/errors.js";
+import { printJson } from "../lib/json-output.js";
 
 /**
  * Resolve a user-provided identifier against the known accounts, matching on
@@ -36,9 +37,21 @@ function listAvailableEmails(accounts: Account[]): void {
   }
 }
 
-function printAccountsList(): void {
+function printAccountsList(json = false): void {
   const accounts = listAccounts();
   const activeId = getActiveAccountId();
+
+  if (json) {
+    return printJson(
+      accounts.map(({ id, user, activeOrganizationId }) => ({
+        id,
+        email: user.email,
+        name: user.name ?? null,
+        organizationId: activeOrganizationId ?? null,
+        active: id === activeId,
+      }))
+    );
+  }
 
   if (accounts.length === 0) {
     console.log("No accounts. Run `envpilot login`.");
@@ -110,9 +123,10 @@ function removeAccountByIdentifier(identifier: string): void {
 
 export const accountsCommand = new Command("accounts")
   .description("List and manage authenticated accounts")
-  .action(async () => {
+  .option("--json", "Output as JSON")
+  .action(async (options: { json?: boolean }) => {
     try {
-      printAccountsList();
+      printAccountsList(options.json);
     } catch (err) {
       await handleError(err);
     }
@@ -121,9 +135,10 @@ export const accountsCommand = new Command("accounts")
 accountsCommand
   .command("list")
   .description("List all authenticated accounts")
-  .action(async () => {
+  .option("--json", "Output as JSON")
+  .action(async (_options: unknown, command: Command) => {
     try {
-      printAccountsList();
+      printAccountsList(command.optsWithGlobals().json);
     } catch (err) {
       await handleError(err);
     }

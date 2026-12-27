@@ -45,6 +45,7 @@ import {
   ErrorCodes,
   notAuthenticated,
   notInitialized,
+  unknownProject,
   handleError,
 } from "../lib/errors.js";
 import {
@@ -140,13 +141,7 @@ export const pullCommand = new Command("pull")
 
         const project = resolveProject(configV2, options.project);
         if (!project) {
-          error(`Project not found: ${options.project}`);
-          console.log();
-          console.log("Linked projects:");
-          for (const p of configV2.projects) {
-            console.log(`  ${p.projectName || p.projectId} (${p.environment})`);
-          }
-          process.exit(1);
+          throw unknownProject(configV2, options.project);
         }
 
         await pullSingleProject(project, options);

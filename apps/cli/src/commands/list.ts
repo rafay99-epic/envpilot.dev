@@ -1,8 +1,8 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import {
-  error,
   info,
+  severalOrganizations,
   table,
   header,
   withSpinner,
@@ -22,7 +22,9 @@ import {
   notAuthenticated,
   notInitialized,
   handleError,
+  invalidInput,
 } from "../lib/errors.js";
+import { printJson } from "../lib/json-output.js";
 import type { VariablesMeta } from "../types/index.js";
 
 export const listCommand = new Command("list")
@@ -63,32 +65,32 @@ export const listCommand = new Command("list")
           break;
 
         case "linked":
-          listLinked();
+          listLinked(options);
           break;
 
         default:
-          error(`Unknown resource: ${resource}`);
-          console.log();
-          console.log("Available resources:");
-          console.log("  organizations (orgs)  List your organizations");
-          console.log(
-            "  projects              List projects in an organization"
+          throw invalidInput(
+            `Unknown resource: ${resource}. Use one of: organizations, projects, variables, linked.`
           );
-          console.log("  variables (vars)      List variables in a project");
-          console.log(
-            "  linked                List projects linked in this directory"
-          );
-          process.exit(1);
       }
     } catch (err) {
       await handleError(err);
     }
   });
 
-function listLinked(): void {
+function listLinked(options: { json?: boolean }): void {
   const configV2 = readProjectConfigV2();
+  if (!configV2 && linkProblem()) throw notInitialized();
+  if (options.json) {
+    printJson(
+      (configV2?.projects ?? []).map((project) => ({
+        ...project,
+        active: project.projectId === configV2?.activeProjectId,
+      }))
+    );
+    return;
+  }
   if (!configV2) {
-    if (linkProblem()) throw notInitialized();
     info("No projects linked. Run `envpilot init` to get started.");
     return;
   }
@@ -129,13 +131,10 @@ async function listOrganizations(
     }
   );
 
+  if (options.json) return printJson(organizations);
+
   if (organizations.length === 0) {
     info("No organizations found.");
-    return;
-  }
-
-  if (options.json) {
-    console.log(JSON.stringify(organizations, null, 2));
     return;
   }
 
@@ -174,6 +173,7 @@ async function listProjects(
     );
 
     if (organizations.length === 0) {
+      if (options.json) return printJson([]);
       info("No organizations found.");
       return;
     }
@@ -181,12 +181,7 @@ async function listProjects(
     if (organizations.length === 1) {
       organizationId = organizations[0]._id;
     } else {
-      info("Multiple organizations found. Use --organization to specify one.");
-      console.log();
-      for (const org of organizations) {
-        console.log(`  ${org.name} (${org.slug}): --organization ${org._id}`);
-      }
-      return;
+      throw severalOrganizations(organizations);
     }
   }
 
@@ -194,13 +189,10 @@ async function listProjects(
     return api.listProjects(organizationId!);
   });
 
+  if (options.json) return printJson(projects);
+
   if (projects.length === 0) {
     info("No projects found.");
-    return;
-  }
-
-  if (options.json) {
-    console.log(JSON.stringify(projects, null, 2));
     return;
   }
 
@@ -245,8 +237,9 @@ async function listVariables(
   const environment = pickEnvironment(options.env, projectConfig?.environment);
 
   if (!projectId) {
-    error("No project specified. Use --project or run `envpilot init` first.");
-    process.exit(1);
+    throw invalidInput(
+      "No project specified. Use --project or run `envpilot init` first."
+    );
   }
 
   let meta: VariablesMeta | undefined;
@@ -265,19 +258,19 @@ async function listVariables(
       )
     : variables;
 
+  if (options.json) {
+    return printJson(
+      filtered.map((v) => ({
+        ...v,
+        value: options.showValues ? v.value : maskValue(v.value),
+      }))
+    );
+  }
+
   if (filtered.length === 0) {
     info(
       `No variables found${environment ? ` for ${environment}` : ""}${tagFilter ? ` with tag "${options.tag}"` : ""}.`
     );
-    return;
-  }
-
-  if (options.json) {
-    const output = filtered.map((v) => ({
-      ...v,
-      value: options.showValues ? v.value : maskValue(v.value),
-    }));
-    console.log(JSON.stringify(output, null, 2));
     return;
   }
 

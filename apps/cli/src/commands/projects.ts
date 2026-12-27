@@ -70,7 +70,7 @@ export async function pickOrganization(
   if (!ask) {
     throw new CLIError(
       "You are in several organizations. Say which one.",
-      ErrorCodes.INVALID_INPUT,
+      ErrorCodes.NEEDS_INPUT,
       `Add --organization with one of: ${slugs}`
     );
   }

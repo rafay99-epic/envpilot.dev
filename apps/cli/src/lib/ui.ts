@@ -1,4 +1,6 @@
 import chalk from "chalk";
+import { CLIError, ErrorCodes } from "./errors.js";
+import { isJsonOutput } from "./json-output.js";
 import ora, { type Ora } from "ora";
 import { formatRoleLabel, normalizeOrgRole } from "./roles.js";
 
@@ -36,32 +38,36 @@ export async function withSpinner<T>(
   }
 }
 
+function say(mark: string, message: string): void {
+  (isJsonOutput() ? console.error : console.log)(mark, message);
+}
+
 /**
  * Print a success message
  */
 export function success(message: string): void {
-  console.log(chalk.green("✓"), message);
+  say(chalk.green("✓"), message);
 }
 
 /**
  * Print an info message
  */
 export function info(message: string): void {
-  console.log(chalk.blue("ℹ"), message);
+  say(chalk.blue("ℹ"), message);
 }
 
 /**
  * Print a warning message
  */
 export function warning(message: string): void {
-  console.log(chalk.yellow("⚠"), message);
+  say(chalk.yellow("⚠"), message);
 }
 
 /**
  * Print an error message
  */
 export function error(message: string): void {
-  console.log(chalk.red("✗"), message);
+  say(chalk.red("✗"), message);
 }
 
 /**
@@ -243,6 +249,16 @@ export function projectRoleNotice(role: string | null | undefined): void {
       )
     );
   }
+}
+
+export function severalOrganizations(
+  organizations: readonly { _id: string; slug?: string }[]
+): CLIError {
+  return new CLIError(
+    "You are in several organizations. Say which one.",
+    ErrorCodes.NEEDS_INPUT,
+    passOneOf("-o", organizations)
+  );
 }
 
 /** What to pass in place of a picker over `items`. */

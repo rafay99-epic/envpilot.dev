@@ -20,6 +20,7 @@ import {
 } from "../lib/project-config.js";
 import { handleError, notInitialized } from "../lib/errors.js";
 import { ask } from "../lib/prompt.js";
+import { printJson } from "../lib/json-output.js";
 import type { ProjectEntry } from "../types/index.js";
 
 const FILE_PROTECTION_VALUES = ["auto", "always", "never"] as const;
@@ -46,45 +47,48 @@ export const configCommand = new Command("config")
   .argument("[key]", "Config key (for get/set)")
   .argument("[value]", "Config value (for set)")
   .option("-y, --yes", "Reset without asking")
-  .action(async (action, key, value, options: { yes?: boolean }) => {
-    try {
-      switch (action) {
-        case "get":
-          await handleGet(key);
-          break;
+  .option("--json", "Output as JSON (for list)")
+  .action(
+    async (action, key, value, options: { yes?: boolean; json?: boolean }) => {
+      try {
+        switch (action) {
+          case "get":
+            await handleGet(key);
+            break;
 
-        case "set":
-          await handleSet(key, value);
-          break;
+          case "set":
+            await handleSet(key, value);
+            break;
 
-        case "list":
-        case undefined:
-          await handleList();
-          break;
+          case "list":
+          case undefined:
+            await handleList(options.json ?? false);
+            break;
 
-        case "path":
-          await handlePath();
-          break;
+          case "path":
+            await handlePath();
+            break;
 
-        case "reset":
-          await handleReset(options.yes ?? false);
-          break;
+          case "reset":
+            await handleReset(options.yes ?? false);
+            break;
 
-        default:
-          error(`Unknown action: ${action}`);
-          console.log();
-          console.log("Available actions:");
-          console.log("  list          Show all configuration");
-          console.log("  get <key>     Get a specific config value");
-          console.log("  set <key> <value>  Set a config value");
-          console.log("  path          Show config file locations");
-          console.log("  reset         Reset all configuration");
-          process.exit(1);
+          default:
+            error(`Unknown action: ${action}`);
+            console.log();
+            console.log("Available actions:");
+            console.log("  list          Show all configuration");
+            console.log("  get <key>     Get a specific config value");
+            console.log("  set <key> <value>  Set a config value");
+            console.log("  path          Show config file locations");
+            console.log("  reset         Reset all configuration");
+            process.exit(1);
+        }
+      } catch (err) {
+        await handleError(err);
       }
-    } catch (err) {
-      await handleError(err);
     }
-  });
+  );
 
 async function handleGet(key: string | undefined) {
   if (!key) {
@@ -224,9 +228,21 @@ function printSettableKeys(): void {
   );
 }
 
-async function handleList() {
+async function handleList(json: boolean) {
   const config = getConfig();
   const projectConfig = readProjectConfig();
+
+  if (json) {
+    return printJson({
+      apiUrl: config.apiUrl,
+      authenticated: isAuthenticated(),
+      email: config.user?.email ?? null,
+      organizationId: config.activeOrganizationId ?? null,
+      projectId: config.activeProjectId ?? null,
+      linkedProject: projectConfig,
+      linkProblem: linkProblem(),
+    });
+  }
 
   header("Global Configuration");
   console.log();

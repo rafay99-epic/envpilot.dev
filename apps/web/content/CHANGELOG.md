@@ -15,6 +15,22 @@
 
 <!-- entry -->
 ---
+title: JSON output your scripts can rely on
+version: v1.27.0
+date: 2026-12-27
+types: [feature, fix]
+---
+
+CLI 1.27.0.
+
+- `--json` now works on `whoami`, `accounts`, `config list`, `list linked`, `files list` and `files status`, next to the commands that already had it.
+- With `--json`, stdout holds JSON and nothing else. Nothing found is `[]`, and an error is JSON too, with a code you can check.
+- Before, an empty list or a missing `--organization` printed plain text and reported success.
+
+Details: [JSON output](https://docs.envpilot.dev/cli/ci#json-output).
+
+<!-- entry -->
+---
 title: A mistyped environment can no longer break your folder
 version: v1.26.1
 date: 2026-12-27

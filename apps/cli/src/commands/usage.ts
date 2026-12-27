@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import {
-  error,
+  severalOrganizations,
   info,
   header,
   keyValue,
@@ -12,7 +12,8 @@ import {
 import { createAPIClient } from "../lib/api.js";
 import { isAuthenticated, getActiveOrganizationId } from "../lib/config.js";
 import { readProjectConfig } from "../lib/project-config.js";
-import { notAuthenticated, handleError } from "../lib/errors.js";
+import { notAuthenticated, handleError, invalidInput } from "../lib/errors.js";
+import { printJson } from "../lib/json-output.js";
 
 /**
  * Format a usage ratio with color coding
@@ -63,23 +64,13 @@ export const usageCommand = new Command("usage")
         );
 
         if (orgs.length === 0) {
-          error("No organizations found.");
-          process.exit(1);
+          throw invalidInput("You are not in an organization yet.");
         }
 
         if (orgs.length === 1) {
           organizationId = orgs[0]._id;
         } else {
-          error(
-            "Multiple organizations found. Use --organization to specify one."
-          );
-          console.log();
-          for (const org of orgs) {
-            console.log(
-              `  ${org.name} (${org.slug}): --organization ${org._id}`
-            );
-          }
-          process.exit(1);
+          throw severalOrganizations(orgs);
         }
       }
 
@@ -87,10 +78,7 @@ export const usageCommand = new Command("usage")
         api.getUsage(organizationId!)
       );
 
-      if (options.json) {
-        console.log(JSON.stringify(usage, null, 2));
-        return;
-      }
+      if (options.json) return printJson(usage);
 
       // Plan header
       const tierLabel =

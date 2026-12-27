@@ -16,6 +16,7 @@ import {
 import {
   notAuthenticated,
   notInitialized,
+  unknownProject,
   handleError,
 } from "../lib/errors.js";
 
@@ -47,15 +48,7 @@ export const unlinkCommand = new Command("unlink")
       if (projectArg) {
         targetProject = resolveProject(config, projectArg);
         if (!targetProject) {
-          error(`Project not found: ${projectArg}`);
-          console.log();
-          console.log("Linked projects:");
-          for (const p of config.projects) {
-            console.log(
-              `  ${p.projectName || p.projectId} (${p.organizationName || p.organizationId})`
-            );
-          }
-          process.exit(1);
+          throw unknownProject(config, projectArg);
         }
       } else if (config.projects.length > 1) {
         // Interactive picker

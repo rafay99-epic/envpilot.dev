@@ -8,6 +8,7 @@ import { readProjectConfigV2, resolveProject } from "../lib/project-config.js";
 import {
   notAuthenticated,
   notInitialized,
+  unknownProject,
   handleError,
 } from "../lib/errors.js";
 import {
@@ -254,13 +255,7 @@ function resolveDefaultEntry(projectOption?: string): ProjectEntry | null {
   const project = resolveProject(configV2, projectOption);
   if (!project) {
     if (projectOption) {
-      error(`Project not found: ${projectOption}`);
-      console.log();
-      console.log("Linked projects:");
-      for (const p of configV2.projects) {
-        console.log(`  ${p.projectName || p.projectId} (${p.environment})`);
-      }
-      process.exit(1);
+      throw unknownProject(configV2, projectOption);
     }
     return null;
   }

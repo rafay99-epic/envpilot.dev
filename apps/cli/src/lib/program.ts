@@ -2,6 +2,8 @@ import { Command } from "commander";
 import { hookCommand } from "../commands/hook.js";
 import { CLI_VERSION } from "./cli-version.js";
 import { getCommandCatalog } from "./command-catalog.js";
+import { CLIError, ErrorCodes } from "./errors.js";
+import { enableJsonOutput, isJsonOutput, printJson } from "./json-output.js";
 import { enforceVersion } from "./version-check.js";
 import { setCommandContext } from "./sentry.js";
 
@@ -34,11 +36,37 @@ export function createProgram(): Command {
   // naturally exempt (users can always check their version / read help).
   program.hook("preAction", async (_command, actionCommand) => {
     setCommandContext(actionCommand.name());
+    if (actionCommand.optsWithGlobals().json) enableJsonOutput();
     // Git is waiting on this one, and it must never fail a checkout.
     if (actionCommand.parent === hookCommand) return;
     const blocked = await enforceVersion();
+    if (blocked && isJsonOutput()) {
+      throw new CLIError(
+        "This CLI version is no longer supported.",
+        ErrorCodes.UPGRADE_REQUIRED,
+        "The command that updates it is on stderr."
+      );
+    }
     if (blocked) process.exit(1);
   });
 
+  reportUsageErrors(program);
   return program;
+}
+
+/** A mistyped flag is refused before any command runs, `--json` or not. */
+function reportUsageErrors(command: Command): void {
+  command.configureOutput({
+    outputError: (message, write) => {
+      const [name, ...rest] = process.argv.slice(2);
+      if (name === "run" || !rest.includes("--json")) return write(message);
+      printJson({
+        error: {
+          code: ErrorCodes.INVALID_INPUT,
+          message: message.replace(/^error: /, "").trim(),
+        },
+      });
+    },
+  });
+  command.commands.forEach(reportUsageErrors);
 }

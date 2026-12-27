@@ -29,7 +29,23 @@ envpilot files pull -e production --force
 envpilot run --env production --quiet --no-cache -- ./deploy.sh
 ```
 
-Add `--json` where it is offered (`list`, `usage`, `requests`) and parse that instead of scraping human output, which is free to change.
+## JSON output
+
+Add `--json` and parse that instead of the text for people, which is free to change. It works on `whoami`, `accounts`, `config list`, `list`, `usage`, `requests`, `files list`, `files status`, `doctor` and `projects create`.
+
+- stdout holds one JSON value and nothing else. Progress goes to stderr.
+- Nothing found is `[]`, with exit code 0.
+- A failure is an object with a stable `code`, plus a non-zero [exit code](#exit-codes):
+
+```json
+{
+  "error": {
+    "code": "NEEDS_INPUT",
+    "message": "You are in several organizations. Say which one.",
+    "suggestion": "Pass -o with one of: acme, beta."
+  }
+}
+```
 
 ## Keeping secrets out of argv
 
@@ -93,4 +109,3 @@ If the CLI seems to be acting on the wrong project, it is almost always the acti
 
 - No headless login. A device flow needs a browser.
 - The version check fails **open** on network errors, so an outage never blocks your commands; it also means a stale CLI can go unflagged offline.
-- Machine-readable output exists for some commands, not all; where `--json` is absent, treat output as human-facing and subject to change.

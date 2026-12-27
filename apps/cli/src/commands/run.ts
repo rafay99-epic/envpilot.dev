@@ -12,6 +12,7 @@ import {
 import {
   notAuthenticated,
   notInitialized,
+  unknownProject,
   invalidInput,
   incompleteSecrets,
   handleError,
@@ -28,7 +29,6 @@ import {
 import { startHeal } from "../lib/secrets/heal.js";
 import { mountSecrets } from "../lib/secrets/mount.js";
 import type { SecretsPipe } from "../lib/secrets/pipe.js";
-import type { ProjectConfigV2 } from "../types/index.js";
 
 // 0 = fingerprint-check every run (one cheap metadata query, no vault calls)
 // so a variable changed in the dashboard is picked up on the very next run.
@@ -252,15 +252,6 @@ function parsePositiveInt(raw: string | undefined): number | undefined {
   if (raw === undefined) return undefined;
   const parsed = Number.parseInt(raw, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
-}
-
-function unknownProject(config: ProjectConfigV2, requested: string): Error {
-  const linked = config.projects
-    .map((p) => `  ${p.projectName || p.projectId} (${p.environment})`)
-    .join("\n");
-  return invalidInput(
-    `Project not found in this directory: ${requested}\n\nLinked projects:\n${linked}`
-  );
 }
 
 // ── Environment composition ─────────────────────────────────────────────────

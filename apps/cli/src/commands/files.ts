@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { ask } from "../lib/prompt.js";
+import { printJson } from "../lib/json-output.js";
 import { pickEnvironment } from "../lib/validators.js";
 import { basename, isAbsolute } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -80,6 +81,11 @@ function requireProject(projectOption?: string): {
   };
 }
 
+/** The salt only exists to compare digests, so it stays out of the output. */
+function fileJson({ digestSalt: _, ...file }: SecretFileRow) {
+  return file;
+}
+
 function printFileRow(file: SecretFileRow, status?: string): void {
   const marker =
     status === "in-sync"
@@ -109,6 +115,7 @@ const listCommand = new Command("list")
   .description("List secret files (metadata only — nothing is decrypted)")
   .option("-e, --env <environment>", "Filter by environment")
   .option("--project <name-or-id>", "Use a specific linked project")
+  .option("--json", "Output as JSON")
   .action(async (options) => {
     try {
       if (!isAuthenticated()) throw notAuthenticated();
@@ -119,6 +126,8 @@ const listCommand = new Command("list")
       const files = await withSpinner("Loading secret files...", () =>
         createAPIClient().listSecretFiles(projectId, env)
       );
+
+      if (options.json) return printJson(files.map(fileJson));
 
       if (files.length === 0) {
         info(`No secret files in ${projectName}.`);
@@ -141,6 +150,7 @@ const statusCommand = new Command("status")
   .description("Compare local copies against the server (no decryption)")
   .option("-e, --env <environment>", "Filter by environment")
   .option("--project <name-or-id>", "Use a specific linked project")
+  .option("--json", "Output as JSON")
   .action(async (options) => {
     try {
       if (!isAuthenticated()) throw notAuthenticated();
@@ -153,29 +163,37 @@ const statusCommand = new Command("status")
         createAPIClient().listSecretFiles(projectId, env)
       );
 
+      const root = process.cwd();
+      const fileStatuses = await Promise.all(
+        files.map(async (file) => {
+          const status = await statusOf(file, root);
+          // Hash the LOCAL copy and compare: no network, no decrypt, no audit.
+          // A byte-identical file left world-readable is still wrong.
+          const wrongMode =
+            status === "in-sync" && !modeMatches(root, file.path, file.mode);
+          return { file, status: wrongMode ? "wrong-mode" : status };
+        })
+      );
+
+      if (options.json) {
+        return printJson(
+          fileStatuses.map(({ file, status }) => ({
+            ...fileJson(file),
+            status,
+          }))
+        );
+      }
+
       if (files.length === 0) {
         info(`No secret files in ${projectName} (${env}).`);
         return;
       }
 
       blank();
-      const root = process.cwd();
-      const fileStatuses = await Promise.all(
-        files.map(async (file) => ({
-          file,
-          status: await statusOf(file, root),
-        }))
-      );
-      let drifted = 0;
-      for (const { file, status } of fileStatuses) {
-        // Hash the LOCAL copy and compare — no network, no decrypt, no audit.
-        // Content and permissions drift independently: a byte-identical file
-        // left world-readable is still wrong for a keystore.
-        const wrongMode =
-          status === "in-sync" && !modeMatches(root, file.path, file.mode);
-        if (status !== "in-sync" || wrongMode) drifted += 1;
-        printFileRow(file, wrongMode ? "wrong-mode" : status);
-      }
+      for (const { file, status } of fileStatuses) printFileRow(file, status);
+      const drifted = fileStatuses.filter(
+        ({ status }) => status !== "in-sync"
+      ).length;
       blank();
       if (drifted === 0) {
         success("All secret files are in sync.");
