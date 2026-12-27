@@ -103,6 +103,27 @@ it("reads the project of the organization it was given, not a linked namesake", 
   expect(asked).toEqual(["prj_beta_web", "prj_web", "prj_api"]);
 });
 
+it("never answers with a project of another organization than the one named", async () => {
+  for (const linked of [false, true]) {
+    await using cli = await sandbox({ active });
+    if (linked) cli.link();
+    let reads = 0;
+    cli.answers["features/variables/values:pullValues"] = () => {
+      reads++;
+      return { variables: [], meta: {} };
+    };
+
+    const { code, stderr } = await cli.run(["list", "variables", "-o", "beta"]);
+    expect({ code, reads }).toEqual({ code: 1, reads: 0 });
+    expect(stderr).toContain("is not in beta. Name one that is with --project");
+
+    expect(await cli.run(["list", "variables", "-o", "acme"])).toMatchObject({
+      code: 0,
+    });
+    expect(reads).toBe(1);
+  }
+});
+
 it("lists no projects for someone without an organization", async () => {
   await using cli = await sandbox();
   cli.answers["features/organizations/queries:listForUser"] = () => [];

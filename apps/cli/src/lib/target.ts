@@ -52,10 +52,23 @@ export async function pickProjectId(
     refuseDamagedLink();
     const known = config && resolveProject(config)?.projectId;
     const projectId = known ?? getActiveProjectId();
-    if (projectId) return projectId;
-    throw invalidInput(
-      "No project specified. Use --project or run `envpilot init` first."
-    );
+    if (!projectId) {
+      throw invalidInput(
+        "No project specified. Use --project or run `envpilot init` first."
+      );
+    }
+    if (organization) {
+      const [wanted, project] = await Promise.all([
+        pickOrganizationId(api, organization),
+        api.getProject(projectId),
+      ]);
+      if (project.organizationId !== wanted) {
+        throw invalidInput(
+          `Your current project, ${project.name}, is not in ${organization}. Name one that is with --project.`
+        );
+      }
+    }
+    return projectId;
   }
 
   const named = organization

@@ -421,6 +421,7 @@ jobs:
         with:
           name: cli-binaries
           path: apps/cli/binaries/release
+          overwrite: true
           if-no-files-found: error
           retention-days: 1
 

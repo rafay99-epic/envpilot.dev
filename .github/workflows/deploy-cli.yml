@@ -199,12 +199,17 @@ jobs:
         with:
           ref: cli-v${{ needs.publish.outputs.version }}
 
-      - name: Check whether the release exists
+      # An interrupted upload leaves a draft, or fewer than the five files and
+      # their checksums. The release job then makes it again.
+      - name: Check whether the release is complete
         id: guard
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "cli-v$VERSION" >/dev/null 2>&1; then
+          COMPLETE=$(gh release view "cli-v$VERSION" --json isDraft,assets \
+            --jq '(.isDraft | not) and ([.assets[] | select(.state == "uploaded")] | length >= 6)' \
+            2> /dev/null || true)
+          if [ "$COMPLETE" = true ]; then
             echo "cli-v$VERSION is already released."
             echo "needed=false" >> "$GITHUB_OUTPUT"
           else
@@ -244,6 +249,7 @@ jobs:
         with:
           name: cli-binaries
           path: apps/cli/binaries/release
+          overwrite: true
           if-no-files-found: error
           retention-days: 7
 
@@ -271,6 +277,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.publish.outputs.version }}
         run: |
+          if gh release view "cli-v$VERSION" > /dev/null 2>&1; then
+            gh release delete "cli-v$VERSION" --yes
+          fi
           gh release create "cli-v$VERSION" release/* \
             --verify-tag \
             --title "Envpilot CLI $VERSION" \

@@ -140,6 +140,15 @@ it("names what differs from Envpilot and never shows a value", async () => {
   expect(screen.frame()).not.toContain("s3cret");
 });
 
+it("does not warn about removing keys when Envpilot has none", async () => {
+  link();
+  remote({});
+  writeFileSync(join(dir, ".env.local"), "MINE=1\n");
+  screen = open();
+  await screen.shows("Only here: MINE");
+  expect(screen.frame()).not.toContain("removes");
+});
+
 it("says when the file is up to date, or not there yet", async () => {
   link();
   remote({ A: "1", B: "2" });

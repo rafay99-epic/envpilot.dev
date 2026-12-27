@@ -128,8 +128,11 @@ export function describeEnvFile(check: EnvCheck): StatusLine[] {
     });
   }
   if (onlyHere.length > 0) {
+    // `pull` leaves the file alone when Envpilot has nothing.
+    const removes = onlyHere.length === 1 ? "it" : "them";
+    const warning = total > 0 ? ` (getting the latest removes ${removes})` : "";
     lines.push({
-      text: `Only here: ${named(onlyHere)} (getting the latest removes ${onlyHere.length === 1 ? "it" : "them"})`,
+      text: `Only here: ${named(onlyHere)}${warning}`,
       tone: "attention",
     });
   }
