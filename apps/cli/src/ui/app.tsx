@@ -1,269 +1,211 @@
-import React, {
-  startTransition,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
-import { Box, Text, useApp, useInput } from "ink";
+import { basename } from "node:path";
+import { useEffect, useState } from "react";
+import { Box, Text, useApp, useInput, useStdout } from "ink";
+import { formatArgv } from "../lib/command-catalog.js";
+import { getUser } from "../lib/config.js";
 import {
-  formatArgv,
-  getTopLevelCommandCatalog,
-  type CLICommandDefinition,
-} from "../lib/command-catalog.js";
-import { isAuthenticated, getUser, getApiUrl } from "../lib/config.js";
+  allChoices,
+  checkEnvFile,
+  describeEnvFile,
+  homeChoices,
+  readFolder,
+  type Choice,
+  type EnvCheck,
+  type Folder,
+  type StatusLine,
+} from "./home.js";
 
-// Pre-compute a single searchable string per command so matchesQuery
-// avoids repeated array allocation, join, and toLowerCase on every keystroke.
-const searchIndex = new WeakMap<CLICommandDefinition, string>();
+const TONE_COLOR: Record<StatusLine["tone"], string | undefined> = {
+  good: "green",
+  attention: "yellow",
+  quiet: undefined,
+};
 
-function getSearchableText(command: CLICommandDefinition): string {
-  let text = searchIndex.get(command);
-  if (text === undefined) {
-    const parts: string[] = [
-      command.title,
-      command.description,
-      formatArgv(command.argv),
-      command.args ?? "",
-      command.category,
-    ];
-    if (command.aliases) {
-      for (const alias of command.aliases) parts.push(formatArgv(alias));
-    }
-    for (const example of command.examples) parts.push(formatArgv(example));
-    for (const note of command.notes) parts.push(note);
-    for (const kw of command.keywords) parts.push(kw);
+/** Everything but the list. Ink leaves lines behind once it fills the window. */
+const OTHER_ROWS = 12;
 
-    text = parts.filter(Boolean).join(" ").toLowerCase();
-    searchIndex.set(command, text);
-  }
-  return text;
-}
-
-function matchesQuery(command: CLICommandDefinition, query: string): boolean {
-  if (!query.trim()) {
-    return true;
-  }
-  return getSearchableText(command).includes(query.trim().toLowerCase());
-}
-
-// Computed once at module load — the catalog never changes at runtime.
-const TOP_LEVEL_CATALOG = getTopLevelCommandCatalog();
-
-function useCommandSearch() {
-  const [query, setQuery] = useState("");
-  const deferredQuery = useDeferredValue(query);
-  const commands = useMemo(
-    () =>
-      TOP_LEVEL_CATALOG.filter((command) =>
-        matchesQuery(command, deferredQuery)
-      ),
-    [deferredQuery]
-  );
-
-  return {
-    query,
-    commands,
-    updateQuery(nextValue: string) {
-      startTransition(() => {
-        setQuery(nextValue);
-      });
-    },
-  };
-}
-
-function Section({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
+function Row({ label, children }: React.PropsWithChildren<{ label: string }>) {
   return (
-    <Box flexDirection="column" marginBottom={1}>
-      <Text color="greenBright">{title}</Text>
-      {children}
+    <Box>
+      <Box width={17} flexShrink={0}>
+        <Text>{label}</Text>
+      </Box>
+      <Box flexDirection="column">{children}</Box>
     </Box>
   );
 }
 
-export interface CLIAppProps {
-  /** Called when the user selects a command to run. */
-  onSelectCommand?: (argv: string[]) => void;
+function FolderStatus({ folder, check }: { folder: Folder; check: EnvCheck }) {
+  if (folder.kind === "signed-out") {
+    return <Text>You are not signed in.</Text>;
+  }
+  if (folder.kind === "unlinked") {
+    return (
+      <>
+        <Text>
+          {folder.problem
+            ? "This folder's connection to its project is damaged."
+            : "This folder is not connected to a project yet."}
+        </Text>
+        {folder.problem && <Text color="yellow">{folder.problem}</Text>}
+      </>
+    );
+  }
+  const { project, envPath } = folder;
+  return (
+    <>
+      <Row label="Project">
+        <Text>
+          {project.projectName || project.projectId}
+          {project.organizationName && ` (${project.organizationName})`}
+        </Text>
+      </Row>
+      <Row label="Environment">
+        <Text>{project.environment}</Text>
+      </Row>
+      <Row label={basename(envPath)}>
+        {describeEnvFile(check).map(({ text, tone }) => (
+          <Text key={text} color={TONE_COLOR[tone]}>
+            {text}
+          </Text>
+        ))}
+      </Row>
+    </>
+  );
 }
 
-export function CLIApp({ onSelectCommand }: CLIAppProps) {
+function Menu({ choices, selected }: { choices: Choice[]; selected: number }) {
+  const { stdout } = useStdout();
+  const height = Math.max(3, (stdout.rows ?? 24) - OTHER_ROWS);
+  const first = Math.max(
+    0,
+    Math.min(selected - Math.floor(height / 2), choices.length - height)
+  );
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      {choices.slice(first, first + height).map(({ label, argv }, row) => {
+        const active = first + row === selected;
+        return (
+          <Text
+            key={label}
+            wrap="truncate"
+            bold={active}
+            color={active ? "green" : undefined}
+          >
+            {`${active ? "›" : " "} ${label.padEnd(34)}`}
+            <Text dimColor bold={false}>
+              {argv.length > 0 ? formatArgv(argv) : ""}
+            </Text>
+          </Text>
+        );
+      })}
+    </Box>
+  );
+}
+
+const ALL_COMMANDS: Choice = { label: "All commands", argv: [] };
+
+export function CLIApp({ onSelect }: { onSelect: (argv: string[]) => void }) {
   const { exit } = useApp();
-  const { query, commands, updateQuery } = useCommandSearch();
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [isRunning, setIsRunning] = useState(false);
+  const [folder, setFolder] = useState(readFolder);
+  const [check, setCheck] = useState<EnvCheck>({ kind: "checking" });
+  const [query, setQuery] = useState<string | null>(null);
+  const [selectedLabel, setSelectedLabel] = useState<string>();
 
   useEffect(() => {
-    if (selectedIndex >= commands.length) {
-      setSelectedIndex(Math.max(commands.length - 1, 0));
-    }
-  }, [commands.length, selectedIndex]);
+    if (folder.kind !== "linked") return;
+    let open = true;
+    void checkEnvFile(folder.project, folder.envPath).then((result) => {
+      if (!open) return;
+      setCheck(result);
+      // An ended session signs this account out.
+      const now = readFolder();
+      if (now.kind === "signed-out") setFolder(now);
+    });
+    return () => {
+      open = false;
+    };
+  }, [folder]);
 
-  const selectedCommand = commands[selectedIndex] ?? TOP_LEVEL_CATALOG[0];
-  const user = getUser();
+  const searching = query !== null;
+  const choices = searching
+    ? allChoices(query)
+    : [...homeChoices(folder, check), ALL_COMMANDS];
+  // By name, because `Send my changes` joins the list once the check is done.
+  const selected = Math.max(
+    0,
+    choices.findIndex(({ label }) => label === selectedLabel)
+  );
+  const choice = choices[selected];
 
   useInput((input, key) => {
-    if (isRunning) {
+    if (key.upArrow || key.downArrow) {
+      const step = key.upArrow ? -1 : 1;
+      const next = (selected + step + choices.length) % choices.length;
+      return setSelectedLabel(choices[next]?.label);
+    }
+    if (key.return) {
+      if (!choice) return;
+      if (choice === ALL_COMMANDS) {
+        setSelectedLabel(undefined);
+        return setQuery("");
+      }
+      onSelect(choice.argv);
+      return exit();
+    }
+    if (!searching) {
+      if (key.escape || input.toLowerCase() === "q") exit();
       return;
     }
-
     if (key.escape) {
-      exit();
-      return;
+      setSelectedLabel(ALL_COMMANDS.label);
+      return setQuery(null);
     }
-
-    if (key.return && selectedCommand) {
-      // Guard against double-press before Ink unmounts.
-      setIsRunning(true);
-
-      // Signal the selected command to the parent loop, then unmount Ink
-      // so the child process gets a clean terminal.
-      onSelectCommand?.(selectedCommand.argv);
-      exit();
-      return;
-    }
-
-    if (key.upArrow) {
-      setSelectedIndex((current) =>
-        current === 0 ? commands.length - 1 : current - 1
-      );
-      return;
-    }
-
-    if (key.downArrow) {
-      setSelectedIndex((current) =>
-        current >= commands.length - 1 ? 0 : current + 1
-      );
-      return;
-    }
-
     if (key.backspace || key.delete) {
-      updateQuery(query.slice(0, -1));
-      return;
+      return setQuery((typed) => typed && typed.slice(0, -1));
     }
-
-    if (key.ctrl && input === "u") {
-      updateQuery("");
-      return;
-    }
-
     if (!key.ctrl && !key.meta && input) {
-      updateQuery(query + input);
+      setQuery((typed) => (typed !== null ? typed + input : typed));
     }
   });
 
+  const email = getUser()?.email;
   return (
-    <Box flexDirection="column" padding={1}>
-      <Box
-        borderStyle="round"
-        borderColor="green"
-        paddingX={1}
-        paddingY={1}
-        flexDirection="column"
-      >
-        <Text color="greenBright">Envpilot CLI</Text>
-        <Text color="gray">
-          Website-aligned terminal UI for auth, projects, variables, and usage.
+    <Box flexDirection="column" paddingX={2} paddingY={1}>
+      <Text>
+        <Text bold color="green">
+          Envpilot
         </Text>
-        <Box marginTop={1} flexDirection="column">
+        {folder.kind !== "signed-out" && email ? `  ${email}` : ""}
+      </Text>
+
+      <Box flexDirection="column" marginTop={1}>
+        {searching ? (
           <Text>
-            <Text color="gray">API </Text>
-            <Text color="cyan">{getApiUrl()}</Text>
+            Find a command: {query}
+            <Text inverse> </Text>
           </Text>
-          <Text>
-            <Text color="gray">Auth </Text>
-            <Text color={isAuthenticated() ? "green" : "yellow"}>
-              {isAuthenticated()
-                ? `Signed in${user?.email ? ` as ${user.email}` : ""}`
-                : "Not signed in"}
-            </Text>
-          </Text>
-        </Box>
+        ) : (
+          <FolderStatus folder={folder} check={check} />
+        )}
       </Box>
 
-      <Box marginTop={1}>
-        <Text color="gray">Search </Text>
-        <Text color="white">{query || "type to filter commands"}</Text>
-      </Box>
+      <Menu choices={choices} selected={selected} />
 
-      <Box marginTop={1}>
-        <Box
-          width="45%"
-          borderStyle="round"
-          borderColor="gray"
-          flexDirection="column"
-          paddingX={1}
-          paddingY={1}
-          marginRight={1}
-        >
-          <Text color="greenBright">Commands</Text>
-          <Text color="gray">↑/↓ move, Enter run, Esc exit, Ctrl+U clear</Text>
-          <Box flexDirection="column" marginTop={1}>
-            {commands.length === 0 ? (
-              <Text color="yellow">No commands match the current search.</Text>
-            ) : (
-              commands.map((command, index) => {
-                const active = index === selectedIndex;
-                return (
-                  <Box key={command.id}>
-                    <Text color={active ? "black" : "gray"}>
-                      {active ? "› " : "  "}
-                    </Text>
-                    <Text
-                      backgroundColor={active ? "green" : undefined}
-                      color={active ? "black" : "white"}
-                    >
-                      {formatArgv(command.argv)}
-                    </Text>
-                  </Box>
-                );
-              })
-            )}
-          </Box>
+      {searching && (
+        <Box marginTop={1}>
+          <Text wrap="truncate">
+            {choice ? choice.description : "No command matches."}
+          </Text>
         </Box>
+      )}
 
-        <Box
-          width="55%"
-          borderStyle="round"
-          borderColor="gray"
-          flexDirection="column"
-          paddingX={1}
-          paddingY={1}
-        >
-          <Text color="greenBright">{selectedCommand.title}</Text>
-          <Text color="gray">{selectedCommand.category}</Text>
-          <Box marginTop={1} flexDirection="column">
-            <Text>{selectedCommand.description}</Text>
-            {selectedCommand.args ? (
-              <Text color="gray">{selectedCommand.args}</Text>
-            ) : null}
-          </Box>
-
-          <Section title="Website alignment">
-            <Text>{selectedCommand.websiteSurface}</Text>
-          </Section>
-
-          <Section title="Examples">
-            {selectedCommand.examples.map((example) => (
-              <Text key={formatArgv(example)} color="cyan">
-                {formatArgv(example)}
-              </Text>
-            ))}
-          </Section>
-
-          <Section title="Notes">
-            {selectedCommand.notes.map((note) => (
-              <Text key={note} color="gray">
-                • {note}
-              </Text>
-            ))}
-          </Section>
-        </Box>
+      <Box marginTop={1}>
+        <Text dimColor>
+          {searching
+            ? "Type to search   ↑↓ Move   Enter Run   Esc Back"
+            : "↑↓ Move   Enter Choose   Q Quit"}
+        </Text>
       </Box>
     </Box>
   );

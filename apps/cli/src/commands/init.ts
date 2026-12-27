@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask, canPrompt } from "../lib/prompt.js";
+import { pickEnvironment } from "../lib/validators.js";
 import {
   success,
   error,
@@ -8,6 +9,7 @@ import {
   warning,
   withSpinner,
   projectChoices,
+  passOneOf,
 } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
 import {
@@ -39,7 +41,12 @@ import {
   worktreeHookState,
   WORKTREE_HOOK_LINE,
 } from "../lib/commit-guard.js";
-import { notAuthenticated, handleError } from "../lib/errors.js";
+import {
+  notAuthenticated,
+  handleError,
+  organizationNotFound,
+  projectNotFound,
+} from "../lib/errors.js";
 import type {
   Organization,
   Project,
@@ -48,10 +55,6 @@ import type {
 } from "../types/index.js";
 import type { OrgRole } from "../lib/roles.js";
 
-/**
- * Resolve an organization's unified role, preferring the additive unifiedRole
- * field the server now returns and falling back to the legacy role string.
- */
 export function orgUnifiedRole(org: Organization): OrgRole {
   const unified = (org as Organization & { unifiedRole?: string | null })
     .unifiedRole;
@@ -76,7 +79,6 @@ export const initCommand = new Command("init")
 
       const existingConfig = readProjectConfigV2();
 
-      // --add: add another project to existing config
       if (options.add) {
         if (!existingConfig) {
           error("No existing config. Run `envpilot init` first.");
@@ -86,10 +88,9 @@ export const initCommand = new Command("init")
         return;
       }
 
-      // Existing config without --add or --force
       if (hasProjectConfig() && !options.force) {
         warning("This directory is already initialized with Envpilot.");
-        const { proceed } = await inquirer.prompt([
+        const { proceed } = await ask("Pass --force to replace the link.")([
           {
             type: "confirm",
             name: "proceed",
@@ -104,7 +105,6 @@ export const initCommand = new Command("init")
         }
       }
 
-      // Fresh init or reinitialize
       const { selectedOrg, selectedProject, selectedEnvironment } =
         await selectOrgProjectEnv(options);
 
@@ -149,12 +149,9 @@ async function addProject(
 ): Promise<void> {
   const api = createAPIClient();
 
-  // Role gate — linking multiple projects requires team-lead level or above
-  // (owners, project managers, team leads). Developers are blocked.
   let role: OrgRole = getUnifiedRole();
 
   if (roleLevel(role) < ROLE_LEVEL.team_lead) {
-    // Verify against the API in case the cached role is stale.
     const orgs = await withSpinner("Checking permissions...", async () => {
       return api.listOrganizations();
     });
@@ -180,7 +177,6 @@ async function addProject(
   const { selectedOrg, selectedProject, selectedEnvironment } =
     await selectOrgProjectEnv(options);
 
-  // Check if already linked
   if (
     existingConfig.projects.some((p) => p.projectId === selectedProject._id)
   ) {
@@ -188,7 +184,6 @@ async function addProject(
     process.exit(1);
   }
 
-  // Warn about environment conflict
   const envFile = getEnvPathForEnvironment(selectedEnvironment);
   const conflicting = existingConfig.projects.find(
     (p) => p.environment === selectedEnvironment
@@ -210,15 +205,18 @@ async function addProject(
 
   let updatedConfig = addProjectToConfig(existingConfig, newEntry);
 
-  // Ask if this should be the active project
-  const { setActive } = await inquirer.prompt([
-    {
-      type: "confirm",
-      name: "setActive",
-      message: `Set "${selectedProject.name}" as the active project?`,
-      default: false,
-    },
-  ]);
+  const setActive =
+    canPrompt() &&
+    (
+      await ask("Run `envpilot switch --active` afterwards.")([
+        {
+          type: "confirm",
+          name: "setActive",
+          message: `Set "${selectedProject.name}" as the active project?`,
+          default: false,
+        },
+      ])
+    ).setActive;
 
   if (setActive) {
     updatedConfig = {
@@ -229,7 +227,6 @@ async function addProject(
     setActiveOrganizationId(selectedOrg._id);
   }
 
-  // Backfill empty names on existing entries
   updatedConfig = backfillNames(updatedConfig);
 
   writeProjectConfigV2(updatedConfig);
@@ -262,9 +259,9 @@ export async function selectOrgProjectEnv(options: {
   selectedProject: Project;
   selectedEnvironment: Environment;
 }> {
+  const wantedEnvironment = pickEnvironment(options.environment, undefined);
   const api = createAPIClient();
 
-  // Get organizations
   const organizations = await withSpinner(
     "Fetching organizations...",
     async () => {
@@ -277,7 +274,6 @@ export async function selectOrgProjectEnv(options: {
     process.exit(1);
   }
 
-  // Select organization
   let selectedOrg: Organization;
 
   if (options.organization) {
@@ -285,15 +281,14 @@ export async function selectOrgProjectEnv(options: {
       (o) => o._id === options.organization || o.slug === options.organization
     );
     if (!org) {
-      error(`Organization not found: ${options.organization}`);
-      process.exit(1);
+      throw organizationNotFound(organizations, options.organization);
     }
     selectedOrg = org;
   } else if (organizations.length === 1) {
     selectedOrg = organizations[0];
     info(`Using organization: ${chalk.bold(selectedOrg.name)}`);
   } else {
-    const { orgId } = await inquirer.prompt([
+    const { orgId } = await ask(passOneOf("-o", organizations))([
       {
         type: "list",
         name: "orgId",
@@ -307,7 +302,6 @@ export async function selectOrgProjectEnv(options: {
     selectedOrg = organizations.find((o) => o._id === orgId)!;
   }
 
-  // Get projects
   const projects = await withSpinner("Fetching projects...", async () => {
     return api.listProjects(selectedOrg._id);
   });
@@ -318,7 +312,6 @@ export async function selectOrgProjectEnv(options: {
     process.exit(1);
   }
 
-  // Select project
   let selectedProject: Project;
 
   if (options.project) {
@@ -326,15 +319,14 @@ export async function selectOrgProjectEnv(options: {
       (p) => p._id === options.project || p.slug === options.project
     );
     if (!project) {
-      error(`Project not found: ${options.project}`);
-      process.exit(1);
+      throw projectNotFound(projects, options.project);
     }
     selectedProject = project;
   } else if (projects.length === 1) {
     selectedProject = projects[0];
     info(`Using project: ${chalk.bold(selectedProject.name)}`);
   } else {
-    const { projectId } = await inquirer.prompt([
+    const { projectId } = await ask(passOneOf("-p", projects))([
       {
         type: "list",
         name: "projectId",
@@ -345,21 +337,13 @@ export async function selectOrgProjectEnv(options: {
     selectedProject = projects.find((p) => p._id === projectId)!;
   }
 
-  // Select environment
-  let selectedEnvironment: Environment = "development";
-
-  if (options.environment) {
-    if (
-      !["development", "staging", "production"].includes(options.environment)
-    ) {
-      error(
-        "Invalid environment. Must be: development, staging, or production"
-      );
-      process.exit(1);
-    }
-    selectedEnvironment = options.environment as Environment;
+  let selectedEnvironment: Environment;
+  if (wantedEnvironment) {
+    selectedEnvironment = wantedEnvironment;
   } else {
-    const { environment } = await inquirer.prompt([
+    const { environment } = await ask(
+      "Pass -e with one of: development, staging, production."
+    )([
       {
         type: "list",
         name: "environment",
@@ -379,11 +363,9 @@ export async function selectOrgProjectEnv(options: {
 }
 
 function backfillNames(config: ProjectConfigV2): ProjectConfigV2 {
-  // No-op if all names are already filled
   return config;
 }
 
-/** Give future git worktrees of this repo their secrets. */
 export function setUpWorktrees({ quiet = false } = {}): void {
   const tell = quiet ? () => {} : info;
   try {
@@ -409,9 +391,7 @@ export function setUpWorktrees({ quiet = false } = {}): void {
         `To give new git worktrees their secrets, add this line to ${hook.hookPath}:\n  ${chalk.cyan(WORKTREE_HOOK_LINE)}`
       );
     }
-  } catch {
-    // A convenience: `envpilot doctor` reports it if it is missing.
-  }
+  } catch {}
 }
 
 function warnTrackedFiles(): void {
@@ -443,8 +423,6 @@ function printPostInit(
   console.log(
     chalk.dim(`  Org role: ${formatRoleLabel(orgUnifiedRole(selectedOrg))}`)
   );
-  // Under the unified model a developer's access can be scoped to specific
-  // environments; surface that so the user knows what they can pull/push.
   const scope = selectedProject.environmentScope;
   if (scope && scope.length > 0) {
     console.log(chalk.dim(`  Environment scope: ${scope.join(", ")}`));

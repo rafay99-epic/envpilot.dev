@@ -7,17 +7,32 @@ version: "{{cliVersion}}"
 
 # CLI overview
 
-[`@envpilot/cli`](https://www.npmjs.com/package/@envpilot/cli) v{{cliVersion}} — pull, push, run, request, and manage secret files without leaving the terminal. Requires **Node.js 22+**.
+[`@envpilot/cli`](https://www.npmjs.com/package/@envpilot/cli) v{{cliVersion}} — pull, push, run, request, and manage secret files without leaving the terminal.
 
 ## Install
 
-```bash
-npm install -g @envpilot/cli
-```
+macOS and Linux, no Node.js needed:
 
 ```bash
+curl -fsSL https://www.envpilot.dev/install.sh | sh
+```
+
+With Homebrew:
+
+```bash
+brew install rafay99-epic/apps/envpilot
+```
+
+On Windows, download `envpilot-windows-x64.zip` from the [CLI release](https://github.com/rafay99-epic/envpilot.dev/releases/tag/cli-v{{cliVersion}}), unpack it and put `envpilot.exe` on your PATH.
+
+If you already have **Node.js 22+**, npm and bun work too:
+
+```bash
+npm install -g @envpilot/cli
 bun install -g @envpilot/cli
 ```
+
+The installer checks the download against its published checksum and puts `envpilot` in `~/.local/bin`. Set `ENVPILOT_INSTALL_DIR` to choose another folder. On Alpine Linux, use npm.
 
 Or run one command without installing anything:
 
@@ -56,7 +71,9 @@ envpilot pull        # write .env
 
 ## Interactive terminal UI
 
-Run `envpilot` with no arguments and you get a terminal dashboard: arrow keys to browse commands, Enter to run, Esc to exit. It returns to the list after each command finishes. `envpilot ui` (alias `dashboard`) opens it explicitly.
+Run `envpilot` with no arguments. It shows which project this folder uses and whether its `.env` file matches Envpilot, naming the keys that are missing, different, or only on your computer. Values are never shown.
+
+Below that is what you can do next, such as getting the latest variables or sending your changes. Move with the arrow keys and press Enter. **All commands** lists everything else, and typing there searches it. You come back to this screen after each command, and Q quits. `envpilot ui` (alias `dashboard`) opens it too.
 
 The TUI only opens when stdout is an interactive terminal, so scripts and CI never end up inside it.
 

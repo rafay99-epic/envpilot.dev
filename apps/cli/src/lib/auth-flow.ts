@@ -14,17 +14,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/**
- * Run the WorkOS device-authorization login flow.
- *
- * Requests a device + user code, shows it, opens the verification URL, then
- * polls WorkOS until the user approves in the browser. On success the AuthKit
- * tokens are stored on a new (or refreshed) account, the WorkOS session id is
- * decoded from the access token, and a device-session record is written so the
- * session appears in the active-sessions UI.
- *
- * Returns the authenticated user's email.
- */
 export async function performLogin(options?: {
   browser?: boolean;
 }): Promise<{ email: string }> {
@@ -58,16 +47,12 @@ export async function performLogin(options?: {
     info("Opening browser...");
     try {
       await open(device.verification_uri_complete);
-    } catch {
-      // Non-fatal — the user can open the URL manually.
-    }
+    } catch {}
   }
 
   const pollSpinner = createSpinner("Waiting for authentication...");
   pollSpinner.start();
 
-  // WorkOS dictates the poll cadence (interval, may increase on slow_down) and
-  // the overall window (expires_in).
   let intervalMs = device.interval * 1000;
   const deadline = Date.now() + device.expires_in * 1000;
   let consecutiveErrors = 0;
@@ -91,8 +76,6 @@ export async function performLogin(options?: {
             .join(" ") || undefined;
         const sessionId = getJwtSessionId(token.access_token) ?? undefined;
 
-        // Build an account keyed by user id and make it active — ADDS the
-        // account without clobbering other logged-in accounts.
         const account: Account = {
           id: userId,
           user: {
@@ -108,8 +91,6 @@ export async function performLogin(options?: {
         upsertAccount(account);
         setActiveAccount(account.id);
 
-        // Record the session so it shows up in the active-sessions UI and can
-        // be remotely revoked. Best-effort — never blocks a successful login.
         if (sessionId) {
           await recordDeviceSession(deviceName, sessionId);
         }
@@ -146,7 +127,6 @@ export async function performLogin(options?: {
 
     throw new Error("Authentication timed out. Please try again.");
   } finally {
-    // Always stop the spinner so its timer is cleared, however the loop exits.
     pollSpinner.stop();
   }
 }

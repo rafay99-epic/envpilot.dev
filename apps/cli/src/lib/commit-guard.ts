@@ -18,12 +18,9 @@ import {
   resolve,
 } from "node:path";
 import { execSync } from "node:child_process";
+import { selfCommand } from "./self.js";
+import { shellQuote } from "./shell.js";
 
-/**
- * Atomically write a hook file with the given mode: write a sibling temp file,
- * set its mode, then rename it into place. Prevents a crash from leaving a
- * truncated (and possibly executable) pre-commit hook behind.
- */
 function atomicWriteFileSync(
   filePath: string,
   content: string,
@@ -37,9 +34,7 @@ function atomicWriteFileSync(
   } catch (err) {
     try {
       if (existsSync(tmpPath)) unlinkSync(tmpPath);
-    } catch {
-      // Ignore cleanup failure.
-    }
+    } catch {}
     throw err;
   }
 }
@@ -62,9 +57,6 @@ if [ -n "$ENV_FILES" ]; then
 fi
 ${HOOK_END_MARKER}`;
 
-/**
- * Walk up from startDir looking for a .git directory.
- */
 export function findGitRoot(startDir?: string): string | null {
   let dir = startDir || process.cwd();
 
@@ -74,17 +66,12 @@ export function findGitRoot(startDir?: string): string | null {
     }
     const parent = resolve(dir, "..");
     if (parent === dir) {
-      return null; // reached filesystem root
+      return null;
     }
     dir = parent;
   }
 }
 
-/**
- * The git dir that holds a repo's hooks. A worktree's `.git` is a file naming
- * its own git dir, whose `commondir` file names the shared one. A submodule's
- * is a file too, but it has no `commondir`: its git dir is its own.
- */
 function resolveGitDir(repoRoot: string): string {
   const gitPath = join(repoRoot, ".git");
   try {
@@ -101,9 +88,6 @@ function resolveGitDir(repoRoot: string): string {
   }
 }
 
-/**
- * Resolve the hooks directory for a git repo.
- */
 function getHooksDir(repoRoot: string): string {
   try {
     const customPath = execSync("git config core.hooksPath", {
@@ -115,19 +99,13 @@ function getHooksDir(repoRoot: string): string {
     if (customPath) {
       return resolve(repoRoot, customPath);
     }
-  } catch {
-    // No custom hooks path configured
-  }
+  } catch {}
 
   const gitDir = resolveGitDir(repoRoot);
   return join(gitDir, "hooks");
 }
 
-/**
- * Put our marked block in a hook file, keeping whatever else is there. It goes
- * first: a hook that ends in `exit 0` or `exec` would never reach it. Running
- * it again replaces the block instead of adding a second one.
- */
+/** Our block goes first: a hook that ends in `exit 0` would never reach it. */
 function upsertHookBlock(
   hookPath: string,
   { start, end, block }: { start: string; end: string; block: string }
@@ -153,7 +131,6 @@ function upsertHookBlock(
   return "installed";
 }
 
-/** A hook file's content, empty when there is none. */
 function readHook(hookPath: string): string {
   try {
     return readFileSync(hookPath, "utf-8");
@@ -162,10 +139,6 @@ function readHook(hookPath: string): string {
   }
 }
 
-/**
- * Whether our blocks run in this hook. They are POSIX shell: a Python hook, or
- * a fish or csh one, would break on them.
- */
 function isShellHook(content: string): boolean {
   return (
     !content.startsWith("#!") ||
@@ -173,9 +146,6 @@ function isShellHook(content: string): boolean {
   );
 }
 
-/**
- * Install the Envpilot pre-commit guard hook.
- */
 export function installCommitGuard(repoRoot?: string): {
   installed: boolean;
   hookPath: string | null;
@@ -218,30 +188,24 @@ export function installCommitGuard(repoRoot?: string): {
   }
 }
 
-// ── Worktree hook ───────────────────────────────────────────────────────────
-
 const WORKTREE_START_MARKER = "# ENVPILOT_WORKTREE_START";
 const WORKTREE_END_MARKER = "# ENVPILOT_WORKTREE_END";
 
-/** The line for a hook file we must not edit ourselves. */
 export const WORKTREE_HOOK_LINE = 'envpilot hook post-checkout "$@" || true';
 
-const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-
-/**
- * Apps opened from the Dock hand git a PATH with neither node nor envpilot, so
- * the block carries both full paths. PATH is the fallback, for when an upgrade
- * has moved them.
- */
-function worktreeBlock(node: string, cli: string): string {
+function worktreeBlock(command: readonly string[]): string {
+  const paths = command.map(shellQuote);
+  const present = paths
+    .map((path, index) => `[ ${index === 0 ? "-x" : "-f"} ${path} ]`)
+    .join(" && ");
   return `${WORKTREE_START_MARKER} - Do not remove. Installed by Envpilot CLI.
 # Downloads secrets into a new git worktree. Never blocks the checkout.
 if [ "$3" = "1" ]; then
   case "$1" in
     *[!0]*) ;;
     *)
-      if [ -x ${shellQuote(node)} ] && [ -f ${shellQuote(cli)} ]; then
-        ${shellQuote(node)} ${shellQuote(cli)} hook post-checkout "$@" || true
+      if ${present}; then
+        ${paths.join(" ")} hook post-checkout "$@" || true
       elif command -v envpilot >/dev/null 2>&1; then
         ${WORKTREE_HOOK_LINE}
       fi
@@ -251,24 +215,19 @@ fi
 ${WORKTREE_END_MARKER}`;
 }
 
-/** Whether an upgrade moved the node or CLI the block calls. */
 function pathsAreGone(content: string): boolean {
-  const paths = /\[ -x '(.+)' \] && \[ -f '(.+)' \]/.exec(content)?.slice(1);
-  return (paths ?? []).some(
-    (path) => !existsSync(path.replaceAll("'\\''", "'"))
+  const check = content.split("\n").find((line) => /if \[ -x '/.test(line));
+  return [...(check ?? "").matchAll(/\[ -[xf] '(.+?)' \]/g)].some(
+    ([, path]) => !existsSync(path.replaceAll("'\\''", "'"))
   );
 }
 
 export type WorktreeHookState =
-  /** `ours` is false when a person added the line, or we may not edit it. */
   | { state: "installed"; hookPath: string; ours: boolean }
-  /** Not there, or it calls a node or CLI that has moved. */
   | { state: "missing"; hookPath: string }
-  /** Not ours to edit: a shared or committed folder, or not a shell script. */
   | { state: "manual"; hookPath: string; isShell: boolean }
   | { state: "no-repo" };
 
-/** The path with symlinks followed, as far as it exists. */
 function realPath(path: string): string {
   try {
     return realpathSync(path);
@@ -282,7 +241,6 @@ function isInside(parent: string, child: string): boolean {
   return path !== "" && !path.startsWith("..") && !isAbsolute(path);
 }
 
-/** Whether new worktrees of this repo get their secrets. */
 export function worktreeHookState(directory?: string): WorktreeHookState {
   const root = findGitRoot(directory);
   if (!root) return { state: "no-repo" };
@@ -303,17 +261,16 @@ export function worktreeHookState(directory?: string): WorktreeHookState {
     : { state: "manual", hookPath, isShell };
 }
 
-/** Install or refresh the worktree hook, unless the hooks folder is not ours. */
 export function installWorktreeHook(directory?: string): WorktreeHookState {
   const current = worktreeHookState(directory);
   if (current.state === "no-repo" || current.state === "manual") return current;
   if (current.state === "installed" && !current.ours) return current;
-  const cli = process.argv[1];
-  if (!cli) return current;
+  const command = selfCommand();
+  if (command.length === 0) return current;
   upsertHookBlock(current.hookPath, {
     start: WORKTREE_START_MARKER,
     end: WORKTREE_END_MARKER,
-    block: worktreeBlock(process.execPath, realpathSync(cli)),
+    block: worktreeBlock(command),
   });
   return { state: "installed", hookPath: current.hookPath, ours: true };
 }

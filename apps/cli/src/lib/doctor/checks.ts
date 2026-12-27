@@ -1,16 +1,3 @@
-/**
- * Check definitions and the runner behind `envpilot doctor`.
- *
- * A check is DATA, not a print statement. The text renderer, the `--json`
- * renderer and the exit code all read the same tree, so the three can never
- * disagree about whether something failed. Adding a check means appending a
- * `CheckResult`, not touching output code.
- *
- * The probes run once, up front, and every group is then a pure mapping from
- * probe outcome to results. That is why `doctor` costs one session round trip
- * and one secret resolve no matter how many checks reference them.
- */
-
 import { chmodSync, existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { createAPIClient } from "../api.js";
@@ -29,6 +16,7 @@ import {
   unignoredEnvFiles,
   findLocalConfigDir,
   linkDirIn,
+  linkProblem,
   findProjectConfigDir,
   getActiveProject,
   getTrackedEnvFiles,
@@ -76,17 +64,13 @@ export interface DoctorSummary {
   skipped: number;
 }
 
-/** Bump when the --json shape changes in a way a consumer could notice. */
 export const DOCTOR_REPORT_VERSION = 1;
 
 export interface DoctorReport {
-  /** Schema version of this report; see DOCTOR_REPORT_VERSION. */
   version: number;
   groups: CheckGroup[];
   summary: DoctorSummary;
-  /** Repairs `--fix` actually applied, in the order they ran. */
   fixesApplied: string[];
-  /** Drives exit code 2, which outranks a plain check failure. */
   authenticated: boolean;
 }
 
@@ -97,18 +81,12 @@ export interface DoctorOptions {
   quiet?: boolean;
 }
 
-/**
- * Run every check and return the report. Never throws for a failing check:
- * a failure is a result, and only an unexpected crash escapes to the caller.
- */
 export async function runDoctor(
   options: DoctorOptions = {}
 ): Promise<DoctorReport> {
   const authed = isAuthenticated();
   const cwd = process.cwd();
   const configDir = findProjectConfigDir(cwd);
-  // A worktree borrows the main checkout's link, but everything else is checked,
-  // and fixed, in the worktree's own copy of that folder.
   const root = linkDirIn(cwd);
 
   const linkedConfig = readProjectConfigV2();
@@ -126,8 +104,6 @@ export async function runDoctor(
     probeVersion(),
   ]);
 
-  // Neither probe consumes the other's result, and probeSecrets pays for a
-  // full vault decrypt, so running them back to back doubled the wait.
   const [projectProbe, secrets, hiddenScope] = await Promise.all([
     probeProject(session, project),
     probeSecrets(session, project, environment),
@@ -142,7 +118,15 @@ export async function runDoctor(
   const groups: CheckGroup[] = [
     identityGroup(session, version),
     linkGroup(
-      { cwd, root, configDir, project, requestedEnv, environment },
+      {
+        cwd,
+        root,
+        configDir,
+        problem: linkProblem(cwd),
+        project,
+        requestedEnv,
+        environment,
+      },
       projectProbe,
       options,
       fixesApplied
@@ -161,8 +145,6 @@ export async function runDoctor(
     authenticated: authed,
   };
 }
-
-// ── Probes ──────────────────────────────────────────────────────────────────
 
 type SessionProbe =
   | { kind: "ok"; ms: number; email: string }
@@ -195,7 +177,6 @@ type HiddenScopeProbe =
   | { kind: "failed"; message: string }
   | { kind: "skipped"; reason: string };
 
-/** One authed Convex round trip: proves the token refreshes and the backend answers. */
 async function probeSession(authed: boolean): Promise<SessionProbe> {
   if (!authed) return { kind: "signed-out" };
   const started = Date.now();
@@ -211,17 +192,6 @@ async function probeSession(authed: boolean): Promise<SessionProbe> {
   }
 }
 
-/**
- * Read the release manifest live rather than through the cached enforcement
- * path: doctor exists to report the truth right now, not what was cached an
- * hour ago. /api/version is unauthenticated, so this runs signed out too.
- */
-/**
- * Deliberately NOT version-check.ts's fetchVersionInfo. That one collapses
- * every failure to null because the hot path only needs "cannot decide";
- * doctor's whole job is to say WHY it could not decide, so it keeps the
- * reason. Same request, different contract.
- */
 async function probeVersion(): Promise<VersionProbe> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
@@ -265,11 +235,6 @@ async function probeProject(
   }
 }
 
-/**
- * Keys that exist in the linked project but that environment scope hides
- * from the caller entirely — listWithAccess never returns them. Doctor-only
- * visibility aid; keys only, never values.
- */
 async function probeHiddenByScope(
   session: SessionProbe,
   project: ProjectEntry | null
@@ -302,11 +267,7 @@ async function probeSecrets(
       environment,
       organizationId: project.organizationId,
       useCache: true,
-      // 0 = verify freshness against the server, the same default `run` uses,
-      // so doctor reports the set a run would actually inject.
       ttlSeconds: 0,
-      // Always quiet: doctor renders every condition itself, so resolveSecrets
-      // must not interleave a spinner or a warning line into the report.
       quiet: true,
     });
     return {
@@ -320,8 +281,6 @@ async function probeSecrets(
     return { kind: "failed", message: sanitizeConvexError(err) };
   }
 }
-
-// ── Group 1: Identity ───────────────────────────────────────────────────────
 
 function identityGroup(
   session: SessionProbe,
@@ -429,12 +388,11 @@ function versionCheck(version: VersionProbe): CheckResult {
   };
 }
 
-// ── Group 2: Link ───────────────────────────────────────────────────────────
-
 interface LinkContext {
   cwd: string;
   root: string;
   configDir: string | null;
+  problem: string | null;
   project: ProjectEntry | null;
   requestedEnv: string | undefined;
   environment: string | null;
@@ -490,8 +448,10 @@ function projectCheck(ctx: LinkContext, probe: ProjectProbe): CheckResult {
       id: "link.project",
       label: "Project resolves",
       status: "fail",
-      detail: "No project entry in .envpilot",
-      fix: "envpilot init",
+      detail: ctx.problem ?? "No project entry in .envpilot",
+      fix: ctx.problem
+        ? "correct the file, or envpilot init --force"
+        : "envpilot init",
     };
   }
   const local = `${ctx.project.projectName || ctx.project.projectId} · org ${ctx.project.organizationId}`;
@@ -654,8 +614,6 @@ function worktreeHookCheck(
   };
 }
 
-// ── Group 3: Reach ──────────────────────────────────────────────────────────
-
 function reachGroup(session: SessionProbe, secrets: SecretsProbe): CheckGroup {
   const results: CheckResult[] = [];
 
@@ -723,11 +681,6 @@ function vaultCheck(secrets: SecretsProbe): CheckResult {
   }
 }
 
-/**
- * The apex host 307-redirects to www and Node's fetch drops the Authorization
- * header across that hop, which surfaces as a false 401. config.ts normalizes
- * on read, so this is the guard that notices if that ever stops happening.
- */
 function apiUrlCheck(): CheckResult {
   const id = "reach.api-url";
   const label = "API URL canonical";
@@ -769,8 +722,6 @@ function apiUrlCheck(): CheckResult {
   }
   return { id, label, status: "pass", detail: url };
 }
-
-// ── Group 4: Secrets ────────────────────────────────────────────────────────
 
 function secretsGroup(
   secrets: SecretsProbe,
@@ -860,8 +811,6 @@ function problemFix(problem: Problem): string | undefined {
       return "run with -e <environment>, or add the keys to this environment";
   }
 }
-
-// ── Group 5: Delivery ───────────────────────────────────────────────────────
 
 function deliveryGroup(scan: DeliveryScan): CheckGroup {
   return {
@@ -1003,8 +952,6 @@ function shadowCheck(scan: DeliveryScan): CheckResult {
   };
 }
 
-// ── Group 6: Hygiene ────────────────────────────────────────────────────────
-
 function hygieneGroup(
   root: string,
   options: DoctorOptions,
@@ -1062,10 +1009,6 @@ function envIgnoredCheck(
   };
 }
 
-/**
- * The run cache holds DECRYPTED values, so its directory mode is a real
- * security boundary rather than tidiness.
- */
 function cachePermissionChecks(
   options: DoctorOptions,
   fixesApplied: string[]
@@ -1122,8 +1065,6 @@ function cachePermissionCheck(
     };
   }
 }
-
-// ── Helpers ─────────────────────────────────────────────────────────────────
 
 function skip(id: string, label: string, reason: string): CheckResult {
   return { id, label, status: "skip", detail: reason };

@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
 import {
   success,
   error,
@@ -29,51 +29,36 @@ import {
   ALL_FORMATS,
   type FormatType,
 } from "../lib/format-converter.js";
-import { validateEnvVars } from "../lib/validators.js";
+import { pickEnvironment, validateEnvVars } from "../lib/validators.js";
 import {
+  invalidInput,
   notAuthenticated,
   notInitialized,
+  unknownProject,
   fileNotFound,
   handleError,
   isProtectedEnvironmentError,
   formatProtectedEnvironments,
 } from "../lib/errors.js";
 import type { PushBulkResult } from "../lib/api.js";
-import type { VariablesMeta } from "../types/index.js";
+import type { Environment, VariablesMeta } from "../types/index.js";
 
-/** The refusal shown when a push is denied outright (no `--request`). */
 export function protectedPushRefusalMessage(environments: string[]): string {
   return `${formatProtectedEnvironments(environments)}. Nothing was pushed. Re-run with --request to propose these changes for approval.`;
 }
 
-/** Rows for the `--request` result table: key + the filed request's id. */
 export function formatRequestedRows(
   requested: PushBulkResult["requested"]
 ): Array<{ key: string; requestId: string }> {
   return (requested ?? []).map((r) => ({ key: r.key, requestId: r.requestId }));
 }
 
-/**
- * True only when every changed key was filed as a change request — no
- * denial, no silent skip. `pushBulk`'s propose path stops at the first
- * denial, so a non-empty `deniedKeys`/`skipped` means keys after it were
- * never proposed at all, not just written directly.
- */
 export function isRequestFilingComplete(
   result: Pick<PushBulkResult, "deniedKeys" | "skipped">
 ): boolean {
   return (result.deniedKeys?.length ?? 0) === 0 && (result.skipped ?? 0) === 0;
 }
 
-/**
- * True when `result` came from the propose (protected-environment) path —
- * `pushBulk` always sets `requested` there, even to an empty array. That
- * empty case is real: a rerun where every changed key was already filed in
- * an earlier partial run, or a run where the very first key was denied
- * before any could be filed. Checking `requested.length > 0` instead routes
- * both straight to the direct-write success message, reporting a push that
- * never happened.
- */
 export function isProposedResult(
   result: PushBulkResult
 ): result is PushBulkResult & {
@@ -113,10 +98,9 @@ export const pushCommand = new Command("push")
         throw notAuthenticated();
       }
 
-      // Resolve project config
       let projectId: string;
       let organizationId: string;
-      let defaultEnvironment: string;
+      let defaultEnvironment: Environment;
 
       if (options.project) {
         const configV2 = readProjectConfigV2();
@@ -124,13 +108,7 @@ export const pushCommand = new Command("push")
 
         const resolved = resolveProject(configV2, options.project);
         if (!resolved) {
-          error(`Project not found: ${options.project}`);
-          console.log();
-          console.log("Linked projects:");
-          for (const p of configV2.projects) {
-            console.log(`  ${p.projectName || p.projectId} (${p.environment})`);
-          }
-          process.exit(1);
+          throw unknownProject(configV2, options.project);
         }
 
         projectId = resolved.projectId;
@@ -145,7 +123,6 @@ export const pushCommand = new Command("push")
         defaultEnvironment = projectConfig.environment;
       }
 
-      // Check for .env files tracked by git
       const trackedFiles = getTrackedEnvFiles();
       if (trackedFiles.length > 0) {
         error("Security risk: .env files are tracked by git!");
@@ -168,7 +145,7 @@ export const pushCommand = new Command("push")
 
       const api = createAPIClient();
 
-      const environment = options.env || defaultEnvironment || "development";
+      const environment = pickEnvironment(options.env, defaultEnvironment);
       const fmt = (options.format || "env") as FormatType;
       if (!ALL_FORMATS.includes(fmt)) {
         error(`Unknown format: ${fmt}. Supported: ${ALL_FORMATS.join(", ")}`);
@@ -181,7 +158,6 @@ export const pushCommand = new Command("push")
           : getDefaultFilename(fmt, environment));
       const mode = options.replace ? "replace" : "merge";
 
-      // Read local file
       let localVars: Record<string, string> | null;
       if (fmt === "env") {
         localVars = readEnvFile(inputPath);
@@ -199,11 +175,9 @@ export const pushCommand = new Command("push")
       }
 
       if (Object.keys(localVars).length === 0) {
-        warning(`No variables found in ${inputPath}`);
-        return;
+        throw invalidInput(`No valid variables found in ${inputPath}.`);
       }
 
-      // Validate variables
       const { valid, invalid } = validateEnvVars(localVars);
 
       if (invalid.length > 0) {
@@ -216,11 +190,9 @@ export const pushCommand = new Command("push")
 
       if (Object.keys(valid).length === 0) {
         error("No valid variables to push.");
-        return;
+        process.exit(1);
       }
 
-      // Fetch current remote variables for comparison (and the caller's access
-      // meta for the target environment, used to gate the push).
       let meta: VariablesMeta | undefined;
       const remoteVariables = await withSpinner(
         "Fetching current variables...",
@@ -235,10 +207,6 @@ export const pushCommand = new Command("push")
         }
       );
 
-      // Gate the push under the unified model. Only block when the user has no
-      // write path: a scoped developer whose assignment excludes this env, or an
-      // otherwise read-only caller. A legacy server that omits meta leaves both
-      // checks inert (undefined), preserving the previous permissive behavior.
       const scope = meta?.environmentScope;
       if (Array.isArray(scope) && !scope.includes(environment)) {
         error(
@@ -251,13 +219,11 @@ export const pushCommand = new Command("push")
         process.exit(1);
       }
 
-      // Convert remote vars to object
       const remoteVars: Record<string, string> = {};
       for (const variable of remoteVariables) {
         remoteVars[variable.key] = variable.value;
       }
 
-      // Calculate diff (local is what we want, remote is current state)
       const diffResult = diffEnvVars(valid, remoteVars);
       const hasChanges =
         Object.keys(diffResult.added).length > 0 ||
@@ -269,7 +235,6 @@ export const pushCommand = new Command("push")
         return;
       }
 
-      // Show diff
       console.log();
       console.log(chalk.bold("Changes to push:"));
       console.log();
@@ -288,7 +253,6 @@ export const pushCommand = new Command("push")
 
       console.log();
 
-      // Dry run
       if (options.dryRun) {
         info("Dry run - no changes made.");
         console.log();
@@ -305,14 +269,15 @@ export const pushCommand = new Command("push")
         return;
       }
 
-      // Confirm unless --force
       if (!options.force) {
         const confirmMessage =
           mode === "replace"
             ? `Push ${Object.keys(valid).length} variables and delete ${Object.keys(diffResult.removed).length} remote-only variables?`
             : `Push ${Object.keys(valid).length} variables to ${environment}?`;
 
-        const { proceed } = await inquirer.prompt([
+        const { proceed } = await ask(
+          "Pass --force to push, or --dry-run to only see the changes."
+        )([
           {
             type: "confirm",
             name: "proceed",
@@ -327,7 +292,6 @@ export const pushCommand = new Command("push")
         }
       }
 
-      // Push variables
       let result: PushBulkResult;
       try {
         result = await withSpinner(
@@ -407,8 +371,6 @@ export const pushCommand = new Command("push")
         console.log(chalk.dim(`  Deleted: ${result?.deleted || 0}`));
       }
 
-      // Surface keys the server refused for authorization/scope reasons. These
-      // were NOT written — report them plainly instead of counting as success.
       const deniedKeys = result?.deniedKeys ?? [];
       if (deniedKeys.length > 0) {
         console.log();

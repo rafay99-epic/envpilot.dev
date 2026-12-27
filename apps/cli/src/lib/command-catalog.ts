@@ -35,7 +35,6 @@ export interface CLICommandDefinition {
   aliases?: string[][];
   args?: string;
   examples: string[][];
-  websiteSurface: string;
   notes: string[];
   keywords: string[];
   topLevel?: boolean;
@@ -59,15 +58,13 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     title: "Open interactive UI",
     category: "Get Started",
     description:
-      "Open the Ink-powered terminal dashboard for discovering and running commands.",
+      "Show this folder's project, whether its .env file is up to date, and what you can do next.",
     argv: [],
     aliases: [["ui"], ["dashboard"]],
     examples: [[], ["ui"], ["dashboard"]],
-    websiteSurface:
-      "Terminal-first dashboard aligned with the same auth, project, and variable surfaces as the website.",
     notes: [
       "This is the default when you run `envpilot` with no subcommand.",
-      "Supports search, keyboard navigation, and command launch.",
+      "Choose with the arrow keys and Enter. `All commands` lists and searches everything else.",
     ],
     keywords: ["dashboard", "tui", "ink", "interactive"],
     topLevel: true,
@@ -76,15 +73,11 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     id: "ui",
     title: "Interactive UI command",
     category: "Get Started",
-    description: "Open the interactive Ink-powered terminal UI.",
+    description: "Open the interactive terminal UI.",
     argv: ["ui"],
     aliases: [["dashboard"]],
     examples: [["ui"], ["dashboard"]],
-    websiteSurface:
-      "First-class parsed command that launches the same Ink dashboard as bare `envpilot`.",
-    notes: [
-      "Use this when you want the UI explicitly instead of relying on the default no-arg launcher.",
-    ],
+    notes: ["The same screen as `envpilot` with no subcommand."],
     keywords: ["dashboard", "tui", "ink"],
     topLevel: true,
     createCommand: createUICommand,
@@ -98,8 +91,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     argv: ["sync"],
     args: "[--organization <id>] [--project <id>] [--env <environment>]",
     examples: [["sync"], ["sync", "--env", "production"]],
-    websiteSurface:
-      "Uses the website CLI auth, organizations, projects, and variables endpoints.",
     notes: [
       "Best first-run workflow for local setup.",
       "Reuses the existing login, init, and pull logic under the hood.",
@@ -117,8 +108,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     argv: ["man"],
     args: "[command]",
     examples: [["man"], ["man", "pull"]],
-    websiteSurface:
-      "Documents the implemented CLI surface from the same catalog used by the TUI and command registration.",
     notes: [
       "Use this to see the supported command set.",
       "Supports per-command manual sections.",
@@ -135,7 +124,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     argv: ["login"],
     args: "[--api-url <url>] [--no-browser]",
     examples: [["login"], ["login", "--no-browser"]],
-    websiteSurface: "Maps to `/api/cli/auth` and the `/cli/auth` browser flow.",
     notes: [
       "Opens the web authentication page by default.",
       "Required before organization or project commands will work.",
@@ -153,8 +141,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     argv: ["init"],
     args: "[--organization <id>] [--project <id>] [--env <environment>]",
     examples: [["init"], ["init", "--add"]],
-    websiteSurface:
-      "Uses website-backed organization and project selection before writing local config.",
     notes: [
       "Creates or updates the local `.envpilot` file.",
       "Supports linking multiple projects with `--add`.",
@@ -174,8 +160,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
       ["projects", "create", "My App"],
       ["projects", "create", "My App", "--organization", "acme", "--json"],
     ],
-    websiteSurface:
-      "Same rules as New Project in the dashboard: role, plan limit, unique slug.",
     notes: [
       "Links the directory unless it is already linked, or with `--no-link`.",
       "With `--json` it never prompts, so agents and scripts can use it.",
@@ -189,7 +173,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description: "Create projects.",
     argv: ["projects"],
     examples: [["projects", "create", "My App"]],
-    websiteSurface: "Mirrors project creation in the dashboard.",
     notes: ["`envpilot list projects` lists the ones you have."],
     keywords: ["project", "create"],
     topLevel: true,
@@ -204,7 +187,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     argv: ["pull"],
     args: "[--env <environment>] [--file <path>] [--format <format>]",
     examples: [["pull"], ["pull", "--env", "staging", "--dry-run"]],
-    websiteSurface: "Maps to `/api/cli/variables` for read access.",
     notes: [
       "Supports `.env`, JSON, YAML, Vercel, Netlify, AWS, and Docker Compose formats.",
       "Can pull the active linked project or all linked projects.",
@@ -222,8 +204,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     argv: ["push"],
     args: "[--env <environment>] [--file <path>] [--merge|--replace]",
     examples: [["push"], ["push", "--replace"]],
-    websiteSurface:
-      "Maps to `/api/cli/variables` and `/api/cli/variables/bulk` for writes.",
     notes: [
       "Owners, project managers, and team leads write across the project; developers write only the variables they hold a write grant for.",
       "Keys you cannot write are skipped — push does not create approval requests.",
@@ -242,7 +222,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     argv: ["request"],
     args: "[--project <name-or-id>]",
     examples: [["request"], ["request", "--project", "api"]],
-    websiteSurface: "Maps to `/api/cli/variable-requests` (POST).",
     notes: [
       "Only assigned developers can submit requests — owners, project managers, and team leads create variables directly.",
       "Environment choices are limited to the developer's assigned environment scope.",
@@ -268,7 +247,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
       ["requests", "reject", "<id>", "--reason", "use the shared key"],
       ["requests", "cancel", "<id>"],
     ],
-    websiteSurface: "Convex features/variables/requests (review/cancel).",
     notes: [
       "Reviewers (owner, assigned project manager/team lead) see every request; developers see only their own.",
       "--status/--json apply to listing only; --value/--value-stdin/--reason apply to review subcommands only.",
@@ -294,7 +272,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
       ["secrets", "set", "API_URL=https://api.example.com"],
       ["secrets", "rm", "OLD_FLAG", "--env", "staging", "--yes"],
     ],
-    websiteSurface: "Convex features/variables (bulk upsert / remove).",
     notes: [
       "Interactive by default: the key is validated first, then the value is prompted masked so it never lands in shell history — KEY=VALUE inline is for CI and prints a history warning.",
       "Role-aware: direct-write roles set immediately; request-only roles are offered the request workflow instead (a reviewer approves with `requests approve`).",
@@ -324,8 +301,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
       ["run", "--preserve-env", "PORT,DEBUG", "--", "bun", "dev"],
       ["run", "--mount", ".env", "--", "docker", "compose", "up"],
     ],
-    websiteSurface:
-      "Reads variable values through the Convex vault action (features/variables/values:pullValues).",
     notes: [
       "Use `--` to separate envpilot flags from the command to execute.",
       "Refuses to start when a variable failed to decrypt, the server capped its read, or a --require key is missing. Pass --allow-partial to override.",
@@ -366,8 +341,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
       ["doctor", "--json"],
       ["doctor", "--fix"],
     ],
-    websiteSurface:
-      "Read-only. Combines local repo inspection with the same resolve path `run` uses.",
     notes: [
       "Checks identity, project link, server reachability, the resolved secret set, delivery, and hygiene.",
       "The delivery group statically scans turbo.json, docker-compose.yml, package.json scripts and Procfile for wrappers that filter the environment. That is the only way to catch a wrapper nested several levels below the command you typed.",
@@ -401,8 +374,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
       ["export", "--format", "env"],
       ["export", "--env", "production", "--format", "json"],
     ],
-    websiteSurface:
-      "Reads variable values through the Convex vault action (features/variables/values:pullValues).",
     notes: [
       'eval "$(envpilot export)" loads secrets into your CURRENT shell, which survives every wrapper because your shell is the process holding them.',
       "Secrets then live in your shell for the whole session and are inherited by everything you start from it. Right for CI and one-off shells, wrong as a daily default; prefer `envpilot run`.",
@@ -422,8 +393,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     argv: ["list"],
     args: "[resource]",
     examples: [["list"], ["list", "projects"], ["list", "variables"]],
-    websiteSurface:
-      "Uses the CLI organizations, projects, and variables endpoints depending on the selected resource.",
     notes: [
       "Default resource is `projects`.",
       "Use `linked` to inspect local `.envpilot` project links.",
@@ -443,7 +412,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
       ["list", "organizations"],
       ["list", "orgs", "--json"],
     ],
-    websiteSurface: "Maps to `/api/cli/organizations`.",
     notes: ["Useful for discovering organization IDs and roles."],
     keywords: ["orgs", "organizations", "roles"],
   },
@@ -456,9 +424,9 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     args: "[--organization <id>] [--json]",
     examples: [
       ["list", "projects"],
+      ["list", "projects", "-o", "acme"],
       ["list", "projects", "--json"],
     ],
-    websiteSurface: "Maps to `/api/cli/projects`.",
     notes: [
       "Shows project roles when available.",
       "Useful for selecting project IDs for automation and scripts.",
@@ -478,7 +446,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
       ["list", "variables"],
       ["list", "variables", "--env", "production", "--show-values"],
     ],
-    websiteSurface: "Maps to `/api/cli/variables`.",
     notes: [
       "Values are masked by default.",
       "Designed to mirror the web app’s searchable variable surface.",
@@ -492,7 +459,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description: "Show projects linked in the current directory.",
     argv: ["list", "linked"],
     examples: [["list", "linked"]],
-    websiteSurface: "Local `.envpilot` configuration inspection.",
     notes: ["Shows the active linked project and environment mapping."],
     keywords: ["linked", "local", "project-config"],
   },
@@ -508,8 +474,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
       ["switch", "--env", "production"],
       ["switch", "--active", "api"],
     ],
-    websiteSurface:
-      "Works against the same organization/project inventory returned by website APIs.",
     notes: [
       "Updates local CLI state without rewriting the whole project config.",
       "Supports both linked projects and remote project lookup.",
@@ -527,7 +491,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     argv: ["usage"],
     args: "[--organization <id>] [--json]",
     examples: [["usage"], ["usage", "--json"]],
-    websiteSurface: "Maps to `/api/cli/usage` and `/api/cli/tier`.",
     notes: [
       "Shows project, member, and variable limits.",
       "Useful for CLI feature-gate troubleshooting.",
@@ -543,9 +506,8 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description:
       "Show the authenticated user, API target, and current active CLI context.",
     argv: ["whoami"],
-    examples: [["whoami"]],
-    websiteSurface:
-      "Uses the same website CLI auth identity endpoint exposed to the terminal client.",
+    args: "[--json]",
+    examples: [["whoami"], ["whoami", "--json"]],
     notes: [
       "Validates the current access token against the website.",
       "Useful for debugging stale auth or wrong API URL targets.",
@@ -561,14 +523,12 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description:
       "List authenticated accounts and switch or remove them without logging out.",
     argv: ["accounts"],
-    args: "[list|switch <identifier>|remove <identifier>]",
+    args: "[list [--json]|switch <identifier>|remove <identifier>]",
     examples: [
       ["accounts"],
       ["accounts", "switch", "you@example.com"],
       ["accounts", "remove", "you@example.com"],
     ],
-    websiteSurface:
-      "Local multi-account state — each `envpilot login` adds an account instead of replacing the current session.",
     notes: [
       "Identifiers can be an account id or the account's email (case-insensitive).",
       "Switching accounts does not log anyone out; use `envpilot logout` to remove the active session.",
@@ -584,7 +544,7 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description:
       "Manage secret files — keystores, SSH keys, certificates, and service-account JSON — that cannot live in a .env.",
     argv: ["files"],
-    args: "[list|status|pull|add <file>|get <path>|rm <path>]",
+    args: "[list [--json]|status [--json]|pull|add <file>|get <path>|rm <path>]",
     examples: [
       ["files", "list"],
       ["files", "status"],
@@ -599,8 +559,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
         "production",
       ],
     ],
-    websiteSurface:
-      "Project → Files in the dashboard. Each file carries a destination path and mode, so a fresh clone materialises everything the build needs.",
     notes: [
       "`list` and `status` are metadata-only: nothing is decrypted and no download is recorded.",
       "`pull` refuses to overwrite a local file that differs from the server unless you pass --force.",
@@ -626,10 +584,8 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description:
       "Inspect or update local CLI configuration such as the active API URL.",
     argv: ["config"],
-    args: "[list|get|set|path|reset]",
+    args: "[list [--json]|get|set|path|reset [--yes]]",
     examples: [["config"], ["config", "path"]],
-    websiteSurface:
-      "Local-only state for the CLI shell, pointing at the same website backend.",
     notes: [
       "Useful for local development against non-production API URLs.",
       "Shows both global and project-level config paths.",
@@ -645,7 +601,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     description: "Revoke the current CLI session and clear local auth state.",
     argv: ["logout"],
     examples: [["logout"]],
-    websiteSurface: "Maps to `/api/cli/auth?action=revoke`.",
     notes: [
       "Best way to reset a stale CLI session cleanly.",
       "Clears local tokens even if the revoke call fails.",
@@ -663,8 +618,6 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     argv: ["unlink"],
     args: "[project] [--force]",
     examples: [["unlink"], ["unlink", "api", "--force"]],
-    websiteSurface:
-      "Local project-link management for website-backed projects.",
     notes: [
       "Updates `.envpilot` and active-project state.",
       "Leaves existing `.env` files on disk.",
@@ -679,7 +632,6 @@ export function getCommandCatalog(): CLICommandDefinition[] {
   return COMMAND_CATALOG;
 }
 
-// Cached once — the catalog is static for the lifetime of the process.
 let _topLevelCache: CLICommandDefinition[] | null = null;
 
 export function getTopLevelCommandCatalog(): CLICommandDefinition[] {

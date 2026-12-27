@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
 import { success, error, info } from "../lib/ui.js";
 import { isAuthenticated, setActiveProjectId } from "../lib/config.js";
 import {
@@ -13,7 +13,12 @@ import {
   findLocalConfigDir,
   findMainCheckoutConfigDir,
 } from "../lib/project-config.js";
-import { notAuthenticated, handleError } from "../lib/errors.js";
+import {
+  notAuthenticated,
+  notInitialized,
+  unknownProject,
+  handleError,
+} from "../lib/errors.js";
 
 export const unlinkCommand = new Command("unlink")
   .description("Remove a linked project from this directory")
@@ -26,13 +31,8 @@ export const unlinkCommand = new Command("unlink")
       }
 
       const config = readProjectConfigV2();
-      if (!config || config.projects.length === 0) {
-        error("No projects linked. Run `envpilot init` first.");
-        process.exit(1);
-      }
+      if (!config) throw notInitialized();
 
-      // A worktree without its own link uses the main checkout's. Removing it
-      // from here would unlink every other worktree too.
       const mainDir = findLocalConfigDir() ? null : findMainCheckoutConfigDir();
       if (mainDir) {
         error("This worktree uses the link in your main folder.");
@@ -40,25 +40,17 @@ export const unlinkCommand = new Command("unlink")
         process.exit(1);
       }
 
-      // Resolve which project to unlink
       let targetProject;
 
       if (projectArg) {
         targetProject = resolveProject(config, projectArg);
         if (!targetProject) {
-          error(`Project not found: ${projectArg}`);
-          console.log();
-          console.log("Linked projects:");
-          for (const p of config.projects) {
-            console.log(
-              `  ${p.projectName || p.projectId} (${p.organizationName || p.organizationId})`
-            );
-          }
-          process.exit(1);
+          throw unknownProject(config, projectArg);
         }
       } else if (config.projects.length > 1) {
-        // Interactive picker
-        const { projectId } = await inquirer.prompt([
+        const { projectId } = await ask(
+          `Name the project: ${config.projects.map((p) => p.projectName || p.projectId).join(", ")}.`
+        )([
           {
             type: "list",
             name: "projectId",
@@ -79,9 +71,8 @@ export const unlinkCommand = new Command("unlink")
 
       const displayName = targetProject.projectName || targetProject.projectId;
 
-      // Confirm
       if (!options.force) {
-        const { proceed } = await inquirer.prompt([
+        const { proceed } = await ask("Pass --force to confirm.")([
           {
             type: "confirm",
             name: "proceed",
@@ -96,11 +87,9 @@ export const unlinkCommand = new Command("unlink")
         }
       }
 
-      // Remove from config
       const updated = removeProjectFromConfig(config, targetProject.projectId);
 
       if (!updated) {
-        // Last project — delete the config file entirely
         deleteProjectConfig();
         const mainLink = findMainCheckoutConfigDir();
         if (mainLink) {
@@ -113,7 +102,6 @@ export const unlinkCommand = new Command("unlink")
       } else {
         writeProjectConfigV2(updated);
 
-        // Update global active project if it changed
         const newActive = getActiveProject(updated);
         if (newActive) {
           setActiveProjectId(newActive.projectId);

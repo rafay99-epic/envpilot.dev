@@ -16,25 +16,19 @@ import {
   updateProjectInConfig,
   writeProjectConfigV2,
   getProjectConfigPath,
+  linkProblem,
 } from "../lib/project-config.js";
-import { handleError } from "../lib/errors.js";
+import { handleError, notInitialized } from "../lib/errors.js";
+import { ask } from "../lib/prompt.js";
+import { printJson } from "../lib/json-output.js";
 import type { ProjectEntry } from "../types/index.js";
 
 const FILE_PROTECTION_VALUES = ["auto", "always", "never"] as const;
 const ENVIRONMENT_VALUES = ["development", "staging", "production"] as const;
 
-/**
- * Apply an update to the active project's entry in the linked .envpilot config.
- * Throws with a clear message when no project is initialized in this directory.
- */
 function updateActiveProjectEntry(updates: Partial<ProjectEntry>): void {
   const v2 = readProjectConfigV2();
-  if (!v2) {
-    error(
-      "No project initialized in this directory. Run `envpilot init` first."
-    );
-    process.exit(1);
-  }
+  if (!v2) throw notInitialized();
   const active = getActiveProject(v2);
   if (!active) {
     error("No active project found in this directory.");
@@ -48,45 +42,49 @@ export const configCommand = new Command("config")
   .argument("[action]", "Action: get, set, list, path, reset")
   .argument("[key]", "Config key (for get/set)")
   .argument("[value]", "Config value (for set)")
-  .action(async (action, key, value) => {
-    try {
-      switch (action) {
-        case "get":
-          await handleGet(key);
-          break;
+  .option("-y, --yes", "Reset without asking")
+  .option("--json", "Output as JSON (for list)")
+  .action(
+    async (action, key, value, options: { yes?: boolean; json?: boolean }) => {
+      try {
+        switch (action) {
+          case "get":
+            await handleGet(key);
+            break;
 
-        case "set":
-          await handleSet(key, value);
-          break;
+          case "set":
+            await handleSet(key, value);
+            break;
 
-        case "list":
-        case undefined:
-          await handleList();
-          break;
+          case "list":
+          case undefined:
+            await handleList(options.json ?? false);
+            break;
 
-        case "path":
-          await handlePath();
-          break;
+          case "path":
+            await handlePath();
+            break;
 
-        case "reset":
-          await handleReset();
-          break;
+          case "reset":
+            await handleReset(options.yes ?? false);
+            break;
 
-        default:
-          error(`Unknown action: ${action}`);
-          console.log();
-          console.log("Available actions:");
-          console.log("  list          Show all configuration");
-          console.log("  get <key>     Get a specific config value");
-          console.log("  set <key> <value>  Set a config value");
-          console.log("  path          Show config file locations");
-          console.log("  reset         Reset all configuration");
-          process.exit(1);
+          default:
+            error(`Unknown action: ${action}`);
+            console.log();
+            console.log("Available actions:");
+            console.log("  list          Show all configuration");
+            console.log("  get <key>     Get a specific config value");
+            console.log("  set <key> <value>  Set a config value");
+            console.log("  path          Show config file locations");
+            console.log("  reset         Reset all configuration");
+            process.exit(1);
+        }
+      } catch (err) {
+        await handleError(err);
       }
-    } catch (err) {
-      await handleError(err);
     }
-  });
+  );
 
 async function handleGet(key: string | undefined) {
   if (!key) {
@@ -157,8 +155,6 @@ async function handleSet(key: string | undefined, value: string | undefined) {
 
   switch (key) {
     case "apiUrl": {
-      // Normalize first (adds https:// if missing, canonicalizes host),
-      // then validate the result so bare domains like "envpilot.dev" work.
       const normalized = normalizeApiUrl(value);
       try {
         new URL(normalized);
@@ -226,9 +222,21 @@ function printSettableKeys(): void {
   );
 }
 
-async function handleList() {
+async function handleList(json: boolean) {
   const config = getConfig();
   const projectConfig = readProjectConfig();
+
+  if (json) {
+    return printJson({
+      apiUrl: config.apiUrl,
+      authenticated: isAuthenticated(),
+      email: config.user?.email ?? null,
+      organizationId: config.activeOrganizationId ?? null,
+      projectId: config.activeProjectId ?? null,
+      linkedProject: projectConfig,
+      linkProblem: linkProblem(),
+    });
+  }
 
   header("Global Configuration");
   console.log();
@@ -255,7 +263,9 @@ async function handleList() {
 
     console.log();
   } else {
-    info("No project configuration found in current directory.");
+    info(
+      linkProblem() ?? "No project configuration found in current directory."
+    );
     console.log();
   }
 }
@@ -270,22 +280,22 @@ async function handlePath() {
   ]);
 }
 
-async function handleReset() {
-  const inquirer = await import("inquirer");
+async function handleReset(yes: boolean) {
+  if (!yes) {
+    const { confirm } = await ask("This logs you out. Pass --yes to confirm.")([
+      {
+        type: "confirm",
+        name: "confirm",
+        message:
+          "Are you sure you want to reset all configuration? This will log you out.",
+        default: false,
+      },
+    ]);
 
-  const { confirm } = await inquirer.default.prompt([
-    {
-      type: "confirm",
-      name: "confirm",
-      message:
-        "Are you sure you want to reset all configuration? This will log you out.",
-      default: false,
-    },
-  ]);
-
-  if (!confirm) {
-    info("Reset cancelled.");
-    return;
+    if (!confirm) {
+      info("Reset cancelled.");
+      return;
+    }
   }
 
   clearConfig();

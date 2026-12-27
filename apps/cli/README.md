@@ -6,14 +6,22 @@ Sync, share, and manage `.env` files across your team without leaking secrets in
 
 ## Install
 
+macOS and Linux, no Node.js needed:
+
 ```bash
-npm install -g @envpilot/cli
+curl -fsSL https://www.envpilot.dev/install.sh | sh
 ```
 
-With bun:
+With Homebrew:
 
 ```bash
-bun install -g @envpilot/cli
+brew install rafay99-epic/apps/envpilot
+```
+
+With Node.js 22 or newer:
+
+```bash
+npm install -g @envpilot/cli
 ```
 
 Or run without installing:
@@ -36,13 +44,13 @@ envpilot pull                    # Pull variables into a local .env file
 
 ## Interactive Terminal UI
 
-Run `envpilot` with no arguments to open the interactive TUI. Browse commands, read documentation, and launch any command directly from the keyboard-driven dashboard.
+Run `envpilot` with no arguments. It shows which project this folder uses, whether its `.env` file matches Envpilot, and what you can do next. Move with the arrow keys and press **Enter**. **All commands** lists and searches everything else.
 
 ```bash
 envpilot
 ```
 
-The TUI returns after each command finishes, so you can run multiple commands in one session. Press **Esc** to exit.
+You come back to this screen after each command. Press **Q** to quit.
 
 ## Commands
 

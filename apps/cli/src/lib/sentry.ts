@@ -17,19 +17,20 @@ export function initSentry(): void {
     serverName: "envpilot-cli",
     sendDefaultPii: false,
 
-    // All EnvPilot surfaces report to one Sentry project; the surface tag
-    // is how dashboards tell web / cli / extension events apart.
     initialScope: { tags: { surface: "cli" } },
 
-    // Free tier: disable performance monitoring
     tracesSampleRate: 0,
+
+    // Its ping at exit has no time limit, so a slow server kept a finished
+    // command running.
+    integrations: (defaults) =>
+      defaults.filter(({ name }) => name !== "ProcessSession"),
 
     beforeBreadcrumb(breadcrumb) {
       return breadcrumb.category === "console" ? null : breadcrumb;
     },
 
     beforeSend(event) {
-      // Strip home directory paths from stack frames for privacy
       if (event.exception?.values) {
         for (const exc of event.exception.values) {
           if (exc.stacktrace?.frames) {
@@ -48,7 +49,6 @@ export function initSentry(): void {
           }
         }
       }
-      // Never send request bodies (may contain env variable values)
       if (event.request?.data) {
         event.request.data = "[REDACTED]";
       }

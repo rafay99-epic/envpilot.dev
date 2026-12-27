@@ -1,7 +1,7 @@
 name: Deploy CLI
 
 # Publishes @envpilot/cli to npm when the local version is ahead of the
-# registry. Called by ci.yml after the full verification gate; also
+# registry, then attaches the single-file builds to a release on its tag. Called by ci.yml after the full verification gate; also
 # dispatchable standalone (use force to bypass the version guard).
 
 on:
@@ -37,6 +37,8 @@ jobs:
     name: Publish to npm
     runs-on: ubuntu-latest
     environment: Production
+    outputs:
+      version: ${{ steps.guard.outputs.local_version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -144,6 +146,32 @@ jobs:
           fi
           echo "WorkOS client id + Convex URL embedded, no unbundled workspace imports ✓"
 
+      # Before npm, so a published version always has the tag its binaries are
+      # built from. Until npm has the version, a tag can only be left over from an
+      # attempt that failed, so it moves to the commit being published.
+      - name: Tag CLI release
+        if: steps.guard.outputs.should_publish == 'true'
+        env:
+          VERSION: ${{ steps.guard.outputs.local_version }}
+        run: |
+          TAG="cli-v$VERSION"
+          if ! PUBLISHED=$(npm view "@envpilot/cli@$VERSION" version 2> /tmp/npm-err); then
+            if ! grep -q 'E404' /tmp/npm-err; then
+              echo "::error::npm registry lookup failed (network/registry error):"
+              cat /tmp/npm-err
+              exit 1
+            fi
+            PUBLISHED=""
+          fi
+          if [ -n "$PUBLISHED" ] && git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "npm already has $VERSION, so $TAG stays where it is."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG"
+          git push -f origin "refs/tags/$TAG"
+
       # --ignore-scripts is CRITICAL: the CLI has "prepublishOnly": "npm run
       # build", so a plain `bun publish` would RE-RUN tsup here — without the
       # WORKOS_CLIENT_ID env that only the Build step above had — overwriting the
@@ -154,15 +182,131 @@ jobs:
         working-directory: apps/cli
         run: NPM_CONFIG_TOKEN="$NPM_TOKEN" bun publish --ignore-scripts --access public
 
-      - name: Tag CLI release
-        if: steps.guard.outputs.should_publish == 'true'
+  # Its own guard, so a run that failed after npm can be retried: npm is then
+  # up to date and only the missing release is made.
+  binaries:
+    name: Build binaries
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: Production
+    outputs:
+      needed: ${{ steps.guard.outputs.needed }}
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      # The tag npm was published from, so a later retry ships the same code.
+      - uses: actions/checkout@v7
+        with:
+          ref: cli-v${{ needs.publish.outputs.version }}
+
+      # An interrupted upload leaves a draft, or fewer than the five files and
+      # their checksums. The release job then makes it again.
+      - name: Check whether the release is complete
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="cli-v${{ steps.guard.outputs.local_version }}"
-          if git rev-parse "$TAG" >/dev/null 2>&1; then
-            echo "Tag $TAG already exists — skipping."
+          COMPLETE=$(gh release view "cli-v$VERSION" --json isDraft,assets \
+            --jq '(.isDraft | not) and ([.assets[] | select(.state == "uploaded")] | length >= 6)' \
+            2> /dev/null || true)
+          if [ "$COMPLETE" = true ]; then
+            echo "cli-v$VERSION is already released."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: ./.github/actions/load-env
+        if: steps.guard.outputs.needed == 'true'
+        with:
+          token: ${{ secrets.ENVPILOT_PROD_TOKEN }}
+          environment: production
+          required: |
+            WORKOS_CLIENT_ID
+            NEXT_PUBLIC_CONVEX_URL
+            SENTRY_CLI_DSN
+
+      - uses: ./.github/actions/setup
+        if: steps.guard.outputs.needed == 'true'
+
+      - name: Build and pack
+        if: steps.guard.outputs.needed == 'true'
+        working-directory: apps/cli
+        run: |
+          bun run build:binary --all
+          for binary in binaries/envpilot-*/envpilot*; do
+            for value in "$WORKOS_CLIENT_ID" "$NEXT_PUBLIC_CONVEX_URL"; do
+              if [ -z "$value" ] || ! grep -qaF "$value" "$binary"; then
+                echo "::error::$binary lacks a build-time value. Refusing to release it."
+                exit 1
+              fi
+            done
+          done
+          scripts/package-binaries.sh
+
+      - uses: actions/upload-artifact@v7
+        if: steps.guard.outputs.needed == 'true'
+        with:
+          name: cli-binaries
+          path: apps/cli/binaries/release
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+  # Built on Linux, so each one has to start on its own system first.
+  smoke:
+    name: Start binaries
+    needs: [publish, binaries]
+    if: needs.binaries.outputs.needed == 'true'
+    uses: ./.github/workflows/start-cli-binaries.yml
+    with:
+      version: ${{ needs.publish.outputs.version }}
+
+  release:
+    name: Release binaries
+    needs: [publish, smoke]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: cli-binaries
+          path: release
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          if gh release view "cli-v$VERSION" > /dev/null 2>&1; then
+            gh release delete "cli-v$VERSION" --yes
+          fi
+          gh release create "cli-v$VERSION" release/* \
+            --verify-tag \
+            --title "Envpilot CLI $VERSION" \
+            --notes "Install with \`curl -fsSL https://www.envpilot.dev/install.sh | sh\`, or download the file for your system." \
+            --latest=false
+
+  # Its own job, so a retry still runs it when the release is already up.
+  latest:
+    name: Point the installer at the release
+    needs: [publish, binaries, release]
+    if: ${{ !failure() && !cancelled() && needs.binaries.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update cli-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          gh release view cli-latest > /dev/null 2>&1 ||
+            gh release create cli-latest --target "$GITHUB_SHA" --latest=false \
+              --title "Envpilot CLI: latest version" \
+              --notes "The installer reads VERSION from here."
+          CURRENT=$(gh release download cli-latest -p VERSION -O - 2> /dev/null || true)
+          if [ "$(printf '%s\n' "$CURRENT" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
+            echo "The installer already points at $CURRENT, which is newer."
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag "$TAG"
-          git push origin "$TAG"
+          echo "$VERSION" > VERSION
+          gh release upload cli-latest VERSION --clobber

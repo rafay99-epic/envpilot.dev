@@ -57,8 +57,6 @@ function accessFromMeta(
   const role = normalizeOrgRole(meta?.unifiedRole ?? meta?.role);
   return {
     role,
-    // Owners are implicitly assigned to every project. The legacy server sends
-    // no `assigned`/`projectRole` for owners, so fall back to true for them.
     assigned:
       role === "owner" ||
       (meta?.assigned ??
@@ -89,7 +87,6 @@ export const syncCommand = new Command("sync")
   .option("--no-guard", "Skip pre-commit hook installation")
   .action(async (options) => {
     try {
-      // ── Step 1: Login ──────────────────────────────────────────────
       if (!isAuthenticated()) {
         console.log();
         info("Not logged in. Starting authentication...");
@@ -100,7 +97,6 @@ export const syncCommand = new Command("sync")
         info("Already authenticated.");
       }
 
-      // ── Step 2: Install commit guard + .gitignore ──────────────────
       ensureEnvInGitignore();
 
       if (options.guard !== false) {
@@ -115,7 +111,6 @@ export const syncCommand = new Command("sync")
 
       console.log();
 
-      // ── Step 3: Select org / project / environment ─────────────────
       let projectId: string;
       let organizationId: string;
       let environment: Environment;
@@ -130,7 +125,6 @@ export const syncCommand = new Command("sync")
         !options.project &&
         !options.env
       ) {
-        // Already initialized — use active project
         const active = getActiveProject(existingConfig);
         if (active) {
           projectId = active.projectId;
@@ -151,7 +145,6 @@ export const syncCommand = new Command("sync")
           organizationName = selection.selectedOrg.name;
         }
       } else {
-        // First time or user wants to pick — interactive selection
         const selection = await selectOrgProjectEnv({
           organization: options.organization,
           project: options.project,
@@ -166,7 +159,6 @@ export const syncCommand = new Command("sync")
 
         setUnifiedRole(orgUnifiedRole(selection.selectedOrg));
 
-        // Save config
         writeProjectConfigV2({
           version: 1 as const,
           activeProjectId: projectId,
@@ -201,7 +193,6 @@ export const syncCommand = new Command("sync")
       addToGitignore();
       setUpWorktrees();
 
-      // ── Step 4: Pull variables ─────────────────────────────────────
       console.log();
       let meta: CliVariablesMeta | undefined;
 
@@ -233,7 +224,6 @@ export const syncCommand = new Command("sync")
         return;
       }
 
-      // Build remote vars
       const remoteVars: Record<string, string> = {};
       for (const variable of variables) {
         remoteVars[variable.key] = variable.value;
@@ -252,24 +242,19 @@ export const syncCommand = new Command("sync")
         return;
       }
 
-      // Show diff
       console.log();
       console.log(chalk.bold("Changes:"));
       console.log();
       showDiff(diffResult.added, diffResult.removed, diffResult.changed);
       console.log();
 
-      // Make file writable before writing (may be read-only from previous sync)
       try {
         const fs = await import("node:fs");
         if (fs.existsSync(outputPath)) {
           fs.chmodSync(outputPath, 0o644);
         }
-      } catch {
-        // Ignore
-      }
+      } catch {}
 
-      // Write env file
       const comments: Record<string, string> = {};
       for (const variable of variables) {
         if (variable.description) {
@@ -278,9 +263,6 @@ export const syncCommand = new Command("sync")
       }
       writeEnvFile(outputPath, remoteVars, { sort: true, comments });
 
-      // Apply access-based file protection derived from THIS request's meta
-      // (never a stale global role), honoring the project's fileProtection
-      // preference.
       const access = accessFromMeta(meta, variables);
       const protection =
         existingConfig?.projects.find((p) => p.projectId === projectId)
@@ -291,14 +273,12 @@ export const syncCommand = new Command("sync")
         `Synced ${variables.length} variables to ${chalk.bold(outputPath)}`
       );
 
-      // Grant-only users only see variables explicitly shared with them.
       if (meta?.grantOnly) {
         info(
           "You have grant-only access to this project. You only see variables explicitly shared with you."
         );
       }
 
-      // Show protection status.
       const writable =
         protection === "never" ||
         (protection !== "always" && isFileWritable(access));

@@ -1,14 +1,3 @@
-// WorkOS AuthKit device authorization flow, over raw HTTP (no SDK).
-//
-// This replaces the old homegrown device-code + cliTokens login. The CLI now
-// obtains real AuthKit JWTs directly from WorkOS:
-//   1. requestDeviceCode()      → device_code + user_code + verification URL
-//   2. pollForToken(deviceCode) → poll until the user approves in the browser
-//   3. refreshAccessToken(rt)   → mint a new 5-minute access token on demand
-//
-// Endpoints & payloads follow the confirmed Stage-2 contract. The public
-// CLIENT_ID is injected at build time (see env.ts).
-
 import { z } from "zod";
 import { WORKOS_CLIENT_ID } from "./env.js";
 
@@ -25,8 +14,6 @@ function refreshRetryDelay(attempt: number): number {
   const ceiling = REFRESH_RETRY_BASE_MS * 2 ** attempt;
   return ceiling / 2 + Math.random() * (ceiling / 2);
 }
-
-// ── Response schemas ─────────────────────────────────────────────────────────
 
 const deviceCodeSchema = z.object({
   device_code: z.string(),
@@ -56,7 +43,6 @@ export type TokenResponse = z.infer<typeof tokenSchema>;
 
 const refreshSchema = z.object({
   access_token: z.string(),
-  // WorkOS MAY rotate the refresh token — persist whichever it returns.
   refresh_token: z.string(),
 });
 export type RefreshResponse = z.infer<typeof refreshSchema>;
@@ -86,9 +72,6 @@ export type RefreshOutcome =
       message: string;
     };
 
-// ── Errors ───────────────────────────────────────────────────────────────────
-
-/** Thrown for unrecoverable device-flow failures (denied/expired/network). */
 export class WorkosAuthError extends Error {
   constructor(
     message: string,
@@ -138,9 +121,6 @@ async function postForm(
   }
 }
 
-// ── Device flow ────────────────────────────────────────────────────────────
-
-/** Step 1: request a device + user code from WorkOS. */
 export async function requestDeviceCode(): Promise<DeviceCodeResponse> {
   assertConfigured();
   let result: { status: number; body: unknown };
@@ -173,7 +153,6 @@ export async function requestDeviceCode(): Promise<DeviceCodeResponse> {
   return parsed.data;
 }
 
-/** Discriminated outcome of a SINGLE poll attempt. */
 export type PollResult =
   | { status: "complete"; token: TokenResponse }
   | { status: "pending" }
@@ -182,18 +161,6 @@ export type PollResult =
   | { status: "expired" }
   | { status: "network" };
 
-/**
- * Step 2 (single attempt): poll the token endpoint once.
- *
- * Callers own the polling loop and the interval; this maps WorkOS's response
- * into a discriminated result:
- *   - 200                       → complete (tokens issued)
- *   - authorization_pending     → pending (keep polling)
- *   - slow_down                 → slow_down (increase interval, keep polling)
- *   - access_denied             → denied (stop)
- *   - expired_token             → expired (stop)
- *   - network / other           → network (transient; caller may retry)
- */
 export async function pollForToken(deviceCode: string): Promise<PollResult> {
   assertConfigured();
   let result: { status: number; body: unknown };
@@ -229,8 +196,6 @@ export async function pollForToken(deviceCode: string): Promise<PollResult> {
     case "expired_token":
       return { status: "expired" };
     default:
-      // An unrecognized 4xx/5xx — treat as transient so a hiccup doesn't abort
-      // an otherwise-live device flow.
       return { status: "network" };
   }
 }
@@ -255,8 +220,6 @@ function isTimeoutError(error: unknown): boolean {
 
 function transientCause(status: number): RefreshTransientCause | null {
   if (status === 429) return "rate_limited";
-  // A 408 is WorkOS answering, so it is upstream. "timeout" is reserved for
-  // our own abort, which the CLI treats as the user's network.
   if ([408, 500, 502, 503, 504].includes(status)) return "upstream";
   return null;
 }
@@ -344,8 +307,6 @@ export async function refreshAccessToken(
     message: "Session refresh failed. Try again.",
   };
 }
-
-// ── Helpers ────────────────────────────────────────────────────────────────
 
 function extractOauthError(body: unknown): string | null {
   if (body && typeof body === "object" && "error" in body) {

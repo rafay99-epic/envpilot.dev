@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
+import { pickEnvironment } from "../lib/validators.js";
 import {
   success,
   error,
@@ -40,8 +41,11 @@ import {
   type FormatType,
 } from "../lib/format-converter.js";
 import {
+  CLIError,
+  ErrorCodes,
   notAuthenticated,
   notInitialized,
+  unknownProject,
   handleError,
 } from "../lib/errors.js";
 import {
@@ -52,25 +56,13 @@ import {
 } from "../lib/roles.js";
 import type { Variable, ProjectEntry, VariablesMeta } from "../types/index.js";
 
-/** How a project's pulled .env permissions are managed. */
 type FileProtection = "auto" | "always" | "never";
 
-/**
- * The /api/cli/variables meta block, including the legacy role/projectRole
- * fields the server still returns (passthrough keys not surfaced by the typed
- * VariablesMeta schema).
- */
 type CliVariablesMeta = VariablesMeta & {
   role?: string | null;
   projectRole?: string | null;
 };
 
-/**
- * Build a ProjectAccess for THIS request from the /api/cli/variables meta.
- * Deriving from the per-request meta (not a stale global role) is what fixes
- * the cross-org bug where an owner-in-org-A value made a read-only developer's
- * file writable.
- */
 export function accessFromMeta(
   meta: CliVariablesMeta | undefined,
   variables: Variable[]
@@ -78,8 +70,6 @@ export function accessFromMeta(
   const role = normalizeOrgRole(meta?.unifiedRole ?? meta?.role);
   return {
     role,
-    // Owners are implicitly assigned to every project. The legacy server sends
-    // no `assigned`/`projectRole` for owners, so fall back to true for them.
     assigned:
       role === "owner" ||
       (meta?.assigned ??
@@ -120,7 +110,6 @@ export const pullCommand = new Command("pull")
         throw notAuthenticated();
       }
 
-      // --all: pull every linked project
       if (options.all) {
         if (options.env || options.file) {
           error("Cannot use --env or --file with --all.");
@@ -130,41 +119,33 @@ export const pullCommand = new Command("pull")
         return;
       }
 
-      // --project: pull specific project
       if (options.project) {
         const configV2 = readProjectConfigV2();
         if (!configV2) throw notInitialized();
 
         const project = resolveProject(configV2, options.project);
         if (!project) {
-          error(`Project not found: ${options.project}`);
-          console.log();
-          console.log("Linked projects:");
-          for (const p of configV2.projects) {
-            console.log(`  ${p.projectName || p.projectId} (${p.environment})`);
-          }
-          process.exit(1);
+          throw unknownProject(configV2, options.project);
         }
 
         await pullSingleProject(project, options);
         return;
       }
 
-      // Default: pull active project (V1 compat path)
       const projectConfig = readProjectConfig();
       if (!projectConfig) throw notInitialized();
 
-      // Check for .env files tracked by git
       checkTrackedFiles();
 
-      // Resolve the active V2 entry to honor its fileProtection preference.
       const configV2ForActive = readProjectConfigV2();
       const activeEntry = configV2ForActive
         ? getActiveProject(configV2ForActive)
         : null;
 
-      const environment =
-        options.env || projectConfig.environment || "development";
+      const environment = pickEnvironment(
+        options.env,
+        projectConfig.environment
+      );
       const fmt = (options.format || "env") as FormatType;
       if (!ALL_FORMATS.includes(fmt)) {
         error(`Unknown format: ${fmt}. Supported: ${ALL_FORMATS.join(", ")}`);
@@ -238,6 +219,9 @@ async function pullAllProjects(options: {
       );
       return true;
     } catch (err) {
+      if (err instanceof CLIError && err.code === ErrorCodes.NEEDS_INPUT) {
+        throw err;
+      }
       if (err instanceof Error) {
         error(`  Failed: ${err.message}`);
       }
@@ -271,6 +255,7 @@ async function pullAllProjects(options: {
     warning(
       `Pulled ${totalPulled}/${totalPulled + totalFailed} projects. ${totalFailed} failed.`
     );
+    process.exitCode = 1;
   }
 }
 
@@ -288,7 +273,7 @@ async function pullSingleProject(
 ): Promise<void> {
   checkTrackedFiles();
 
-  const environment = options.env || project.environment;
+  const environment = pickEnvironment(options.env, project.environment);
   const fmt = (options.format || "env") as FormatType;
   const outputPath =
     options.file ||
@@ -308,14 +293,6 @@ async function pullSingleProject(
   );
 }
 
-/**
- * Materialise a project's secret files alongside the .env.
- *
- * Deliberately additive and opt-in: `pull` has always produced exactly one
- * file, and silently scattering keystores through someone's tree would be a
- * surprising change of contract. The work itself is the same as
- * `envpilot files pull`.
- */
 async function pullSecretFiles(
   projectId: string,
   environment: string,
@@ -335,16 +312,11 @@ async function pullSecretFiles(
   );
   const statuses = new Map(statusEntries);
 
-  // --dry-run still previews WHICH files would be written and their current
-  // drift, it just never downloads content or touches the disk.
   if (dryRun) {
     console.log();
     info(`${files.length} secret file(s) for ${environment}:`);
     for (const file of files) {
       const status = statuses.get(file._id) ?? "modified";
-      // Permission drift is drift: a real pull chmods a byte-identical file
-      // whose mode was loosened, so a preview that calls it "in-sync" is
-      // lying about what the pull will do.
       const label =
         status === "in-sync" && !modeMatches(root, file.path, file.mode)
           ? "wrong-mode"
@@ -365,13 +337,9 @@ async function pullSecretFiles(
     );
     for (const file of conflicts) console.log(`    ${file.path}`);
     info("Re-run with --force to replace them.");
-    // FAILURE, not a warning. Reporting success here made `pull --all` count
-    // the project as pulled while its keystores were never written — the
-    // build then fails somewhere far less obvious.
     return false;
   }
 
-  // .gitignore before the write, never after.
   ignoreSecretFilePaths(
     root,
     files.map((f) => f.path)
@@ -381,7 +349,6 @@ async function pullSecretFiles(
   const filesToWrite: typeof files = [];
   for (const file of files) {
     if (statuses.get(file._id) === "in-sync") {
-      // Repair loosened permissions without re-downloading anything.
       if (!modeMatches(root, file.path, file.mode)) {
         applyMode(root, file.path, file.mode);
       }
@@ -412,14 +379,6 @@ async function pullSecretFiles(
   return true;
 }
 
-/**
- * Pull a project's variables and, when asked, its secret files.
- *
- * Every caller routes through here — the default path, --project, and --all —
- * so `--files` cannot be silently dropped by one of them. The variables pull
- * returns early when a project has none; files still run after it, because a
- * project can legitimately have secret files and no variables.
- */
 async function pullProject(
   project: {
     projectId: string;
@@ -448,8 +407,6 @@ async function pullProject(
       options.dryRun
     );
     if (!ok) {
-      // Propagate: `pull --all` must not count this project as pulled, and a
-      // single-project pull must exit nonzero so CI notices.
       throw new Error(
         "Secret files were not written — local copies differ from the server. Re-run with --force."
       );
@@ -489,8 +446,6 @@ async function pullProjectVariables(
     }
   );
 
-  // Environment-scope notice for scoped developers (server withholds vars
-  // outside the developer's assigned environments).
   if (meta?.scopeRestricted && meta.environmentScope?.length) {
     info(
       `Your access is scoped to ${meta.environmentScope.join(", ")}; variables in other environments are withheld.`
@@ -532,7 +487,9 @@ async function pullProjectVariables(
   }
 
   if (!options.force && Object.keys(localVars).length > 0) {
-    const { proceed } = await inquirer.prompt([
+    const { proceed } = await ask(
+      "Pass --force to overwrite it, or --dry-run to only see the changes."
+    )([
       {
         type: "confirm",
         name: "proceed",
@@ -547,15 +504,12 @@ async function pullProjectVariables(
     }
   }
 
-  // Make file writable before writing (may be read-only from previous pull)
   try {
     const fs = await import("node:fs");
     if (fs.existsSync(outputPath)) {
       fs.chmodSync(outputPath, 0o644);
     }
-  } catch {
-    // Ignore — file may not exist yet
-  }
+  } catch {}
 
   const fmt = (options.format || "env") as FormatType;
   if (fmt === "env") {
@@ -576,8 +530,6 @@ async function pullProjectVariables(
     fs.writeFileSync(outputPath, output, "utf-8");
   }
 
-  // Apply access-based file protection derived from THIS request's meta (never
-  // a stale global role), honoring the project's fileProtection preference.
   const access = accessFromMeta(meta, variables);
   const protection = project.fileProtection ?? "auto";
   applyFileProtection(outputPath, access, protection);
@@ -586,14 +538,12 @@ async function pullProjectVariables(
     `Downloaded ${variables.length} variables to ${chalk.bold(outputPath)}`
   );
 
-  // Grant-only users only see variables explicitly shared with them.
   if (meta?.grantOnly) {
     info(
       "You have grant-only access to this project. You only see variables explicitly shared with you."
     );
   }
 
-  // Show protection status.
   const writable =
     protection === "never" ||
     (protection !== "always" && isFileWritable(access));

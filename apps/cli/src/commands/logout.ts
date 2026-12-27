@@ -41,8 +41,6 @@ export const logoutCommand = new Command("logout")
           removeAccount(account.id);
         }
 
-        // clearAuth() also purges the run cache; there's no active account
-        // left, but calling it reuses the same cache-purge path.
         clearAuth();
 
         success(`Logged out of all ${accounts.length} accounts.`);
@@ -51,12 +49,10 @@ export const logoutCommand = new Command("logout")
 
       const activeAccount = getActiveAccount();
 
-      // Best-effort remote sign-out: revoke the WorkOS session + device record.
       if (activeAccount?.sessionId) {
         await revokeDeviceSession(activeAccount.sessionId);
       }
 
-      // Clear local config (removes the active account, purges run cache).
       const { newActiveId } = clearAuth();
 
       success(

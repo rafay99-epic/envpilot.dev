@@ -1,8 +1,9 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
-import { info, success, warning, withSpinner } from "../lib/ui.js";
+import { ask, canPrompt } from "../lib/prompt.js";
+import { info, passOneOf, success, warning, withSpinner } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
+import { pickEnvironment } from "../lib/validators.js";
 import { orgUnifiedRole, setUpWorktrees } from "./init.js";
 import {
   isAuthenticated,
@@ -23,7 +24,6 @@ import {
   notAuthenticated,
 } from "../lib/errors.js";
 import {
-  environmentSchema,
   type Environment,
   type Organization,
   type Project,
@@ -38,10 +38,6 @@ type CreateOptions = {
   json?: boolean;
 };
 
-/**
- * The organization to create in: the one named, else the only one. With
- * several and none named, a person is asked; a script or agent gets the list.
- */
 export async function pickOrganization(
   organizations: readonly Organization[],
   wanted: string | undefined,
@@ -70,7 +66,7 @@ export async function pickOrganization(
   if (!ask) {
     throw new CLIError(
       "You are in several organizations. Say which one.",
-      ErrorCodes.INVALID_INPUT,
+      ErrorCodes.NEEDS_INPUT,
       `Add --organization with one of: ${slugs}`
     );
   }
@@ -81,7 +77,7 @@ export async function pickOrganization(
 async function askOrganization(
   organizations: readonly Organization[]
 ): Promise<string> {
-  const { orgId } = await inquirer.prompt([
+  const { orgId } = await ask(passOneOf("-o", organizations))([
     {
       type: "list",
       name: "orgId",
@@ -94,7 +90,6 @@ async function askOrganization(
 
 type LinkResult = "linked" | "kept" | "failed" | "skipped";
 
-/** Link the directory, unless it already has a link: that is a working setup. */
 function linkDirectory(
   project: Project,
   organization: Organization,
@@ -116,15 +111,11 @@ function linkDirectory(
     ],
   });
   addToGitignore();
-  // Linked from here on. The active project is only a default for commands run
-  // elsewhere, so failing to save it does not undo the link.
   try {
     setActiveOrganizationId(organization._id);
     setActiveProjectId(project._id);
     setUnifiedRole(orgUnifiedRole(organization));
-  } catch {
-    // `envpilot switch` sets it again.
-  }
+  } catch {}
   return "linked";
 }
 
@@ -133,17 +124,10 @@ async function createProject(
   options: CreateOptions
 ): Promise<void> {
   if (!isAuthenticated()) throw notAuthenticated();
-  const environment = environmentSchema.safeParse(options.env);
-  if (!environment.success) {
-    throw new CLIError(
-      `Unknown environment: ${options.env}`,
-      ErrorCodes.INVALID_INPUT,
-      "Use development, staging or production."
-    );
-  }
+  const environment = pickEnvironment(options.env, "development");
 
   const api = createAPIClient();
-  const canAsk = Boolean(process.stdin.isTTY && !options.json);
+  const canAsk = canPrompt() && !options.json;
   const organization = await pickOrganization(
     await api.listOrganizations(),
     options.organization,
@@ -160,21 +144,17 @@ async function createProject(
     ? await create()
     : await withSpinner("Creating project...", create);
 
-  // The project exists from here on, so a link that fails is reported next to
-  // it: failing the whole command would send the caller back to create it again.
   let link: LinkResult = "skipped";
   let linkError: string | undefined;
   try {
-    if (options.link)
-      link = linkDirectory(project, organization, environment.data);
+    if (options.link) link = linkDirectory(project, organization, environment);
   } catch (err) {
     link = "failed";
     linkError = err instanceof Error ? err.message : String(err);
   }
-  const linkCommand = `envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug || project._id} -e ${environment.data}`;
+  const linkCommand = `envpilot init${link === "kept" ? " --add" : ""} -o ${organization.slug} -p ${project.slug || project._id} -e ${environment}`;
 
   if (options.json) {
-    // stdout carries the JSON alone.
     if (link === "linked") setUpWorktrees({ quiet: true });
     console.log(
       JSON.stringify({
@@ -192,7 +172,7 @@ async function createProject(
     `Created ${chalk.bold(project.name)} (${project.slug || project._id}) in ${organization.name}`
   );
   if (link === "linked") {
-    info(`This directory is now linked to it (${environment.data}).`);
+    info(`This directory is now linked to it (${environment}).`);
     console.log(
       `  ${chalk.cyan("envpilot push")}     Upload your local .env to it`
     );

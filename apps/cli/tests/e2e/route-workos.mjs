@@ -1,0 +1,10 @@
+/** Loaded into the CLI under test: sends WorkOS calls to the fake server. */
+const real = globalThis.fetch;
+globalThis.fetch = (input, init) =>
+  real(
+    String(input).replace(
+      "https://api.workos.com",
+      process.env.NEXT_PUBLIC_CONVEX_URL
+    ),
+    init
+  );

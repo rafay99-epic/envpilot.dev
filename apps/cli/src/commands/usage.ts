@@ -1,7 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import {
-  error,
   info,
   header,
   keyValue,
@@ -10,13 +9,15 @@ import {
   blank,
 } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
-import { isAuthenticated, getActiveOrganizationId } from "../lib/config.js";
-import { readProjectConfig } from "../lib/project-config.js";
-import { notAuthenticated, handleError } from "../lib/errors.js";
+import { isAuthenticated } from "../lib/config.js";
+import { pickOrganizationId } from "../lib/target.js";
+import {
+  notAuthenticated,
+  notInOrganization,
+  handleError,
+} from "../lib/errors.js";
+import { printJson } from "../lib/json-output.js";
 
-/**
- * Format a usage ratio with color coding
- */
 function formatUsage(current: number, limit: number | null): string {
   const limitStr = limit === null ? "unlimited" : String(limit);
   const ratio = `${current}/${limitStr}`;
@@ -27,16 +28,13 @@ function formatUsage(current: number, limit: number | null): string {
   return chalk.green(ratio);
 }
 
-/**
- * Format a feature status
- */
 function featureStatus(enabled: boolean): string {
   return enabled ? chalk.green("Enabled") : chalk.dim("Disabled (Pro)");
 }
 
 export const usageCommand = new Command("usage")
   .description("Show plan usage and limits for the active organization")
-  .option("-o, --organization <id>", "Organization ID")
+  .option("-o, --organization <id>", "Organization ID or slug")
   .option("--json", "Output as JSON")
   .action(async (options) => {
     try {
@@ -45,54 +43,17 @@ export const usageCommand = new Command("usage")
       }
 
       const api = createAPIClient();
-      const projectConfig = readProjectConfig();
-
-      // Resolve organization ID
-      let organizationId =
-        options.organization ||
-        projectConfig?.organizationId ||
-        getActiveOrganizationId();
-
-      // If no org ID found, try to auto-select
-      if (!organizationId) {
-        const orgs = await withSpinner(
-          "Fetching organizations...",
-          async () => {
-            return api.listOrganizations();
-          }
+      const usage = await withSpinner("Fetching usage...", async () => {
+        const organizationId = await pickOrganizationId(
+          api,
+          options.organization
         );
+        if (!organizationId) throw notInOrganization();
+        return api.getUsage(organizationId);
+      });
 
-        if (orgs.length === 0) {
-          error("No organizations found.");
-          process.exit(1);
-        }
+      if (options.json) return printJson(usage);
 
-        if (orgs.length === 1) {
-          organizationId = orgs[0]._id;
-        } else {
-          error(
-            "Multiple organizations found. Use --organization to specify one."
-          );
-          console.log();
-          for (const org of orgs) {
-            console.log(
-              `  ${org.name} (${org.slug}): --organization ${org._id}`
-            );
-          }
-          process.exit(1);
-        }
-      }
-
-      const usage = await withSpinner("Fetching usage...", () =>
-        api.getUsage(organizationId!)
-      );
-
-      if (options.json) {
-        console.log(JSON.stringify(usage, null, 2));
-        return;
-      }
-
-      // Plan header
       const tierLabel =
         usage.tier === "pro" ? chalk.green("Pro") : chalk.white("Free");
       header(`Plan: ${tierLabel}`);
@@ -103,7 +64,6 @@ export const usageCommand = new Command("usage")
         blank();
       }
 
-      // Resource usage
       header("Resource Usage");
       blank();
 
@@ -118,7 +78,6 @@ export const usageCommand = new Command("usage")
       ]);
       blank();
 
-      // Variables per project
       if (usage.usage.variablesPerProject.length > 0) {
         header("Variables per Project");
         blank();
@@ -136,7 +95,6 @@ export const usageCommand = new Command("usage")
         blank();
       }
 
-      // Features
       header("Features");
       blank();
 

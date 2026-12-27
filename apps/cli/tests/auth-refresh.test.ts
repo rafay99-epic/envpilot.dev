@@ -3,6 +3,7 @@ import type { Account } from "../src/types/index.js";
 
 const mocks = vi.hoisted(() => ({
   getActiveAccount: vi.fn(),
+  refreshExclusively: vi.fn(),
   refreshAccessToken: vi.fn(),
   commitRefreshedTokens: vi.fn(),
   expireAccountSession: vi.fn(),
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../src/lib/config.js", () => ({
   getActiveAccount: mocks.getActiveAccount,
+  refreshExclusively: mocks.refreshExclusively,
   commitRefreshedTokens: mocks.commitRefreshedTokens,
   expireAccountSession: mocks.expireAccountSession,
 }));
@@ -38,6 +40,9 @@ describe("ensureFreshAccessToken", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.isTokenExpiring.mockReturnValue(true);
+    mocks.refreshExclusively.mockImplementation((id, refresh) =>
+      refresh(account(id))
+    );
   });
 
   it("finishes for the account that started the refresh", async () => {

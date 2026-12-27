@@ -18,9 +18,10 @@ Often not. The CLI authenticates as a **person** through a browser device flow, 
 
 ## Non-interactive rules
 
-Every command that would prompt takes flags to answer instead:
+A command never waits for an answer nobody can give. Without a terminal, or with `CI` or `ENVPILOT_NONINTERACTIVE` set, it stops with exit code 6 and names the flag to pass. Give the answers up front:
 
 ```bash
+envpilot init -o acme -p web -e development
 envpilot pull --env production --force --quiet
 envpilot push --env staging --merge --force
 envpilot secrets rm OLD_FLAG -e staging --yes
@@ -28,7 +29,23 @@ envpilot files pull -e production --force
 envpilot run --env production --quiet --no-cache -- ./deploy.sh
 ```
 
-Add `--json` where it is offered (`list`, `usage`, `requests`) and parse that instead of scraping human output, which is free to change.
+## JSON output
+
+Add `--json` and parse that instead of the text for people, which is free to change. It works on `whoami`, `accounts`, `config list`, `list`, `usage`, `requests`, `files list`, `files status`, `doctor` and `projects create`.
+
+- stdout holds one JSON value and nothing else. Progress goes to stderr.
+- Nothing found is `[]`, with exit code 0.
+- A failure is an object with a stable `code`, plus a non-zero [exit code](#exit-codes):
+
+```json
+{
+  "error": {
+    "code": "NEEDS_INPUT",
+    "message": "You are in several organizations. Say which one.",
+    "suggestion": "Pass -o with one of: acme, beta."
+  }
+}
+```
 
 ## Keeping secrets out of argv
 
@@ -52,7 +69,18 @@ envpilot secrets set API_KEY=sk_live_…
 envpilot run -- npm test || exit 1
 ```
 
-Other commands exit non-zero on failure — including the deliberate refusals, such as `files pull` declining to overwrite a locally modified file.
+Other commands use these:
+
+| Code | Meaning                                                                                      |
+| ---- | -------------------------------------------------------------------------------------------- |
+| 0    | It worked                                                                                    |
+| 1    | It failed, or refused on purpose, such as `files pull` declining to overwrite a changed file |
+| 2    | Not signed in, or the session expired                                                        |
+| 3    | Your role does not allow it                                                                  |
+| 4    | A plan limit                                                                                 |
+| 5    | `run` refused to start with secrets missing                                                  |
+| 6    | It needs an answer and there is no terminal. The message names the flag                      |
+| 130  | You cancelled a prompt                                                                       |
 
 ## Failures worth recognising
 
@@ -80,5 +108,5 @@ If the CLI seems to be acting on the wrong project, it is almost always the acti
 ## Limits
 
 - No headless login. A device flow needs a browser.
+- A request that gets no answer fails after 60 seconds. Set `ENVPILOT_TIMEOUT_MS` to change that.
 - The version check fails **open** on network errors, so an outage never blocks your commands; it also means a stale CLI can go unflagged offline.
-- Machine-readable output exists for some commands, not all; where `--json` is absent, treat output as human-facing and subject to change.

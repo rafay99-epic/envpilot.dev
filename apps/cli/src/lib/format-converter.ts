@@ -19,8 +19,6 @@ export interface SerializeMeta {
   prefix?: string;
 }
 
-// ── Serialize ──────────────────────────────────────────────
-
 export function serialize(
   vars: Record<string, string>,
   format: FormatType,
@@ -44,8 +42,6 @@ export function serialize(
   }
 }
 
-// ── Parse ──────────────────────────────────────────────────
-
 export function parse(
   content: string,
   format: FormatType,
@@ -68,8 +64,6 @@ export function parse(
       return parseNetlify(content);
   }
 }
-
-// ── Helpers ────────────────────────────────────────────────
 
 export function getFileExtension(format: FormatType): string {
   switch (format) {
@@ -129,8 +123,6 @@ export function getDefaultFilename(
   }
 }
 
-// ── Format: env ────────────────────────────────────────────
-
 function serializeEnv(
   vars: Record<string, string>,
   meta?: SerializeMeta
@@ -148,8 +140,6 @@ function serializeEnv(
   }
   return lines.join("\n") + stringifyEnv(vars, { sort: true });
 }
-
-// ── Format: JSON ───────────────────────────────────────────
 
 function serializeJson(vars: Record<string, string>): string {
   const sorted = Object.keys(vars)
@@ -179,8 +169,6 @@ function parseJson(content: string): Record<string, string> {
   }
   return result;
 }
-
-// ── Format: YAML ───────────────────────────────────────────
 
 function yamlQuote(value: string): string {
   if (
@@ -234,7 +222,6 @@ function parseYaml(content: string): Record<string, string> {
 
     const colonIndex = trimmed.indexOf(": ");
     if (colonIndex === -1) {
-      // Handle "key:" with no value
       if (trimmed.endsWith(":")) {
         const key = trimmed.slice(0, -1).trim();
         if (key && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
@@ -247,10 +234,8 @@ function parseYaml(content: string): Record<string, string> {
     const key = trimmed.substring(0, colonIndex).trim();
     let value = trimmed.substring(colonIndex + 2).trim();
 
-    // Skip nested YAML (indented or complex keys)
     if (line.startsWith(" ") || line.startsWith("\t")) continue;
 
-    // Unquote value
     if (
       (value.startsWith('"') && value.endsWith('"')) ||
       (value.startsWith("'") && value.endsWith("'"))
@@ -272,8 +257,6 @@ function parseYaml(content: string): Record<string, string> {
   }
   return result;
 }
-
-// ── Format: Docker Compose ─────────────────────────────────
 
 function serializeDockerCompose(
   vars: Record<string, string>,
@@ -305,7 +288,6 @@ function parseDockerCompose(content: string): Record<string, string> {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
 
-    // Detect indentation level
     const indent = line.length - line.trimStart().length;
 
     if (trimmed === "environment:") {
@@ -315,14 +297,12 @@ function parseDockerCompose(content: string): Record<string, string> {
     }
 
     if (inEnvironment) {
-      // Exit environment section if we see a key at or above environment's indent level
       if (indent <= environmentIndent && trimmed !== "") {
         inEnvironment = false;
         environmentIndent = -1;
         continue;
       }
 
-      // Handle list format: - KEY=value
       if (trimmed.startsWith("- ")) {
         const entry = trimmed.slice(2);
         const eqIdx = entry.indexOf("=");
@@ -342,7 +322,6 @@ function parseDockerCompose(content: string): Record<string, string> {
         continue;
       }
 
-      // Handle map format: KEY: value
       const colonIndex = trimmed.indexOf(": ");
       if (colonIndex !== -1) {
         const key = trimmed.substring(0, colonIndex).trim();
@@ -374,8 +353,6 @@ function parseDockerCompose(content: string): Record<string, string> {
   }
   return result;
 }
-
-// ── Format: AWS Parameter Store ────────────────────────────
 
 function serializeAws(
   vars: Record<string, string>,
@@ -411,7 +388,6 @@ function parseAws(content: string, prefix?: string): Record<string, string> {
     if (prefix && name.startsWith(prefix + "/")) {
       key = name.substring(prefix.length + 1);
     } else {
-      // Extract last segment after final /
       const lastSlash = name.lastIndexOf("/");
       key = lastSlash !== -1 ? name.substring(lastSlash + 1) : name;
     }
@@ -422,8 +398,6 @@ function parseAws(content: string, prefix?: string): Record<string, string> {
   }
   return result;
 }
-
-// ── Format: Vercel ─────────────────────────────────────────
 
 function serializeVercel(vars: Record<string, string>): string {
   const sorted = Object.keys(vars)
@@ -456,8 +430,6 @@ function parseVercel(content: string): Record<string, string> {
   }
   return result;
 }
-
-// ── Format: Netlify ────────────────────────────────────────
 
 function tomlQuote(value: string): string {
   const escaped = value
@@ -494,9 +466,6 @@ function parseNetlify(content: string): Record<string, string> {
   for (const line of lines) {
     const trimmed = line.trim();
 
-    // Check for section headers. Netlify exposes env vars both under the
-    // global [build.environment] block and under context-scoped blocks like
-    // [context.production.environment] or [context.deploy-preview.environment].
     if (trimmed.startsWith("[")) {
       inBuildEnv =
         trimmed === "[build.environment]" ||
@@ -507,14 +476,12 @@ function parseNetlify(content: string): Record<string, string> {
     if (!inBuildEnv) continue;
     if (!trimmed || trimmed.startsWith("#")) continue;
 
-    // Parse KEY = "value"
     const eqIndex = trimmed.indexOf("=");
     if (eqIndex === -1) continue;
 
     const key = trimmed.substring(0, eqIndex).trim();
     let value = trimmed.substring(eqIndex + 1).trim();
 
-    // Unquote TOML string
     if (value.startsWith('"') && value.endsWith('"')) {
       value = value.slice(1, -1);
       value = value
@@ -524,7 +491,6 @@ function parseNetlify(content: string): Record<string, string> {
         .replace(/\\"/g, '"')
         .replace(/\\\\/g, "\\");
     } else if (value.startsWith("'") && value.endsWith("'")) {
-      // TOML literal string — no escape processing
       value = value.slice(1, -1);
     }
 

@@ -1,20 +1,3 @@
-// Convex-first API client.
-//
-// Stage 2 cutover: the CLI now authenticates with real WorkOS AuthKit JWTs and
-// talks DIRECTLY to Convex for all non-vault data (organizations, projects,
-// variable metadata, variable requests, tier/usage). The ONLY calls that still
-// go over HTTP to the Next.js app are the WorkOS-Vault crypto paths — reading
-// decrypted secret VALUES and writing (encrypting) them — because those need
-// the server-side WORKOS_API_KEY. Those requests now carry a
-// `Authorization: Bearer <WorkOS JWT>` header instead of the old cliTokens
-// bearer.
-//
-// Auth freshness: WorkOS access tokens live 5 minutes. Every Convex call and
-// every vault request first runs ensureFreshAccessToken(), which decodes the
-// stored token's `exp` and refreshes (rotating the refresh token) when it is
-// expired or within 60s of expiring, persisting the result to the active
-// account.
-
 import { ConvexHttpClient } from "convex/browser";
 import {
   makeFunctionReference,
@@ -27,6 +10,7 @@ import {
   commitRefreshedTokens,
   expireAccountSession,
   getActiveAccount,
+  refreshExclusively,
   type AccountRefreshAttempt,
 } from "./config.js";
 import { isTokenExpiring } from "./jwt.js";
@@ -46,15 +30,6 @@ import type {
 } from "../types/index.js";
 import type { CreateVariableRequestBody } from "./variable-requests.js";
 
-// ============================================================================
-// Errors
-// ============================================================================
-
-/**
- * Custom error class for API errors. `statusCode` is preserved so callers can
- * branch on it (e.g. `request.ts` treats a 403 from createVariableRequest as
- * "not allowed to create — submit a request instead").
- */
 export class APIError extends Error {
   constructor(
     message: string,
@@ -65,10 +40,6 @@ export class APIError extends Error {
     this.name = "APIError";
   }
 }
-
-// ============================================================================
-// Auth: fresh WorkOS access token
-// ============================================================================
 
 const refreshesInFlight = new Map<string, Promise<string>>();
 
@@ -91,8 +62,6 @@ async function refreshAccount(account: Account): Promise<string> {
   for (let supersedeAttempt = 0; supersedeAttempt < 2; supersedeAttempt++) {
     const outcome = await refreshAccessToken(attempt.refreshToken);
     if (outcome.kind === "transient") {
-      // Unreachable WorkOS is this machine's network, not a bug, so it gets
-      // its own code and is not reported. Other transient causes are.
       const offline =
         outcome.cause === "timeout" || outcome.cause === "network";
       throw new APIError(
@@ -154,7 +123,12 @@ async function ensureFreshAccessTokenForAccount(
   const existing = refreshesInFlight.get(account.id);
   if (existing) return existing;
 
-  const refresh = refreshAccount(account).finally(() => {
+  const refresh = refreshExclusively(account.id, async (current) => {
+    if (!current) throw expiredSessionError();
+    return isTokenExpiring(current.accessToken)
+      ? refreshAccount(current)
+      : current.accessToken;
+  }).finally(() => {
     if (refreshesInFlight.get(account.id) === refresh) {
       refreshesInFlight.delete(account.id);
     }
@@ -163,28 +137,14 @@ async function ensureFreshAccessTokenForAccount(
   return refresh;
 }
 
-/**
- * Resolves once no token refresh is running. WorkOS replaces the refresh token
- * each time, so exiting before the new one is saved would sign the user out.
- */
+// WorkOS replaces the refresh token each time, so exiting before the new one
+// is saved would sign the user out.
 export async function refreshesSettled(): Promise<void> {
-  // Work still running can start another one while this waits.
   while (refreshesInFlight.size > 0) {
     await Promise.allSettled(refreshesInFlight.values());
   }
 }
 
-// ============================================================================
-// Convex client + function references
-// ============================================================================
-
-/**
- * Build a ConvexHttpClient authed with a freshly-minted WorkOS JWT.
- *
- * NOTE: ConvexHttpClient.setAuth takes a token STRING (unlike the reactive
- * client's fetcher), so we resolve the fresh token up front and set it. Every
- * call therefore carries a non-expired JWT.
- */
 export async function getConvexClient(): Promise<ConvexHttpClient> {
   if (!CONVEX_URL) {
     throw new APIError(
@@ -194,7 +154,35 @@ export async function getConvexClient(): Promise<ConvexHttpClient> {
     );
   }
   const token = await ensureFreshAccessToken();
-  const client = new ConvexHttpClient(CONVEX_URL);
+  return authedClient(token);
+}
+
+const REQUEST_TIMEOUT_MS = 60_000;
+
+function authedClient(token: string): ConvexHttpClient {
+  const client = new ConvexHttpClient(CONVEX_URL, {
+    fetch: async (input, init) => {
+      try {
+        const response = await fetch(input, {
+          ...init,
+          signal: AbortSignal.timeout(
+            Number(process.env.ENVPILOT_TIMEOUT_MS) || REQUEST_TIMEOUT_MS
+          ),
+        });
+        // Read here, so the limit also covers an answer that stops halfway.
+        return new Response(await response.arrayBuffer(), response);
+      } catch (error) {
+        if (!(error instanceof Error) || error.name !== "TimeoutError") {
+          throw error;
+        }
+        throw new APIError(
+          "Envpilot did not answer in time. If you were changing something, check whether it went through before trying again.",
+          0,
+          "TIMEOUT"
+        );
+      }
+    },
+  });
   client.setAuth(token);
   return client;
 }
@@ -210,15 +198,8 @@ async function getConvexClientForAccount(
     );
   }
   const token = await ensureFreshAccessTokenForAccount(account);
-  const client = new ConvexHttpClient(CONVEX_URL);
-  client.setAuth(token);
-  return client;
+  return authedClient(token);
 }
-
-// String-based function references decouple the shipped CLI from
-// convex/_generated (which references the whole backend and may not be
-// generated at CLI build time). Args/returns are typed here against the
-// confirmed contract.
 
 type OrgRow = {
   _id: string;
@@ -259,8 +240,6 @@ type OrganizationUsage = {
   usage: UsageInfo["usage"];
 } | null;
 
-// Direct-to-Convex value read/write (Stage 3, Phase 2) — replaces the deleted
-// /api/cli/variables{,/bulk} and /api/cli/variable-requests vault routes.
 type PulledVariableRow = {
   _id: string;
   key: string;
@@ -274,7 +253,6 @@ type PulledVariableRow = {
   updatedAt: number;
   access: "read" | "write";
 };
-/** Metadata row from features/files/queries:list. Never contains content. */
 export type SecretFileRow = {
   _id: string;
   name: string;
@@ -293,7 +271,6 @@ export type SecretFileRow = {
   access: "read" | "write";
 };
 
-/** One decrypted file. Content is base64. */
 export type SecretFileContent = {
   name: string;
   path: string;
@@ -314,25 +291,15 @@ type PullMeta = {
   hasWriteAccess: boolean;
   scopeRestricted: boolean;
   decryptionFailures?: string[];
-  /**
-   * The server's row cap when the read was capped. Absent on deployments
-   * predating truncation reporting, which is indistinguishable from "not
-   * truncated" — that is the pre-existing behaviour, not a regression.
-   */
   truncatedAt?: number;
-  /** Resolved capability map (additive; absent on older deployments). */
   capabilities?: Record<string, boolean>;
 };
 type PullValuesResult = { variables: PulledVariableRow[]; meta: PullMeta };
 
-/** Result of the metadata-only fingerprint check used by `run`. */
 export interface FingerprintCheck {
   fingerprint: string;
-  /** Accessible variables in the project across ALL environments. */
   totalAccessible: number;
-  /** Accessible variables matching the requested environment. */
   matchingCount: number;
-  /** Accessible variables that exist only in other environments. */
   otherEnvKeys: Array<{ key: string; environments: string[] }>;
 }
 export type PushBulkResult = {
@@ -342,7 +309,6 @@ export type PushBulkResult = {
   total: number;
   skipped?: number;
   deniedKeys?: string[];
-  /** One entry per key proposed instead of written (protected environment). */
   requested?: Array<{ key: string; requestId: string }>;
 };
 type PushVariableInput = {
@@ -352,8 +318,6 @@ type PushVariableInput = {
   isSensitive?: boolean;
 };
 
-/** Result of a single create/update-with-value action: a direct write, or a
- * filed proposal when the target environment is protected. */
 type ValueWriteResult =
   { _id: string } | { requested: true; requestId: string };
 
@@ -361,7 +325,6 @@ export type ChangeRequestStatus =
   "pending" | "applied" | "rejected" | "canceled" | "expired";
 export type ChangeRequestKind =
   "create" | "update" | "delete" | "restore" | "rollback";
-/** Row shape returned by changeRequests/queries:listForProject. */
 export type ChangeRequestRow = {
   _id: string;
   resourceType: "variable" | "account" | "file";
@@ -648,15 +611,6 @@ async function convexAction<Ref extends FunctionReference<"action">>(
   return client.action(ref, ...args);
 }
 
-// ============================================================================
-// Device-session record / revoke (display + remote sign-out only)
-// ============================================================================
-
-/**
- * Record this CLI device as an active session so it shows up in the web
- * active-sessions UI and can be remotely revoked. Best-effort: a failure here
- * must never block a successful login.
- */
 export async function recordDeviceSession(
   deviceName: string,
   sessionId: string
@@ -667,22 +621,13 @@ export async function recordDeviceSession(
       clientType: "cli",
       sessionId,
     });
-  } catch {
-    // Non-fatal — the session record is a convenience, not load-bearing.
-  }
+  } catch {}
 }
 
-/**
- * Best-effort remote revoke of a device session by its WorkOS session id.
- * Used on logout so the session disappears from the active-sessions UI and the
- * WorkOS session is invalidated server-side.
- */
 export async function revokeDeviceSession(sessionId: string): Promise<void> {
   try {
     await convexMutation(refs.deviceSessionRevoke, { sessionId });
-  } catch {
-    // Non-fatal — local credentials are cleared regardless.
-  }
+  } catch {}
 }
 
 export async function revokeDeviceSessionForAccount(
@@ -692,14 +637,8 @@ export async function revokeDeviceSessionForAccount(
   try {
     const client = await getConvexClientForAccount(account);
     await client.mutation(refs.deviceSessionRevoke, { sessionId });
-  } catch {
-    // Non-fatal — local credentials are cleared regardless.
-  }
+  } catch {}
 }
-
-// ============================================================================
-// Feature helpers
-// ============================================================================
 
 function numericFeature(
   resolved: ResolvedFeatures,
@@ -719,19 +658,7 @@ function booleanFeature(
   return typeof value === "boolean" ? value : fallback;
 }
 
-// ============================================================================
-// API client
-// ============================================================================
-
 export class APIClient {
-  // ============================================
-  // High-level methods — DIRECT to Convex
-  // ============================================
-
-  /**
-   * Current authenticated user. Verifies the session is live server-side (an
-   * authed Convex query) and returns the identity captured at login.
-   */
   async getCurrentUser(): Promise<User> {
     const account = getActiveAccount();
     if (!account) {
@@ -741,12 +668,10 @@ export class APIClient {
         "NOT_AUTHENTICATED"
       );
     }
-    // Round-trips to Convex with a fresh JWT; throws if the session is dead.
     await convexQuery(refs.listOrganizations, {});
     return account.user;
   }
 
-  /** List organizations the user belongs to (with tier + role). */
   async listOrganizations(): Promise<Organization[]> {
     const orgs = await convexQuery(refs.listOrganizations, {});
     const orgIds = orgs.map((o) => o._id);
@@ -774,7 +699,6 @@ export class APIClient {
     }));
   }
 
-  /** List projects in an organization, with unified-role + assignment info. */
   async listProjects(organizationId: string): Promise<Project[]> {
     const [projects, membership] = await Promise.all([
       convexQuery(refs.listProjectsWithStats, { organizationId }),
@@ -795,11 +719,6 @@ export class APIClient {
         let assigned = isOwner;
         let environmentScope: string[] | null = null;
         if (!isOwner) {
-          // resolveLegacyRoles resolves the role's environment DEFAULT and
-          // narrows it by the member's own override (effectiveEnvironments),
-          // rather than reading the raw per-member row — a role-slug check
-          // like `isDeveloper` here would silently report `null` (unrestricted)
-          // for a scoped custom role, e.g. an env-scoped "editor".
           const resolved = await convexQuery(refs.resolveProjectRoles, {
             projectId: project._id,
           });
@@ -824,7 +743,6 @@ export class APIClient {
     );
   }
 
-  /** Create a project; the server makes the slug when none is given. */
   async createProject(input: {
     organizationId: string;
     name: string;
@@ -832,7 +750,6 @@ export class APIClient {
     description?: string;
   }): Promise<Project> {
     const projectId = await convexMutation(refs.createProject, input);
-    // It exists now. Failing here would hide that, so fall back to what we know.
     return this.getProject(projectId).catch(() => ({
       _id: projectId,
       name: input.name.trim(),
@@ -841,7 +758,6 @@ export class APIClient {
     }));
   }
 
-  /** Get a single project (metadata) by id. */
   async getProject(projectId: string): Promise<Project> {
     const project = await convexQuery(refs.getProject, { projectId });
     if (!project) {
@@ -858,16 +774,6 @@ export class APIClient {
     };
   }
 
-  /**
-   * Compute the variable fingerprint from Convex METADATA (no vault decryption).
-   * Byte-compatible with the fingerprint writeCache stores from a full fetch:
-   * both hash `${_id}:${version}:${updatedAt}` over the accessible variables in
-   * the requested environment.
-   *
-   * Also reports how the environment filter carved up the accessible set, so
-   * `run` can say "injected 8 of 12 — 4 exist only in staging" instead of
-   * silently dropping variables that live in other environments.
-   */
   async checkFingerprint(
     projectId: string,
     environment?: string,
@@ -901,15 +807,10 @@ export class APIClient {
     };
   }
 
-  /**
-   * Keys hidden from the caller by environment scope (doctor-only). Keys
-   * only, never values; empty when the caller is unrestricted.
-   */
   async getHiddenByScope(projectId: string): Promise<HiddenByScopeRow> {
     return convexQuery(refs.hiddenByScope, { projectId });
   }
 
-  /** List variable requests for a project (Convex). */
   async listVariableRequests(
     projectId: string,
     status?: VariableRequestStatus
@@ -917,7 +818,6 @@ export class APIClient {
     return convexQuery(refs.listVariableRequests, { projectId, status });
   }
 
-  /** Tier + usage snapshot for an organization (Convex). */
   async getUsage(organizationId: string): Promise<UsageInfo> {
     const membership = await convexQuery(refs.getMembership, {
       organizationId,
@@ -967,15 +867,6 @@ export class APIClient {
     };
   }
 
-  // ============================================
-  // High-level methods — VAULT (over HTTP)
-  // ============================================
-
-  /**
-   * List variables in a project WITH decrypted values (vault path).
-   * Returns the variable list, the response meta (unified role / scope info),
-   * and any keys that failed vault decryption (skipped server-side).
-   */
   async listVariables(
     projectId: string,
     environment?: string,
@@ -986,8 +877,6 @@ export class APIClient {
     decryptionFailures: string[];
     truncatedAt: number | undefined;
   }> {
-    // Direct Convex action (encrypts/decrypts server-side) — replaces the
-    // deleted GET /api/cli/variables vault route.
     const result = await convexAction(refs.pullValues, {
       projectId,
       ...(environment ? { environment } : {}),
@@ -995,17 +884,11 @@ export class APIClient {
 
     const variables: Variable[] = [];
     for (const row of result.variables) {
-      // Variables whose value failed to decrypt are surfaced via
-      // meta.decryptionFailures and NOT injected — matching the old
-      // GET /api/cli/variables route, which omitted them from `data`
-      // entirely (never wrote a "[DECRYPTION_FAILED]" placeholder to .env).
       if (row.value === "[DECRYPTION_FAILED]") continue;
       variables.push({
         _id: row._id,
         key: row.key,
         value: row.value,
-        // The CLI Variable type expects a single environment string. Echo the
-        // requested one, else the first the variable belongs to.
         environment: (environment ??
           row.environments[0] ??
           "development") as Variable["environment"],
@@ -1019,8 +902,6 @@ export class APIClient {
       });
     }
 
-    // Preserve the legacy meta block old CLI builds derive .env protection
-    // from (role / projectRole are passthrough keys of CliVariablesMeta).
     const meta = {
       total: variables.length,
       environment: environment ?? "all",
@@ -1045,15 +926,6 @@ export class APIClient {
     };
   }
 
-  /**
-   * Bulk create/update variables (vault path — encrypts values server-side).
-   *
-   * Without `request`, a push touching a protected environment throws a
-   * PROTECTED_ENVIRONMENT error before any vault write (see
-   * isProtectedEnvironmentError in lib/errors.ts). With `request: true`,
-   * every changed or new key is filed as a change request instead, and the
-   * result carries `requested`.
-   */
   async bulkUpsertVariables(data: {
     projectId: string;
     environment: string;
@@ -1067,8 +939,6 @@ export class APIClient {
     organizationId?: string;
     request?: boolean;
   }): Promise<PushBulkResult> {
-    // Direct Convex action (encrypts server-side, diffs against existing) —
-    // replaces the deleted POST /api/cli/variables/bulk vault route.
     return convexAction(refs.pushBulk, {
       projectId: data.projectId,
       environment: data.environment,
@@ -1078,11 +948,6 @@ export class APIClient {
     });
   }
 
-  /**
-   * Create a single variable with its value. Auto-files a change request
-   * (no explicit flag needed) when the target environment is protected —
-   * the result carries `requested` instead of `_id` in that case.
-   */
   async createVariableValue(
     projectId: string,
     environments: string[],
@@ -1101,10 +966,6 @@ export class APIClient {
     });
   }
 
-  /**
-   * Update a single variable's value. Same auto-file-on-protected behavior
-   * as {@link createVariableValue}.
-   */
   async updateVariableValue(
     variableId: string,
     opts: { value?: string; description?: string; isSensitive?: boolean }
@@ -1118,11 +979,6 @@ export class APIClient {
     });
   }
 
-  /**
-   * File a variable change request directly (delete/restore/rollback, or a
-   * create/update the caller already knows is protected). Mints a vault
-   * object itself when `value` is supplied.
-   */
   async createVariableChange(input: {
     projectId: string;
     kind: ChangeRequestKind;
@@ -1141,11 +997,6 @@ export class APIClient {
     });
   }
 
-  /**
-   * File a change request for a resource with no value of its own (account,
-   * file). Variables should prefer {@link createVariableChange}, which also
-   * stages a vault object when the proposal carries a value.
-   */
   async createChangeRequest(input: {
     projectId: string;
     resourceType: "variable" | "account" | "file";
@@ -1170,7 +1021,6 @@ export class APIClient {
     return { requestId };
   }
 
-  /** List change requests for a project (protected-environment proposals). */
   async listChangeRequests(
     projectId: string,
     status?: ChangeRequestStatus
@@ -1178,18 +1028,10 @@ export class APIClient {
     return convexQuery(refs.listChangeRequests, { projectId, status });
   }
 
-  /**
-   * Fetch a single change request by id, regardless of which project it
-   * belongs to. Throws "Change request not found" (see
-   * isChangeRequestNotFoundError in lib/errors.ts) when the id doesn't exist
-   * or is out of the caller's scope — including when it is actually an
-   * ordinary variable request id.
-   */
   async getChangeRequest(requestId: string): Promise<ChangeRequestRow> {
     return convexQuery(refs.getChangeRequest, { requestId });
   }
 
-  /** Approve or reject a change request (protected-environment proposal). */
   async reviewChangeRequest(
     requestId: string,
     decision: "approve" | "reject",
@@ -1202,21 +1044,13 @@ export class APIClient {
     });
   }
 
-  /** Cancel a pending change request (requester or a reviewer). */
   async cancelChangeRequest(requestId: string): Promise<void> {
     await convexMutation(refs.cancelChangeRequestRef, { requestId });
   }
 
-  /**
-   * Submit a variable request (developers only). Goes over the vault path
-   * because the requested value is encrypted into WorkOS Vault server-side;
-   * owners/PMs/team leads get a 403 here and create variables directly.
-   */
   async createVariableRequest(
     data: CreateVariableRequestBody
   ): Promise<VariableRequest> {
-    // Direct Convex action (encrypts the proposed value server-side) —
-    // replaces the deleted POST /api/cli/variable-requests vault route.
     const created = await convexAction(refs.createVariableRequest, {
       projectId: data.projectId,
       key: data.key,
@@ -1231,7 +1065,6 @@ export class APIClient {
     return created;
   }
 
-  /** Approve or reject a request that already carries a value (developer flow). */
   async reviewRequest(
     requestId: string,
     action: "approve" | "reject",
@@ -1244,10 +1077,6 @@ export class APIClient {
     });
   }
 
-  /**
-   * Approve a VALUELESS (machine) request by supplying the secret value —
-   * the server encrypts it into the vault at approval time.
-   */
   async approveRequestWithValue(
     requestId: string,
     value: string,
@@ -1260,16 +1089,10 @@ export class APIClient {
     });
   }
 
-  /** Cancel a pending request (requester or a reviewer). */
   async cancelRequest(requestId: string): Promise<void> {
     await convexMutation(refs.cancelRequest, { requestId });
   }
 
-  /**
-   * Role + capability snapshot for the caller in one project. Used by the
-   * CLI ONLY to route flows (direct write vs request) and phrase denials —
-   * the Convex mutations remain the enforcement boundary.
-   */
   async resolveProjectRoles(projectId: string): Promise<{
     role: string;
     assigned: boolean;
@@ -1280,30 +1103,16 @@ export class APIClient {
     return convexQuery(refs.resolveProjectRoles, { projectId });
   }
 
-  /**
-   * One request by id — enough to know whether it is pending and whether it
-   * carries a value (machine requests don't; approval must supply one).
-   */
   async getVariableRequest(
     requestId: string
   ): Promise<{ vaultRef?: string; status: string; key: string } | null> {
     return convexQuery(refs.getVariableRequest, { requestId });
   }
 
-  /** Soft-delete a single variable by id (moves it to trash). */
   async removeVariable(variableId: string): Promise<void> {
     await convexMutation(refs.removeVariable, { variableId });
   }
 
-  /**
-   * Set a single variable's value in one environment — upsert via the bulk
-   * vault path with merge semantics (creates if absent, updates if present;
-   * leaves every other variable untouched).
-   *
-   * Throws when the server accepted the call but wrote nothing (the single
-   * entry was skipped/denied by variable-level authorization) — a silent
-   * "success" here would lie to the user.
-   */
   async setVariable(
     projectId: string,
     environment: string,
@@ -1331,8 +1140,6 @@ export class APIClient {
         "PERMISSION_DENIED"
       );
     }
-    // created 0 + updated 0 without a denial means the requested state was
-    // already satisfied (unchanged value) — idempotent success, not an error.
     return {
       created: result.created,
       updated: result.updated,
@@ -1340,14 +1147,6 @@ export class APIClient {
     };
   }
 
-  // ============================================
-  // High-level methods — SECRET FILES
-  // ============================================
-
-  /**
-   * List a project's secret files. METADATA ONLY — no decryption, no vault
-   * reads, no download audit entries. `files status` runs entirely on this.
-   */
   async listSecretFiles(
     projectId: string,
     environment?: string
@@ -1358,17 +1157,10 @@ export class APIClient {
     });
   }
 
-  /** Decrypt ONE file. Audited server-side on every call. */
   async getSecretFileContent(fileId: string): Promise<SecretFileContent> {
     return convexAction(refs.getFileContent, { fileId, source: "cli" });
   }
 
-  /**
-   * Upload a new secret file, or replace an existing one's contents.
-   * Without `request`, a protected environment throws PROTECTED_ENVIRONMENT
-   * before any upload. With `request: true`, the result carries `requested`
-   * instead of the file's id.
-   */
   async uploadSecretFile(input: {
     projectId: string;
     name: string;
@@ -1387,17 +1179,10 @@ export class APIClient {
     return convexAction(refs.uploadFile, input);
   }
 
-  /** Move a secret file to the trash. */
   async removeSecretFile(fileId: string): Promise<string> {
     return convexMutation(refs.removeFile, { fileId });
   }
 
-  /**
-   * Remove ONE environment from a secret file, atomically. Used by
-   * `files rm --env` to detach an environment instead of trashing the file
-   * for all of them. The server derives the surviving set from the row, so a
-   * concurrent edit by someone else cannot be clobbered by a stale array.
-   */
   async detachSecretFileEnvironment(
     fileId: string,
     environment: string
@@ -1405,18 +1190,11 @@ export class APIClient {
     return convexMutation(refs.detachFileEnvironment, { fileId, environment });
   }
 
-  /**
-   * Metadata for the active variable holding `key` in `environment` (id +
-   * the FULL environments list, so single-env commands can detect that the
-   * variable is shared across environments). Returns null if absent.
-   */
   async findVariable(
     projectId: string,
     environment: string,
     key: string
   ): Promise<{ _id: string; environments: string[] } | null> {
-    // High limit: the default 500-row window would silently miss keys in
-    // large projects and report them as "not found".
     const rows = await convexQuery(refs.listVariablesWithAccess, {
       projectId,
       limit: 5000,
@@ -1430,11 +1208,6 @@ export class APIClient {
     return match ? { _id: match._id, environments: match.environments } : null;
   }
 
-  /**
-   * Re-scope a shared variable: atomically detach `environment` from it
-   * server-side (the mutation re-reads the row, so a concurrent edit can't
-   * be clobbered by a stale client-side array).
-   */
   async removeVariableFromEnvironment(
     variableId: string,
     environment: string
@@ -1446,9 +1219,6 @@ export class APIClient {
   }
 }
 
-/**
- * Create a new API client with default config.
- */
 export function createAPIClient(): APIClient {
   return new APIClient();
 }

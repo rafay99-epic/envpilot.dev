@@ -1,5 +1,6 @@
 import { Command } from "commander";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
+import { printJson } from "../lib/json-output.js";
 import {
   error,
   header,
@@ -15,6 +16,8 @@ import { readProjectConfigV2, resolveProject } from "../lib/project-config.js";
 import {
   notAuthenticated,
   notInitialized,
+  invalidInput,
+  unknownProject,
   handleError,
   isChangeRequestNotFoundError,
 } from "../lib/errors.js";
@@ -28,12 +31,6 @@ import {
 } from "../types/index.js";
 import type { ChangeRequestRow, ChangeRequestStatus } from "../lib/api.js";
 
-/**
- * Row shape for the change-requests table under `envpilot requests`.
- * Change requests are the protected-environment proposal queue — a separate
- * table from ordinary variable requests, which route/scope has nothing to
- * do with protection.
- */
 interface ChangeRequestDisplayRow {
   id: string;
   label: string;
@@ -65,7 +62,6 @@ export function formatChangeRequestRows(
   }));
 }
 
-/** Read all of stdin (for --value-stdin approvals in CI). */
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) {
@@ -89,33 +85,22 @@ async function runList(options: ListOptions): Promise<void> {
 
   const project = resolveProject(configV2, options.project);
   if (!project) {
-    error(`Project not found: ${options.project}`);
-    console.log();
-    console.log("Linked projects:");
-    for (const p of configV2.projects) {
-      console.log(`  ${p.projectName || p.projectId} (${p.environment})`);
-    }
-    process.exit(1);
+    throw unknownProject(configV2, options.project ?? "(active)");
   }
 
   let status: VariableRequestStatus | undefined;
   if (options.status) {
     const parsed = variableRequestStatusSchema.safeParse(options.status);
     if (!parsed.success) {
-      error(
+      throw invalidInput(
         `Invalid status: ${options.status}. Must be one of pending, approved, rejected, canceled.`
       );
-      process.exit(1);
     }
     status = parsed.data;
   }
 
   const api = createAPIClient();
 
-  // `--changes` swaps the listing to the change-request queue (protected-
-  // environment proposals) instead of ordinary variable requests. Keeping
-  // the two outputs separate — rather than combining them under `--json` —
-  // preserves the pre-existing `--json` array shape for scripts.
   if (options.changes) {
     const changeStatus: ChangeRequestStatus | undefined =
       status === undefined
@@ -128,10 +113,7 @@ async function runList(options: ListOptions): Promise<void> {
       () => api.listChangeRequests(project.projectId, changeStatus)
     );
 
-    if (options.json) {
-      console.log(JSON.stringify(changeRequests, null, 2));
-      return;
-    }
+    if (options.json) return printJson(changeRequests);
 
     header(
       formatRequestsListHeader({
@@ -160,10 +142,7 @@ async function runList(options: ListOptions): Promise<void> {
     api.listVariableRequests(project.projectId, status)
   );
 
-  if (options.json) {
-    console.log(JSON.stringify(requests, null, 2));
-    return;
-  }
+  if (options.json) return printJson(requests);
 
   header(
     formatRequestsListHeader({
@@ -206,16 +185,6 @@ const listSub = new Command("list")
     }
   });
 
-/**
- * Look up `id` as a change request (protected-environment proposal) directly
- * by id, so approve/reject/cancel can route it to the change-request
- * endpoints instead of the ordinary variable-request ones. Queries by id
- * rather than scanning a project's list — a list page has a bounded size and
- * would miss an older request. Returns null (never throws) when the backend
- * reports the id isn't a change request; the caller then falls back to the
- * variable-request flow, unchanged from before. Any other error (denied,
- * network) propagates.
- */
 export async function findChangeRequest(
   api: APIClient,
   id: string
@@ -270,9 +239,6 @@ const approveSub = new Command("approve")
           return;
         }
 
-        // A machine (valueless) request needs the reviewer to supply the
-        // secret at approval. Detect that up front so interactive users get a
-        // masked prompt instead of an error — and never put the secret in argv.
         const request = await withSpinner("Loading request...", () =>
           api.getVariableRequest(id)
         );
@@ -302,16 +268,12 @@ const approveSub = new Command("approve")
           }
         }
         if (request.vaultRef === undefined && value === undefined) {
-          if (!process.stdin.isTTY) {
-            error(
-              `Request ${request.key} carries no value — non-interactive approval needs --value.`
-            );
-            process.exit(1);
-          }
           warning(
             `${request.key} is a machine request with no value — you supply it now (encrypted server-side).`
           );
-          const answer = await inquirer.prompt<{ value: string }>([
+          const answer = await ask(
+            `${request.key} carries no value. Pipe it in with --value-stdin.`
+          )<{ value: string }>([
             {
               type: "password",
               name: "value",
@@ -387,7 +349,6 @@ const cancelSub = new Command("cancel")
     }
   });
 
-// `requests` bare = list (back-compat); subcommands add the review loop.
 export const requestsCommand = new Command("requests")
   .description("List and review variable requests")
   .option(

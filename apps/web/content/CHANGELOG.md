@@ -15,6 +15,39 @@
 
 <!-- entry -->
 ---
+title: A clearer CLI that no longer needs Node.js
+version: v1.26.0
+date: 2026-12-27
+types: [feature, improvement, fix, security]
+---
+
+CLI 1.26.0 is one big update. If your scripts use the CLI, two things changed for them: masked values look different, and a command that did nothing now fails instead of reporting success.
+
+**A new home screen.** Run `envpilot` on its own. It shows this folder's project, whether your `.env` file matches Envpilot, and what you can do next.
+
+**No Node.js needed.** The CLI also comes as one file for macOS, Linux and Windows, and Homebrew installs that one. `npm install -g @envpilot/cli` still works. See [Install the CLI](https://docs.envpilot.dev/cli/overview#install).
+
+```bash
+curl -fsSL https://www.envpilot.dev/install.sh | sh
+```
+
+**Safer for scripts and AI agents**
+
+- A command that needs an answer no longer hangs when there is no terminal. It stops and names the flag to pass, with its own [exit code](https://docs.envpilot.dev/cli/ci#exit-codes).
+- `--json` works on every command that reads something, and prints JSON even for an error or an empty list. See [JSON output](https://docs.envpilot.dev/cli/ci#json-output).
+- Running several commands at once no longer signs you out, and a finished command always exits.
+- `secrets rm` without `--yes`, `push` with nothing valid to push, and `pull --all` with a failed project used to report success. Now they fail.
+- Masked values show only how long a value is, not its first and last characters.
+
+**Fewer surprises**
+
+- A mistyped environment is refused instead of breaking the folder, and a mistyped project or organization lists the ones you have.
+- `list` and `usage` use your active organization and project. `-o` and `-p` also take the short name from the URL.
+- `switch environment staging`, `switch project api` and `switch org acme` work.
+- A bare "Server Error" now says what to do and gives the request number.
+
+<!-- entry -->
+---
 title: A refusal now tells you why
 version: v1.76.1
 date: 2026-12-24

@@ -1,6 +1,8 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
+import { printJson } from "../lib/json-output.js";
+import { pickEnvironment } from "../lib/validators.js";
 import { basename, isAbsolute } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import {
@@ -35,25 +37,12 @@ import {
   formatProtectedEnvironments,
 } from "../lib/errors.js";
 
-/**
- * `envpilot files` — secret files that are not strings.
- *
- * Keystores, SSH keys, service-account JSON. Each carries a destination path
- * and a POSIX mode, so a fresh clone can materialise everything the build
- * needs without anyone remembering where the keystore goes.
- *
- * `list` and `status` are METADATA ONLY: they never decrypt, never touch the
- * vault, and never write a download audit entry. Only `pull` and `get` fetch
- * content, one file per call, each audited.
- */
-
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Resolve the active project for the cwd, or exit with the standard error. */
 function requireProject(projectOption?: string): {
   projectId: string;
   projectName: string;
@@ -79,20 +68,8 @@ function requireProject(projectOption?: string): {
   };
 }
 
-/**
- * Which environment a command acts on.
- *
- * Commands that WRITE to disk or mutate must resolve to exactly one
- * environment. The same path may legitimately exist in several (a dev and a
- * prod google-services.json), so an unscoped `pull` would race two files onto
- * one path and an unscoped `rm` would silently pick whichever came back
- * first. Default to the linked environment, exactly like `envpilot pull`.
- */
-function resolveEnvironment(
-  option: string | undefined,
-  linked: string
-): string {
-  return option ?? linked;
+function fileJson({ digestSalt: _, ...file }: SecretFileRow) {
+  return file;
 }
 
 function printFileRow(file: SecretFileRow, status?: string): void {
@@ -124,14 +101,19 @@ const listCommand = new Command("list")
   .description("List secret files (metadata only — nothing is decrypted)")
   .option("-e, --env <environment>", "Filter by environment")
   .option("--project <name-or-id>", "Use a specific linked project")
+  .option("--json", "Output as JSON")
   .action(async (options) => {
     try {
       if (!isAuthenticated()) throw notAuthenticated();
       const { projectId, projectName } = requireProject(options.project);
 
+      const env = pickEnvironment(options.env, undefined);
+
       const files = await withSpinner("Loading secret files...", () =>
-        createAPIClient().listSecretFiles(projectId, options.env)
+        createAPIClient().listSecretFiles(projectId, env)
       );
+
+      if (options.json) return printJson(files.map(fileJson));
 
       if (files.length === 0) {
         info(`No secret files in ${projectName}.`);
@@ -154,17 +136,37 @@ const statusCommand = new Command("status")
   .description("Compare local copies against the server (no decryption)")
   .option("-e, --env <environment>", "Filter by environment")
   .option("--project <name-or-id>", "Use a specific linked project")
+  .option("--json", "Output as JSON")
   .action(async (options) => {
     try {
       if (!isAuthenticated()) throw notAuthenticated();
       const { projectId, projectName, environment } = requireProject(
         options.project
       );
-      const env = resolveEnvironment(options.env, environment);
+      const env = pickEnvironment(options.env, environment);
 
       const files = await withSpinner("Checking secret files...", () =>
         createAPIClient().listSecretFiles(projectId, env)
       );
+
+      const root = process.cwd();
+      const fileStatuses = await Promise.all(
+        files.map(async (file) => {
+          const status = await statusOf(file, root);
+          const wrongMode =
+            status === "in-sync" && !modeMatches(root, file.path, file.mode);
+          return { file, status: wrongMode ? "wrong-mode" : status };
+        })
+      );
+
+      if (options.json) {
+        return printJson(
+          fileStatuses.map(({ file, status }) => ({
+            ...fileJson(file),
+            status,
+          }))
+        );
+      }
 
       if (files.length === 0) {
         info(`No secret files in ${projectName} (${env}).`);
@@ -172,23 +174,10 @@ const statusCommand = new Command("status")
       }
 
       blank();
-      const root = process.cwd();
-      const fileStatuses = await Promise.all(
-        files.map(async (file) => ({
-          file,
-          status: await statusOf(file, root),
-        }))
-      );
-      let drifted = 0;
-      for (const { file, status } of fileStatuses) {
-        // Hash the LOCAL copy and compare — no network, no decrypt, no audit.
-        // Content and permissions drift independently: a byte-identical file
-        // left world-readable is still wrong for a keystore.
-        const wrongMode =
-          status === "in-sync" && !modeMatches(root, file.path, file.mode);
-        if (status !== "in-sync" || wrongMode) drifted += 1;
-        printFileRow(file, wrongMode ? "wrong-mode" : status);
-      }
+      for (const { file, status } of fileStatuses) printFileRow(file, status);
+      const drifted = fileStatuses.filter(
+        ({ status }) => status !== "in-sync"
+      ).length;
       blank();
       if (drifted === 0) {
         success("All secret files are in sync.");
@@ -213,7 +202,7 @@ const pullCommand = new Command("pull")
       const { projectId, projectName, environment } = requireProject(
         options.project
       );
-      const env = resolveEnvironment(options.env, environment);
+      const env = pickEnvironment(options.env, environment);
       const client = createAPIClient();
 
       const files = await withSpinner("Loading secret files...", () =>
@@ -226,9 +215,6 @@ const pullCommand = new Command("pull")
 
       const root = process.cwd();
 
-      // Read each local file ONCE. statusOf hashes the file on disk, so
-      // calling it in both the conflict filter and the write loop hashed
-      // every keystore twice per pull.
       const statusEntries = await Promise.all(
         files.map(async (file): Promise<[string, FileStatus]> => [
           file._id,
@@ -237,9 +223,6 @@ const pullCommand = new Command("pull")
       );
       const statuses = new Map(statusEntries);
 
-      // Refuse silently-destructive overwrites. A local keystore that differs
-      // may be someone's debug copy; losing it without a word is worse than
-      // making them pass --force.
       const conflicts = files.filter(
         (file) => statuses.get(file._id) === "modified"
       );
@@ -252,8 +235,6 @@ const pullCommand = new Command("pull")
         return;
       }
 
-      // .gitignore FIRST, so no window exists where a secret is on disk and
-      // still offerable to git.
       const ignored = ignoreSecretFilePaths(
         root,
         files.map((f) => f.path)
@@ -355,12 +336,19 @@ const addCommand = new Command("add")
       }
 
       const environments: string[] = options.env
-        ? String(options.env)
-            .split(",")
-            .map((e: string) => e.trim())
-            .filter(Boolean)
+        ? [
+            ...new Set(
+              String(options.env)
+                .split(",")
+                .map((e: string) => e.trim())
+                .filter(Boolean)
+                .map((e: string) => pickEnvironment(e, e))
+            ),
+          ]
         : (
-            await inquirer.prompt<{ environments: string[] }>([
+            await ask(
+              "Pass -e with one of: development, staging, production."
+            )<{ environments: string[] }>([
               {
                 type: "checkbox",
                 name: "environments",
@@ -380,10 +368,6 @@ const addCommand = new Command("add")
       }
 
       const contents = readFileSync(localPath);
-      // Destination defaults to the local path made relative. An absolute
-      // source ("envpilot files add /tmp/upload.jks") has no meaningful
-      // in-project location, so fall back to the bare filename rather than
-      // sending an absolute path the server will reject.
       const destination =
         options.path ??
         (isAbsolute(localPath)
@@ -447,7 +431,7 @@ const getCommand = new Command("get")
     try {
       if (!isAuthenticated()) throw notAuthenticated();
       const { projectId, environment } = requireProject(options.project);
-      const env = resolveEnvironment(options.env, environment);
+      const env = pickEnvironment(options.env, environment);
       const client = createAPIClient();
 
       const files = await client.listSecretFiles(projectId, env);
@@ -466,10 +450,6 @@ const getCommand = new Command("get")
       }
       const match = matches[0];
 
-      // Same preflight `files pull` runs. `get` writes to exactly the same
-      // place with the same consequences, so it cannot be the one command
-      // that silently clobbers a local keystore or leaves a secret
-      // untracked-and-offerable to git.
       const root = process.cwd();
       if ((await statusOf(match, root)) === "modified" && !options.force) {
         error(`Local ${match.path} differs from the server.`);
@@ -515,7 +495,7 @@ const rmCommand = new Command("rm")
     try {
       if (!isAuthenticated()) throw notAuthenticated();
       const { projectId, environment } = requireProject(options.project);
-      const env = resolveEnvironment(options.env, environment);
+      const env = pickEnvironment(options.env, environment);
       const client = createAPIClient();
 
       const files = await client.listSecretFiles(projectId, env);
@@ -533,10 +513,6 @@ const rmCommand = new Command("rm")
       }
       const match = matches[0];
 
-      // A file shared across environments is ONE row, so trashing it removes
-      // production's copy too. Detaching just the named environment is what
-      // "remove it from staging" actually means; full deletion needs
-      // --all-envs (or is implied when this is the only environment left).
       const detachOnly =
         !options.allEnvs &&
         match.environments.length > 1 &&
@@ -544,7 +520,9 @@ const rmCommand = new Command("rm")
       const remaining = match.environments.filter((e) => e !== env);
 
       if (!options.yes) {
-        const { confirmed } = await inquirer.prompt<{ confirmed: boolean }>([
+        const { confirmed } = await ask("Pass --yes to confirm.")<{
+          confirmed: boolean;
+        }>([
           {
             type: "confirm",
             name: "confirmed",
@@ -564,9 +542,6 @@ const rmCommand = new Command("rm")
 
       try {
         if (detachOnly) {
-          // The server derives the surviving set itself — sending a computed
-          // array would overwrite an environment change another user made
-          // between the listing above and this call.
           const result = await withSpinner(`Removing from ${env}...`, () =>
             client.detachSecretFileEnvironment(match._id, env)
           );
@@ -580,13 +555,9 @@ const rmCommand = new Command("rm")
 
         const prompt = `${formatProtectedEnvironments(err.data.environments)}. File a change request to remove it from ${env}?`;
         if (!options.yes) {
-          if (!process.stdin.isTTY) {
-            error(prompt);
-            info("Re-run with --yes to file a change request.");
-            process.exitCode = 1;
-            return;
-          }
-          const { proceed } = await inquirer.prompt<{ proceed: boolean }>([
+          const { proceed } = await ask(`${prompt} Pass --yes to file it.`)<{
+            proceed: boolean;
+          }>([
             {
               type: "confirm",
               name: "proceed",
@@ -628,13 +599,9 @@ const rmCommand = new Command("rm")
 
         const prompt = `${formatProtectedEnvironments(err.data.environments)}. File a change request to delete it?`;
         if (!options.yes) {
-          if (!process.stdin.isTTY) {
-            error(prompt);
-            info("Re-run with --yes to file a change request.");
-            process.exitCode = 1;
-            return;
-          }
-          const { proceed } = await inquirer.prompt<{ proceed: boolean }>([
+          const { proceed } = await ask(`${prompt} Pass --yes to file it.`)<{
+            proceed: boolean;
+          }>([
             {
               type: "confirm",
               name: "proceed",

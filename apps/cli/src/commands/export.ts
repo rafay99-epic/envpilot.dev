@@ -12,7 +12,8 @@ import {
   incompleteSecrets,
   handleError,
 } from "../lib/errors.js";
-import { resolveEnvironment, ENVIRONMENTS } from "../lib/validators.js";
+import { shellQuote } from "../lib/shell.js";
+import { pickEnvironment } from "../lib/validators.js";
 import { resolveSecrets } from "../lib/secrets/resolve.js";
 import {
   describeProblem,
@@ -21,12 +22,6 @@ import {
 } from "../lib/secrets/problems.js";
 import { serialize, type FormatType } from "../lib/format-converter.js";
 
-/**
- * Formats this command emits. `shell` is the one that does not exist in
- * format-converter, because it is not a file format: it is a stream of
- * `export K=V` lines meant to be eval'd, and it must shell-quote rather than
- * dotenv-quote.
- */
 const FORMATS = ["shell", "env", "json", "yaml", "docker-compose"] as const;
 type ExportFormat = (typeof FORMATS)[number];
 
@@ -73,10 +68,7 @@ export const exportCommand = new Command("export")
         : getActiveProject(config);
       if (!project) throw notInitialized();
 
-      const environment = resolveEnvironmentOrThrow(
-        options.env,
-        project.environment
-      );
+      const environment = pickEnvironment(options.env, project.environment);
 
       const resolved = await resolveSecrets({
         projectId: project.projectId,
@@ -85,8 +77,6 @@ export const exportCommand = new Command("export")
         organizationId: options.organization || project.organizationId,
         useCache: options.cache !== false,
         ttlSeconds: 0,
-        // Everything informational goes to stderr or nowhere: stdout is the
-        // payload and is very often being eval'd.
         quiet: true,
       });
 
@@ -102,21 +92,6 @@ export const exportCommand = new Command("export")
     }
   });
 
-function resolveEnvironmentOrThrow(
-  requested: string | undefined,
-  fallback: string
-): string {
-  if (requested === undefined) return fallback;
-  const canonical = resolveEnvironment(requested);
-  if (!canonical) {
-    throw invalidInput(
-      `Unknown environment "${requested}". Valid environments: ${ENVIRONMENTS.join(", ")}.`
-    );
-  }
-  return canonical;
-}
-
-/** Advisories go to stderr so `eval "$(envpilot export)"` stays clean. */
 function reportToStderr(problems: readonly Problem[]): void {
   for (const problem of problems) {
     process.stderr.write(`envpilot: ${describeProblem(problem)}\n`);
@@ -137,13 +112,4 @@ function render(
       .concat("\n");
   }
   return serialize(record, format as FormatType, { environment });
-}
-
-/**
- * POSIX single-quote escaping: wrap in single quotes and replace each embedded
- * single quote with '"'"'. Safe for every byte including newlines, which is
- * why this does not try to be clever about when quoting is unnecessary.
- */
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'"'"'`)}'`;
 }

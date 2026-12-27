@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import inquirer from "inquirer";
+import { ask } from "../lib/prompt.js";
 import {
   success,
   error,
@@ -9,10 +9,12 @@ import {
   roleNotice,
   projectRoleNotice,
   projectChoices,
+  passOneOf,
 } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
 import {
   isAuthenticated,
+  getActiveOrganizationId,
   setActiveOrganizationId,
   setActiveProjectId,
   setUnifiedRole,
@@ -30,10 +32,28 @@ import {
   updateProjectConfig,
   setActiveProjectInConfig,
 } from "../lib/project-config.js";
-import { notAuthenticated, handleError } from "../lib/errors.js";
-import type { Organization, Environment } from "../types/index.js";
+import {
+  notAuthenticated,
+  notInitialized,
+  invalidInput,
+  unknownProject,
+  organizationNotFound,
+  projectNotFound,
+  handleError,
+} from "../lib/errors.js";
+import { pickEnvironment } from "../lib/validators.js";
+import type { Organization } from "../types/index.js";
 
-/** Resolve an organization's unified role from its additive/legacy fields. */
+const KINDS: Record<string, "env" | "project" | "organization"> = {
+  env: "env",
+  environment: "env",
+  project: "project",
+  org: "organization",
+  organization: "organization",
+};
+
+const SWITCH_FLAGS = "Pass -e, -p, -o or --active.";
+
 function orgUnifiedRole(org: Organization): OrgRole {
   return normalizeOrgRole(org.unifiedRole ?? org.role);
 }
@@ -41,6 +61,7 @@ function orgUnifiedRole(org: Organization): OrgRole {
 export const switchCommand = new Command("switch")
   .description("Switch project, environment, or active linked project")
   .argument("[target]", "project slug or environment name")
+  .argument("[name]", "the name, after `environment`, `project` or `org`")
   .option("-o, --organization <id>", "Switch organization")
   .option("-p, --project <id>", "Switch project")
   .option(
@@ -48,8 +69,20 @@ export const switchCommand = new Command("switch")
     "Switch environment (development, staging, production)"
   )
   .option("--active <name-or-id>", "Set a linked project as active")
-  .action(async (target, options) => {
+  .action(async (first, name, options) => {
     try {
+      let target = first;
+      if (name) {
+        const kind = Object.hasOwn(KINDS, first) ? KINDS[first] : undefined;
+        if (!kind) {
+          throw invalidInput(
+            `Unexpected "${name}". Usage: envpilot switch [environment|project|org] <name>`
+          );
+        }
+        options[kind] = name;
+        target = undefined;
+      }
+
       if (!isAuthenticated()) {
         throw notAuthenticated();
       }
@@ -57,7 +90,6 @@ export const switchCommand = new Command("switch")
       const api = createAPIClient();
       const projectConfig = readProjectConfig();
 
-      // Handle --active: switch active project among linked projects
       if (options.active) {
         const configV2 = readProjectConfigV2();
         if (!configV2 || configV2.projects.length < 2) {
@@ -74,17 +106,7 @@ export const switchCommand = new Command("switch")
         );
 
         if (!target) {
-          error(`Project not found: ${options.active}`);
-          console.log();
-          console.log("Linked projects:");
-          for (const p of configV2.projects) {
-            const mark =
-              p.projectId === configV2.activeProjectId ? chalk.green(" *") : "";
-            console.log(
-              `  ${p.projectName || p.projectId} (${p.environment})${mark}`
-            );
-          }
-          process.exit(1);
+          throw unknownProject(configV2, options.active);
         }
 
         const updated = setActiveProjectInConfig(configV2, target.projectId);
@@ -98,25 +120,22 @@ export const switchCommand = new Command("switch")
         return;
       }
 
-      // Handle environment switch
       if (
         options.env ||
         (target && ["development", "staging", "production"].includes(target))
       ) {
-        const environment = (options.env || target) as Environment;
-
-        if (!projectConfig) {
-          error("No project initialized. Run `envpilot init` first.");
-          process.exit(1);
-        }
+        const environment = pickEnvironment(
+          options.env ?? target,
+          "development"
+        );
+        if (!projectConfig) throw notInitialized();
 
         updateProjectConfig({ environment });
         success(`Switched to ${chalk.bold(environment)} environment`);
         return;
       }
 
-      // Handle organization switch
-      if (options.organization) {
+      if (options.organization && !options.project) {
         const organizations = await withSpinner(
           "Fetching organizations...",
           async () => {
@@ -130,16 +149,11 @@ export const switchCommand = new Command("switch")
         );
 
         if (!org) {
-          error(`Organization not found: ${options.organization}`);
-          process.exit(1);
+          throw organizationNotFound(organizations, options.organization);
         }
 
         setActiveOrganizationId(org._id);
         setUnifiedRole(orgUnifiedRole(org));
-
-        if (projectConfig) {
-          updateProjectConfig({ organizationId: org._id });
-        }
 
         success(`Switched to organization: ${chalk.bold(org.name)}`);
         console.log(
@@ -149,25 +163,38 @@ export const switchCommand = new Command("switch")
         return;
       }
 
-      // Handle project switch
       if (options.project || target) {
         const projectIdentifier = options.project || target;
+        let named: Organization | undefined;
+        if (options.organization) {
+          const organizations = await withSpinner(
+            "Fetching organizations...",
+            () => api.listOrganizations()
+          );
+          named = organizations.find(
+            (o) =>
+              o._id === options.organization || o.slug === options.organization
+          );
+          if (!named) {
+            throw organizationNotFound(organizations, options.organization);
+          }
+        }
 
-        // Check if it's already a linked project
         const configV2 = readProjectConfigV2();
         if (configV2) {
           const linked = configV2.projects.find(
             (p) =>
-              p.projectId === projectIdentifier ||
-              p.projectName.toLowerCase() === projectIdentifier.toLowerCase()
+              (!named || p.organizationId === named._id) &&
+              (p.projectId === projectIdentifier ||
+                p.projectName.toLowerCase() === projectIdentifier.toLowerCase())
           );
           if (linked) {
-            // Already linked — just set as active
             const updated = setActiveProjectInConfig(
               configV2,
               linked.projectId
             );
             writeProjectConfigV2(updated);
+            if (named) setUnifiedRole(orgUnifiedRole(named));
             setActiveProjectId(linked.projectId);
             setActiveOrganizationId(linked.organizationId);
             success(
@@ -177,8 +204,10 @@ export const switchCommand = new Command("switch")
           }
         }
 
-        // Not linked — fetch from API and replace active project entry
-        let organizationId = projectConfig?.organizationId;
+        let organizationId =
+          named?._id ??
+          projectConfig?.organizationId ??
+          getActiveOrganizationId();
 
         if (!organizationId) {
           const organizations = await withSpinner(
@@ -195,9 +224,9 @@ export const switchCommand = new Command("switch")
 
           if (organizations.length === 1) {
             organizationId = organizations[0]._id;
-            setUnifiedRole(orgUnifiedRole(organizations[0]));
+            named = organizations[0];
           } else {
-            const { orgId } = await inquirer.prompt([
+            const { orgId } = await ask(passOneOf("-o", organizations))([
               {
                 type: "list",
                 name: "orgId",
@@ -209,10 +238,7 @@ export const switchCommand = new Command("switch")
               },
             ]);
             organizationId = orgId;
-            const selectedOrg = organizations.find((o) => o._id === orgId);
-            if (selectedOrg) {
-              setUnifiedRole(orgUnifiedRole(selectedOrg));
-            }
+            named = organizations.find((o) => o._id === orgId);
           }
         }
 
@@ -225,15 +251,10 @@ export const switchCommand = new Command("switch")
         );
 
         if (!project) {
-          error(`Project not found: ${projectIdentifier}`);
-          console.log();
-          console.log("Available projects:");
-          for (const p of projects) {
-            console.log(`  ${p.name} (${p.slug})`);
-          }
-          process.exit(1);
+          throw projectNotFound(projects, projectIdentifier);
         }
 
+        if (named) setUnifiedRole(orgUnifiedRole(named));
         setActiveProjectId(project._id);
         setActiveOrganizationId(organizationId!);
 
@@ -241,6 +262,7 @@ export const switchCommand = new Command("switch")
 
         writeProjectConfig({
           projectId: project._id,
+          projectName: project.name,
           organizationId: organizationId!,
           environment,
         });
@@ -257,7 +279,6 @@ export const switchCommand = new Command("switch")
         return;
       }
 
-      // Interactive mode - no arguments provided
       if (
         !target &&
         !options.project &&
@@ -281,7 +302,9 @@ export const switchCommand = new Command("switch")
           { name: "Organization", value: "organization" }
         );
 
-        const { switchType } = await inquirer.prompt([
+        const { switchType } = await ask(
+          "Name what to switch to: an environment or project, or pass -o, -p, -e or --active."
+        )([
           {
             type: "list",
             name: "switchType",
@@ -291,7 +314,7 @@ export const switchCommand = new Command("switch")
         ]);
 
         if (switchType === "active" && configV2) {
-          const { projectId } = await inquirer.prompt([
+          const { projectId } = await ask(SWITCH_FLAGS)([
             {
               type: "list",
               name: "projectId",
@@ -321,12 +344,9 @@ export const switchCommand = new Command("switch")
         }
 
         if (switchType === "environment") {
-          if (!projectConfig) {
-            error("No project initialized. Run `envpilot init` first.");
-            process.exit(1);
-          }
+          if (!projectConfig) throw notInitialized();
 
-          const { environment } = await inquirer.prompt([
+          const { environment } = await ask(SWITCH_FLAGS)([
             {
               type: "list",
               name: "environment",
@@ -358,7 +378,7 @@ export const switchCommand = new Command("switch")
             process.exit(1);
           }
 
-          const { orgId } = await inquirer.prompt([
+          const { orgId } = await ask(passOneOf("-o", organizations))([
             {
               type: "list",
               name: "orgId",
@@ -384,9 +404,6 @@ export const switchCommand = new Command("switch")
           }
 
           const selectedOrg = organizations.find((o) => o._id === orgId);
-          if (selectedOrg) {
-            setUnifiedRole(orgUnifiedRole(selectedOrg));
-          }
 
           const projects = await withSpinner(
             "Fetching projects...",
@@ -400,7 +417,7 @@ export const switchCommand = new Command("switch")
             process.exit(1);
           }
 
-          const { projectId } = await inquirer.prompt([
+          const { projectId } = await ask(SWITCH_FLAGS)([
             {
               type: "list",
               name: "projectId",
@@ -413,11 +430,13 @@ export const switchCommand = new Command("switch")
           const project = projects.find((p) => p._id === projectId)!;
           const environment = projectConfig?.environment || "development";
 
+          if (selectedOrg) setUnifiedRole(orgUnifiedRole(selectedOrg));
           setActiveProjectId(projectId);
           setActiveOrganizationId(orgId);
 
           writeProjectConfig({
             projectId,
+            projectName: project.name,
             organizationId: orgId,
             environment,
           });
