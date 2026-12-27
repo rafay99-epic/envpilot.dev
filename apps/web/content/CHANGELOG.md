@@ -15,6 +15,22 @@
 
 <!-- entry -->
 ---
+title: The CLI uses what you already picked, and always finishes
+version: v1.28.0
+date: 2026-12-27
+types: [improvement, fix]
+---
+
+CLI 1.28.0.
+
+- `list` and `usage` use your active organization and project, so you no longer pass `--organization` every time. `-o` and `-p` also take the short name from the URL.
+- A finished command could keep running when a server was slow to answer. It now exits right away, and a request without an answer fails after 60 seconds. On Linux, `envpilot run` could also stay open after your command had ended.
+- `switch environment staging`, `switch project api` and `switch org acme` work. Switching no longer leaves the old project's name, or another organization, in the folder's link.
+- A mistyped organization or project lists the ones you have. A bare "Server Error" now says what to do and gives the request number.
+- `whoami` shows names, not only ids.
+
+<!-- entry -->
+---
 title: JSON output your scripts can rely on
 version: v1.27.0
 date: 2026-12-27

@@ -351,7 +351,7 @@ export function readProjectConfig(
  * Write the project config file (V1 compat — wraps as V2)
  */
 export function writeProjectConfig(
-  config: ProjectConfig,
+  config: ProjectConfig & { projectName: string },
   directory: string = process.cwd()
 ): void {
   const existing = readProjectConfigV2(directory);
@@ -359,6 +359,10 @@ export function writeProjectConfig(
     // Update/replace the active project entry
     const updated = updateProjectInConfig(existing, existing.activeProjectId, {
       projectId: config.projectId,
+      projectName: config.projectName,
+      ...(existing.projects.every(
+        (p) => p.organizationId !== config.organizationId
+      ) && { organizationName: "" }),
       organizationId: config.organizationId,
       environment: config.environment,
     });
@@ -377,7 +381,7 @@ export function writeProjectConfig(
           {
             projectId: config.projectId,
             organizationId: config.organizationId,
-            projectName: "",
+            projectName: config.projectName,
             organizationName: "",
             environment: config.environment,
           },

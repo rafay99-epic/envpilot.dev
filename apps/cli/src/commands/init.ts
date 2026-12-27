@@ -41,7 +41,12 @@ import {
   worktreeHookState,
   WORKTREE_HOOK_LINE,
 } from "../lib/commit-guard.js";
-import { notAuthenticated, handleError } from "../lib/errors.js";
+import {
+  notAuthenticated,
+  handleError,
+  organizationNotFound,
+  projectNotFound,
+} from "../lib/errors.js";
 import type {
   Organization,
   Project,
@@ -292,8 +297,7 @@ export async function selectOrgProjectEnv(options: {
       (o) => o._id === options.organization || o.slug === options.organization
     );
     if (!org) {
-      error(`Organization not found: ${options.organization}`);
-      process.exit(1);
+      throw organizationNotFound(organizations, options.organization);
     }
     selectedOrg = org;
   } else if (organizations.length === 1) {
@@ -333,8 +337,7 @@ export async function selectOrgProjectEnv(options: {
       (p) => p._id === options.project || p.slug === options.project
     );
     if (!project) {
-      error(`Project not found: ${options.project}`);
-      process.exit(1);
+      throw projectNotFound(projects, options.project);
     }
     selectedProject = project;
   } else if (projects.length === 1) {

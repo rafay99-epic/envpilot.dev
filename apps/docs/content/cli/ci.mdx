@@ -108,4 +108,5 @@ If the CLI seems to be acting on the wrong project, it is almost always the acti
 ## Limits
 
 - No headless login. A device flow needs a browser.
+- A request that gets no answer fails after 60 seconds. Set `ENVPILOT_TIMEOUT_MS` to change that.
 - The version check fails **open** on network errors, so an outage never blocks your commands; it also means a stale CLI can go unflagged offline.

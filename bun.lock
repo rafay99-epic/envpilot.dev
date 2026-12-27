@@ -90,7 +90,7 @@
     },
     "apps/cli": {
       "name": "@envpilot/cli",
-      "version": "1.27.0",
+      "version": "1.28.0",
       "bin": {
         "envpilot": "./dist/index.js",
       },
@@ -125,7 +125,7 @@
     },
     "apps/docs": {
       "name": "@envpilot/docs",
-      "version": "2.10.2",
+      "version": "2.10.3",
       "dependencies": {
         "@envpilot/ui": "workspace:*",
         "gray-matter": "^4.0.3",

@@ -54,6 +54,7 @@ const EXPECTED_ERROR_CODES = new Set([
   ErrorCodes.NOT_INITIALIZED,
   ErrorCodes.INVALID_CONFIG,
   ErrorCodes.PROJECT_NOT_FOUND,
+  ErrorCodes.ORGANIZATION_NOT_FOUND,
   ErrorCodes.NEEDS_INPUT,
   ErrorCodes.UPGRADE_REQUIRED,
   "SESSION_EXPIRED",
@@ -128,7 +129,7 @@ export function sanitizeConvexError(error: unknown): string {
         ? error
         : "An unexpected error occurred";
 
-  return (
+  const clean =
     raw
       .replace(/\[CONVEX [MAQ]\([^)]*\)\]\s*/g, "")
       .replace(/\[Request ID: [^\]]+\]\s*/g, "")
@@ -138,8 +139,11 @@ export function sanitizeConvexError(error: unknown): string {
       .replace(/\.\.\//g, "")
       .replace(/\s*at handler\s*/g, "")
       .replace(/\s{2,}/g, " ")
-      .trim() || "An unexpected error occurred"
-  );
+      .trim() || "An unexpected error occurred";
+  if (clean !== "Server Error") return clean;
+
+  const request = /\[Request ID: ([^\]]+)\]/.exec(raw)?.[1];
+  return `Something went wrong on the server${request ? ` (request ${request})` : ""}. Try again, and contact support if it keeps happening.`;
 }
 
 /** What happened, in words a person can read. */
@@ -246,6 +250,35 @@ export function unknownProject(
   );
 }
 
+export function notInOrganization(): CLIError {
+  return invalidInput("You are not in an organization yet.");
+}
+
+export function organizationNotFound(
+  organizations: readonly { slug: string }[],
+  requested: string
+): CLIError {
+  return new CLIError(
+    `Organization not found: ${requested}`,
+    ErrorCodes.ORGANIZATION_NOT_FOUND,
+    `Yours: ${organizations.map((org) => org.slug).join(", ")}.`
+  );
+}
+
+/** `requested` is not a project the caller can open in the organization. */
+export function projectNotFound(
+  projects: readonly { slug: string }[],
+  requested: string
+): CLIError {
+  return new CLIError(
+    `Project not found: ${requested}`,
+    ErrorCodes.PROJECT_NOT_FOUND,
+    projects.length > 0
+      ? `Available: ${projects.map((project) => project.slug).join(", ")}.`
+      : undefined
+  );
+}
+
 export function fileNotFound(path: string): CLIError {
   return new CLIError(`File not found: ${path}`, ErrorCodes.FILE_NOT_FOUND);
 }
@@ -307,6 +340,7 @@ export function isConnectivityError(error: unknown): boolean {
       // A session refresh that could not reach WorkOS (api.ts). Without this,
       // an offline run purged its cache instead of serving it.
       "SESSION_REFRESH_OFFLINE",
+      "TIMEOUT",
       "ECONNREFUSED",
       "ECONNRESET",
       "ENOTFOUND",

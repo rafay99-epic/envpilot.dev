@@ -200,7 +200,36 @@ export async function getConvexClient(): Promise<ConvexHttpClient> {
     );
   }
   const token = await ensureFreshAccessToken();
-  const client = new ConvexHttpClient(CONVEX_URL);
+  return authedClient(token);
+}
+
+/** Long enough for a full decrypt or an 8 MB upload. */
+const REQUEST_TIMEOUT_MS = 60_000;
+
+function authedClient(token: string): ConvexHttpClient {
+  const client = new ConvexHttpClient(CONVEX_URL, {
+    fetch: async (input, init) => {
+      try {
+        const response = await fetch(input, {
+          ...init,
+          signal: AbortSignal.timeout(
+            Number(process.env.ENVPILOT_TIMEOUT_MS) || REQUEST_TIMEOUT_MS
+          ),
+        });
+        // Read here, so the limit also covers an answer that stops halfway.
+        return new Response(await response.arrayBuffer(), response);
+      } catch (error) {
+        if (!(error instanceof Error) || error.name !== "TimeoutError") {
+          throw error;
+        }
+        throw new APIError(
+          "Envpilot did not answer in time. If you were changing something, check whether it went through before trying again.",
+          0,
+          "TIMEOUT"
+        );
+      }
+    },
+  });
   client.setAuth(token);
   return client;
 }
@@ -216,9 +245,7 @@ async function getConvexClientForAccount(
     );
   }
   const token = await ensureFreshAccessTokenForAccount(account);
-  const client = new ConvexHttpClient(CONVEX_URL);
-  client.setAuth(token);
-  return client;
+  return authedClient(token);
 }
 
 // String-based function references decouple the shipped CLI from

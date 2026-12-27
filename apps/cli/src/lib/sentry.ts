@@ -24,6 +24,11 @@ export function initSentry(): void {
     // Free tier: disable performance monitoring
     tracesSampleRate: 0,
 
+    // Its ping at exit has no time limit, so a slow server kept a finished
+    // command running.
+    integrations: (defaults) =>
+      defaults.filter(({ name }) => name !== "ProcessSession"),
+
     beforeBreadcrumb(breadcrumb) {
       return breadcrumb.category === "console" ? null : breadcrumb;
     },

@@ -88,6 +88,7 @@ export function serveSecretsPipe(options: ServePipeOptions): SecretsPipe {
   let closed = false;
   let reads = 0;
   let current: WriteStream | null = null;
+  let opening = false;
 
   const unlink = (): void => {
     try {
@@ -111,6 +112,8 @@ export function serveSecretsPipe(options: ServePipeOptions): SecretsPipe {
     // createWriteStream opens on the threadpool, so the CLI stays responsive.
     const stream = createWriteStream(path, { flags: "w" });
     current = stream;
+    opening = true;
+    stream.on("open", () => (opening = false));
 
     // EPIPE means a reader took what it wanted and left, which is normal and
     // the next reader still deserves a payload. Anything else (ENOENT after
@@ -142,20 +145,26 @@ export function serveSecretsPipe(options: ServePipeOptions): SecretsPipe {
     close(): void {
       if (closed) return;
       closed = true;
-
-      // The pending writer open() sits on the libuv threadpool where destroy()
-      // cannot cancel it, and an uncancelled request keeps the process from
-      // exiting. Opening the read end non-blocking lets that open complete.
-      try {
-        closeSync(
-          openSync(path, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK)
-        );
-      } catch {
-        // Already gone.
-      }
-
-      current?.destroy();
+      const writer = current;
       current = null;
+
+      // An open waiting for a reader cannot be cancelled and keeps the process
+      // alive, so it gets one until it is through. Only then: a reader held
+      // during a write would hide that the real one has left.
+      let reader: number | undefined;
+      if (opening) {
+        try {
+          reader = openSync(
+            path,
+            fsConstants.O_RDONLY | fsConstants.O_NONBLOCK
+          );
+        } catch {}
+      }
+      writer
+        ?.once("close", () => {
+          if (reader !== undefined) closeSync(reader);
+        })
+        .destroy();
       unlink();
     },
   };

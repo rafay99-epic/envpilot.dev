@@ -456,6 +456,7 @@ const COMMAND_CATALOG: CLICommandDefinition[] = [
     args: "[--organization <id>] [--json]",
     examples: [
       ["list", "projects"],
+      ["list", "projects", "-o", "acme"],
       ["list", "projects", "--json"],
     ],
     websiteSurface: "Maps to `/api/cli/projects`.",

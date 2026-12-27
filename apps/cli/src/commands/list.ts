@@ -1,13 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import {
-  info,
-  severalOrganizations,
-  table,
-  header,
-  withSpinner,
-  maskValue,
-} from "../lib/ui.js";
+import { info, table, header, withSpinner, maskValue } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
 import { isAuthenticated, getUnifiedRole } from "../lib/config.js";
 import { formatRoleLabel } from "../lib/roles.js";
@@ -24,6 +17,7 @@ import {
   handleError,
   invalidInput,
 } from "../lib/errors.js";
+import { pickOrganizationId, pickProjectId } from "../lib/target.js";
 import { printJson } from "../lib/json-output.js";
 import type { VariablesMeta } from "../types/index.js";
 
@@ -34,8 +28,11 @@ export const listCommand = new Command("list")
     "Resource type: projects, organizations, variables, linked",
     "projects"
   )
-  .option("-o, --organization <id>", "Organization ID (for projects/variables)")
-  .option("-p, --project <id>", "Project ID (for variables)")
+  .option(
+    "-o, --organization <id>",
+    "Organization ID or slug (for projects/variables)"
+  )
+  .option("-p, --project <id>", "Project ID, slug or name (for variables)")
   .option("-e, --env <environment>", "Environment filter (for variables)")
   .option("-t, --tag <name>", "Filter by tag name (for variables)")
   .option("--show-values", "Show actual variable values (masked by default)")
@@ -162,31 +159,9 @@ async function listProjects(
   projectConfig: ReturnType<typeof readProjectConfig>,
   options: { organization?: string; json?: boolean }
 ) {
-  let organizationId = options.organization || projectConfig?.organizationId;
-
-  if (!organizationId) {
-    const organizations = await withSpinner(
-      "Fetching organizations...",
-      async () => {
-        return api.listOrganizations();
-      }
-    );
-
-    if (organizations.length === 0) {
-      if (options.json) return printJson([]);
-      info("No organizations found.");
-      return;
-    }
-
-    if (organizations.length === 1) {
-      organizationId = organizations[0]._id;
-    } else {
-      throw severalOrganizations(organizations);
-    }
-  }
-
   const projects = await withSpinner("Fetching projects...", async () => {
-    return api.listProjects(organizationId!);
+    const organizationId = await pickOrganizationId(api, options.organization);
+    return organizationId ? api.listProjects(organizationId) : [];
   });
 
   if (options.json) return printJson(projects);
@@ -226,6 +201,7 @@ async function listVariables(
   api: ReturnType<typeof createAPIClient>,
   projectConfig: ReturnType<typeof readProjectConfig>,
   options: {
+    organization?: string;
     project?: string;
     env?: string;
     tag?: string;
@@ -233,18 +209,16 @@ async function listVariables(
     json?: boolean;
   }
 ) {
-  const projectId = options.project || projectConfig?.projectId;
   const environment = pickEnvironment(options.env, projectConfig?.environment);
-
-  if (!projectId) {
-    throw invalidInput(
-      "No project specified. Use --project or run `envpilot init` first."
-    );
-  }
 
   let meta: VariablesMeta | undefined;
 
   const variables = await withSpinner("Fetching variables...", async () => {
+    const projectId = await pickProjectId(
+      api,
+      options.project,
+      options.organization
+    );
     const response = await api.listVariables(projectId, environment);
     meta = response.meta;
     return response.variables;

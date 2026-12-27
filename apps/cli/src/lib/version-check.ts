@@ -20,6 +20,7 @@ function getCache(): Conf<VersionCacheShape> {
     _cache = new Conf<VersionCacheShape>({
       projectName: "envpilot",
       configName: "version-cache",
+      cwd: process.env.ENVPILOT_CONFIG_DIR,
     });
   }
   return _cache;
@@ -94,6 +95,8 @@ async function fetchVersionInfo(): Promise<VersionInfo | null> {
     return null;
   } finally {
     clearTimeout(timer);
+    // An answer left unread keeps the process running.
+    controller.abort();
   }
 }
 

@@ -1,7 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import {
-  severalOrganizations,
   info,
   header,
   keyValue,
@@ -10,9 +9,13 @@ import {
   blank,
 } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
-import { isAuthenticated, getActiveOrganizationId } from "../lib/config.js";
-import { readProjectConfig } from "../lib/project-config.js";
-import { notAuthenticated, handleError, invalidInput } from "../lib/errors.js";
+import { isAuthenticated } from "../lib/config.js";
+import { pickOrganizationId } from "../lib/target.js";
+import {
+  notAuthenticated,
+  notInOrganization,
+  handleError,
+} from "../lib/errors.js";
 import { printJson } from "../lib/json-output.js";
 
 /**
@@ -37,7 +40,7 @@ function featureStatus(enabled: boolean): string {
 
 export const usageCommand = new Command("usage")
   .description("Show plan usage and limits for the active organization")
-  .option("-o, --organization <id>", "Organization ID")
+  .option("-o, --organization <id>", "Organization ID or slug")
   .option("--json", "Output as JSON")
   .action(async (options) => {
     try {
@@ -46,37 +49,14 @@ export const usageCommand = new Command("usage")
       }
 
       const api = createAPIClient();
-      const projectConfig = readProjectConfig();
-
-      // Resolve organization ID
-      let organizationId =
-        options.organization ||
-        projectConfig?.organizationId ||
-        getActiveOrganizationId();
-
-      // If no org ID found, try to auto-select
-      if (!organizationId) {
-        const orgs = await withSpinner(
-          "Fetching organizations...",
-          async () => {
-            return api.listOrganizations();
-          }
+      const usage = await withSpinner("Fetching usage...", async () => {
+        const organizationId = await pickOrganizationId(
+          api,
+          options.organization
         );
-
-        if (orgs.length === 0) {
-          throw invalidInput("You are not in an organization yet.");
-        }
-
-        if (orgs.length === 1) {
-          organizationId = orgs[0]._id;
-        } else {
-          throw severalOrganizations(orgs);
-        }
-      }
-
-      const usage = await withSpinner("Fetching usage...", () =>
-        api.getUsage(organizationId!)
-      );
+        if (!organizationId) throw notInOrganization();
+        return api.getUsage(organizationId);
+      });
 
       if (options.json) return printJson(usage);
 

@@ -50,6 +50,8 @@ export type Result = {
 export type Sandbox = AsyncDisposable & {
   dir: string;
   answers: Record<string, Answer>;
+  /** Parts of the backend that start an answer and never finish it. */
+  stalls: { version: boolean; convex: boolean };
   workos: { down: boolean };
   link(entry?: Record<string, unknown>): void;
   /** Makes the next command refresh the session first. */
@@ -64,9 +66,11 @@ export type Sandbox = AsyncDisposable & {
 /** A signed-in CLI with its own config, project folder and backend. */
 export async function sandbox({
   tokenLeft = 3600,
+  active,
   versions,
 }: {
   tokenLeft?: number;
+  active?: { organization: string; project: string };
   versions?: { cli: string; minCli: string };
 } = {}): Promise<Sandbox> {
   const root = mkdtempSync(join(tmpdir(), "envpilot-e2e-"));
@@ -75,10 +79,13 @@ export async function sandbox({
   mkdirSync(join(dir, ".git"), { recursive: true });
   mkdirSync(configDir);
 
+  const stalls = { version: false, convex: false };
   const answers: Record<string, Answer> = {
     "features/organizations/queries:listForUser": () => ORGS,
     "features/projects/queries:listWithStats": () => PROJECTS,
     "features/featureRegistry/queries:getResolvedFeaturesBatch": () => [],
+    "features/projects/queries:getById": ({ projectId }) =>
+      PROJECTS.find(({ _id }) => _id === projectId),
     "features/organizations/queries:getMembership": () => ({ role: "admin" }),
     "features/auth/queries:resolveLegacyRoles": () => ({
       role: "owner",
@@ -110,11 +117,17 @@ export async function sandbox({
       );
     }
     if (req.url === "/api/version" && versions) return send(200, versions);
+    if (req.url === "/api/version") {
+      return stalls.version
+        ? void res.writeHead(503).write("{")
+        : send(404, {});
+    }
     if (!req.url?.startsWith("/api/") || !body) return send(404, {});
     const { path, args } = JSON.parse(body) as {
       path: string;
       args: [Record<string, unknown>];
     };
+    if (stalls.convex) return void res.writeHead(200).write("{");
     try {
       const value = answers[path]?.(args[0]) ?? null;
       send(200, { status: "success", value });
@@ -136,6 +149,8 @@ export async function sandbox({
         user_1: {
           id: "user_1",
           user: { id: "user_1", email: "sam@example.com", name: "Sam" },
+          activeOrganizationId: active?.organization,
+          activeProjectId: active?.project,
           accessToken: jwt(tokenLeft),
           refreshToken: current,
           role: "owner",
@@ -147,6 +162,7 @@ export async function sandbox({
   return {
     dir,
     answers,
+    stalls,
     workos,
     expireToken: () => {
       const config = JSON.parse(readFileSync(configPath, "utf8"));
