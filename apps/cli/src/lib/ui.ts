@@ -162,14 +162,9 @@ export function diff(
   }
 }
 
-/**
- * Mask a sensitive value
- */
-export function maskValue(value: string, showChars: number = 4): string {
-  if (value.length <= showChars * 2) {
-    return "*".repeat(value.length);
-  }
-  return value.slice(0, showChars) + "****" + value.slice(-showChars);
+/** Stands in for a value without showing any part of it. */
+export function maskValue(value: string): string {
+  return value ? `•••• (${value.length} chars)` : "(empty)";
 }
 
 /**

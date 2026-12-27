@@ -90,7 +90,7 @@
     },
     "apps/cli": {
       "name": "@envpilot/cli",
-      "version": "1.28.0",
+      "version": "1.28.1",
       "bin": {
         "envpilot": "./dist/index.js",
       },

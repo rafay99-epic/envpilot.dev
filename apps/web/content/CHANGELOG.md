@@ -15,6 +15,16 @@
 
 <!-- entry -->
 ---
+title: Hidden values stay hidden in the CLI
+version: v1.28.1
+date: 2026-12-27
+types: [security]
+---
+
+CLI 1.28.1. `list variables`, `pull` and `push` used to show the first and last four characters of each value, which ended up in terminal logs and in what AI agents read. They now show only how long a value is. `--show-values` still prints the real one.
+
+<!-- entry -->
+---
 title: The CLI uses what you already picked, and always finishes
 version: v1.28.0
 date: 2026-12-27
