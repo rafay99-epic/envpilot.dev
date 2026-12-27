@@ -124,6 +124,30 @@ it("never answers with a project of another organization than the one named", as
   }
 });
 
+it("still reads shared variables for someone who cannot see the project", async () => {
+  await using cli = await sandbox();
+  cli.link();
+  cli.answers["features/projects/queries:getById"] = () => null;
+  cli.answers["features/variables/values:pullValues"] = () => ({
+    variables: [],
+    meta: {},
+  });
+  const list = (organization: string) =>
+    cli.run(["list", "variables", "-o", organization]);
+
+  expect(await list("acme")).toMatchObject({ code: 0 });
+  expect(await list("beta")).toMatchObject({ code: 1 });
+});
+
+it("trusts the server over a link that names the wrong organization", async () => {
+  await using cli = await sandbox();
+  cli.link({ organizationId: "org_beta" });
+
+  expect(await cli.run(["list", "variables", "-o", "beta"])).toMatchObject({
+    code: 1,
+  });
+});
+
 it("lists no projects for someone without an organization", async () => {
   await using cli = await sandbox();
   cli.answers["features/organizations/queries:listForUser"] = () => [];

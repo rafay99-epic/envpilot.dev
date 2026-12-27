@@ -1,4 +1,4 @@
-import type { APIClient } from "./api.js";
+import { APIError, type APIClient } from "./api.js";
 import { getActiveOrganizationId, getActiveProjectId } from "./config.js";
 import {
   invalidInput,
@@ -50,8 +50,8 @@ export async function pickProjectId(
   const config = readProjectConfigV2();
   if (!requested) {
     refuseDamagedLink();
-    const known = config && resolveProject(config)?.projectId;
-    const projectId = known ?? getActiveProjectId();
+    const linked = config && resolveProject(config);
+    const projectId = linked?.projectId ?? getActiveProjectId();
     if (!projectId) {
       throw invalidInput(
         "No project specified. Use --project or run `envpilot init` first."
@@ -60,11 +60,18 @@ export async function pickProjectId(
     if (organization) {
       const [wanted, project] = await Promise.all([
         pickOrganizationId(api, organization),
-        api.getProject(projectId),
+        api.getProject(projectId).catch((error: unknown) => {
+          if (error instanceof APIError && error.statusCode === 404)
+            return null;
+          throw error;
+        }),
       ]);
-      if (project.organizationId !== wanted) {
+      // Someone who only has variables shared with them cannot see the project,
+      // so for them the link has to say where it belongs.
+      const actual = project?.organizationId ?? linked?.organizationId;
+      if (actual !== wanted) {
         throw invalidInput(
-          `Your current project, ${project.name}, is not in ${organization}. Name one that is with --project.`
+          `Your current project is not in ${organization}. Name one that is with --project.`
         );
       }
     }
