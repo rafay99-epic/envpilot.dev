@@ -76,9 +76,12 @@ async function loadVariables(options: ResolveOptions): Promise<LoadResult> {
   if (!options.useCache) {
     const survey = await surveyQuietly(options);
     const fresh = await fetchFresh(options);
-    const foreignKeys = survey?.otherEnvKeys ?? [];
-    persist(options, fresh, survey?.fingerprint, foreignKeys);
-    return { ...fresh, foreignKeys, fromCache: false, cacheAge: "" };
+    return {
+      ...fresh,
+      foreignKeys: survey?.otherEnvKeys ?? [],
+      fromCache: false,
+      cacheAge: "",
+    };
   }
 
   const probe = probeCache(

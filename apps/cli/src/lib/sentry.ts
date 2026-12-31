@@ -21,6 +21,10 @@ export function initSentry(): void {
 
     tracesSampleRate: 0,
 
+    // Every request counts as a dropped trace, and reporting those at exit
+    // kept a finished command waiting for Sentry.
+    sendClientReports: false,
+
     // Its ping at exit has no time limit, so a slow server kept a finished
     // command running.
     integrations: (defaults) =>

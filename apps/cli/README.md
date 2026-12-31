@@ -195,7 +195,7 @@ environments, and per-variable read/write grants control their access.
 ## Security
 
 - Variables are encrypted at rest using [WorkOS Vault](https://workos.com/vault).
-- The CLI never stores plaintext secret values on disk.
+- `envpilot run` keeps a decrypted copy that only your user can read, so unchanged secrets are not downloaded again. `--no-cache` keeps it off disk, and `envpilot logout` deletes it.
 - Authentication uses a device-code flow with short-lived access tokens and refresh tokens.
 - All API communication is over HTTPS.
 
