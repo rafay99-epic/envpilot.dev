@@ -68,9 +68,9 @@ Sessions use short-lived access tokens with automatic refresh, and individual se
 
 Once a pull completes, plaintext is on your disk under your control. Envpilot's local defences are real but they are defences of last resort:
 
-- The CLI writes secrets only where you asked, and adds pulled paths to `.gitignore` before writing.
+- `envpilot pull` writes secrets only where you asked, and adds those paths to `.gitignore` before writing.
 - The VS Code extension ships a dual-layer [commit guard](/extension/protection) — a staging-time block plus a git pre-commit hook — along with clipboard protection and value cloaking.
-- `envpilot run` avoids the problem entirely by injecting secrets into a child process without writing a file.
+- `envpilot run` injects secrets into a child process without writing a file to your project. It keeps a decrypted cache next to the CLI config that only your user can read; `--no-cache` keeps that off disk too.
 - All API traffic is HTTPS with TLS 1.2+.
 
 <Callout type="warning" title="Envpilot cannot un-leak a pulled secret">

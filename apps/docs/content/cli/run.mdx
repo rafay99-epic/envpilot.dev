@@ -1,6 +1,6 @@
 ---
 title: Running commands with secrets
-description: Inject secrets straight into a child process — no .env on disk, nothing to gitignore, nothing to leak.
+description: Inject secrets straight into a child process — no .env in your project, nothing to gitignore.
 icon: terminal
 ---
 
@@ -10,7 +10,7 @@ icon: terminal
 envpilot run -- bun dev
 ```
 
-Secrets are fetched, injected into the child process environment, and gone when it exits. No file is written to your project, so there is nothing to `.gitignore`, nothing to forget to delete, and nothing for a backup tool to pick up.
+Secrets are fetched and injected into the child process environment. No file is written to your project, so there is nothing to `.gitignore` and no `.env` to forget about. A decrypted copy is [cached next to your config file](#freshness-without-the-round-trip), where a backup of your home folder can include it. Pass `--no-cache` to keep it off disk.
 
 Everything after `--` is the command to run.
 

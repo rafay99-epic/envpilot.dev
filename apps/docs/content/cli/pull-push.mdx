@@ -92,7 +92,7 @@ deletions are never proposed this way — narrow the diff or push without
 - `--replace` deletes remote keys that are absent locally — there is no undo beyond the [7-day trash](/platform/variables).
 - Invalid keys in the local file are reported and skipped rather than silently mangled.
 - Bulk export is Pro-gated (`bulk_export`), as is bulk import (`bulk_import`).
-- Pull writes plaintext to disk. If you would rather it never touched disk, use [`envpilot run`](/cli/run).
+- Pull writes plaintext to disk. If you would rather it never touched disk, use [`envpilot run --no-cache`](/cli/run).
 
 ## Next
 
