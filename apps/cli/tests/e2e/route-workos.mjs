@@ -13,3 +13,14 @@ if (process.env.FAKE_TERMINAL) {
   process.stdin.isTTY = true;
   process.stdout.isTTY = true;
 }
+
+if (process.env.FAKE_WIDTH) {
+  const noop = () => true;
+  Object.assign(process.stderr, {
+    isTTY: true,
+    columns: Number(process.env.FAKE_WIDTH),
+    cursorTo: noop,
+    clearLine: noop,
+    moveCursor: noop,
+  });
+}
