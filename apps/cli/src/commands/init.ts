@@ -38,7 +38,7 @@ import {
   unlinkedMainCheckout,
 } from "../lib/project-config.js";
 import { getEnvPathForEnvironment } from "../lib/env-file.js";
-import { findRepoRoot, mainCheckoutOf } from "../lib/worktree.js";
+import { mainCheckoutOf } from "../lib/worktree.js";
 import {
   installWorktreeHook,
   worktreeHookState,
@@ -168,6 +168,7 @@ export async function requireLink(): Promise<ProjectConfigV2> {
   ]);
   if (!connect) throw notInitialized();
 
+  await requireSession();
   const { selectedProject, selectedEnvironment } = await linkFolder({});
   success(`Connected to ${selectedProject.name} (${selectedEnvironment}).`);
   console.log();
@@ -404,8 +405,7 @@ export async function selectOrgProjectEnv(options: {
 
 /** A worktree can be called anything, so it goes by the name of its repo. */
 function folderName(): string {
-  const root = findRepoRoot(process.cwd());
-  return basename((root && mainCheckoutOf(root)) ?? root ?? process.cwd());
+  return basename(mainCheckoutOf(process.cwd()) ?? process.cwd());
 }
 
 export function projectNamedLike<T extends { name: string; slug: string }>(
@@ -414,9 +414,10 @@ export function projectNamedLike<T extends { name: string; slug: string }>(
 ): T | undefined {
   const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
   const wanted = plain(folder);
-  return projects.find(
+  const matches = projects.filter(
     ({ name, slug }) => plain(name) === wanted || plain(slug) === wanted
   );
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function backfillNames(config: ProjectConfigV2): ProjectConfigV2 {

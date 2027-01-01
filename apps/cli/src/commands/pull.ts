@@ -177,8 +177,7 @@ async function pullAllProjects(options: {
   dryRun?: boolean;
   files?: boolean;
 }): Promise<void> {
-  const configV2 = readProjectConfigV2();
-  if (!configV2) throw notInitialized();
+  const configV2 = await requireLink();
 
   checkTrackedFiles();
 

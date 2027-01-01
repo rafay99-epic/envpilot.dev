@@ -95,8 +95,8 @@ export const syncCommand = new Command("sync")
         await performLogin();
         console.log();
       } else {
-        await requireSession();
-        info("Already authenticated.");
+        const signedInNow = await requireSession();
+        if (!signedInNow) info("Already authenticated.");
       }
 
       ensureEnvInGitignore();

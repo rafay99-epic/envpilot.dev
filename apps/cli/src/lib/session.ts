@@ -10,16 +10,17 @@ import { formatAge } from "./variables-cache.js";
  * Call before the work of any command that needs an account. Someone at a
  * terminal signs in right here and the command carries on. A script gets the
  * error. `renew: false` skips the network for commands that may not need it.
+ * Resolves to true when they signed in just now.
  */
-export async function requireSession({ renew = true } = {}): Promise<void> {
+export async function requireSession({ renew = true } = {}): Promise<boolean> {
   const signedOut = async () =>
     !isAuthenticated() || (renew && (await sessionEnded()));
 
   if (!canSetUp()) {
     if (!isAuthenticated()) throw notAuthenticated();
-    return;
+    return false;
   }
-  if (!(await signedOut())) return;
+  if (!(await signedOut())) return false;
 
   info(whySignedOut());
   const { signIn } = await ask("Run `envpilot login`.")([
@@ -28,6 +29,7 @@ export async function requireSession({ renew = true } = {}): Promise<void> {
   if (!signIn) throw notAuthenticated();
   // Another terminal may have signed in while this one waited for an answer.
   if (await signedOut()) await performLogin();
+  return true;
 }
 
 function whySignedOut(): string {

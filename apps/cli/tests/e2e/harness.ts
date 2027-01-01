@@ -64,7 +64,8 @@ export type Sandbox = AsyncDisposable & {
   answers: Record<string, Answer>;
   /** Parts of the backend that start an answer and never finish it. */
   stalls: { version: boolean; convex: boolean };
-  workos: { down: boolean };
+  /** `busy` answers 503. `refreshes` counts the attempts. */
+  workos: { down: boolean; busy: boolean; refreshes: number };
   link(entry?: Record<string, unknown>): void;
   /** Makes the next command refresh the session first. */
   expireToken(): void;
@@ -122,7 +123,7 @@ export async function sandbox({
   };
 
   // Like WorkOS: a refresh token works once, and answering takes a moment.
-  const workos = { down: false };
+  const workos = { down: false, busy: false, refreshes: 0 };
   let current = "refresh-0";
   let issued = 0;
   const server: Server = createServer(async (req, res) => {
@@ -132,6 +133,9 @@ export async function sandbox({
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(value));
     };
+    if (req.url?.startsWith("/user_management/") && workos.down) {
+      return void req.socket.destroy();
+    }
     if (req.url === "/user_management/authorize/device") {
       return send(200, {
         device_code: "device",
@@ -142,7 +146,6 @@ export async function sandbox({
       });
     }
     if (req.url === "/user_management/authenticate") {
-      if (workos.down) return void req.socket.destroy();
       const form = new URLSearchParams(body);
       if (form.get("device_code")) {
         current = `refresh-${++issued}`;
@@ -152,6 +155,8 @@ export async function sandbox({
           user: { id: "user_1", email: "sam@example.com" },
         });
       }
+      workos.refreshes++;
+      if (workos.busy) return send(503, {});
       const token = form.get("refresh_token");
       if (token !== current) return send(400, { error: "invalid_grant" });
       current = `refresh-${++issued}`;

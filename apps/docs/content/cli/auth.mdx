@@ -18,7 +18,7 @@ envpilot login --api-url <url>       # non-production instances only
 
 A device-code flow: the CLI mints a one-time code, your browser confirms it, and the CLI polls until the session is live. Tokens refresh automatically afterwards.
 
-One sign-in covers every project on your computer. If you are signed out or your session has ended, any command you run in a terminal offers to sign you in and then carries on. In a script or CI it fails with [exit code 2](/cli/ci#exit-codes) instead.
+One sign-in covers every project on your computer. If you are signed out or your session has ended, a command that talks to Envpilot offers to sign you in and then carries on. It only asks at a terminal. In a script, with `--json`, or when the output goes to a file or another program, it fails with [exit code 2](/cli/ci#exit-codes) instead. `export` never asks, because its output is meant for another program. `sync` is the exception the other way: signed out, it always starts a sign-in.
 
 ## Several accounts, no logout dance
 

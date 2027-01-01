@@ -69,6 +69,69 @@ describe.skipIf(TEST_BINARY)("a person at a terminal", () => {
     expect(cli.config()).not.toHaveProperty("endedSession");
   });
 
+  it("signs in again when saved secrets are too old to use", async () => {
+    await using cli = await sandbox();
+    withVariables(cli);
+    cli.link();
+    const run = ["run", "--cache-ttl", "600", ...PRINT_TOKEN.slice(1)];
+    cli.expireToken();
+    cli.endSession();
+
+    const old = await cli.run(run, { person: [["Sign in now?", ENTER]] });
+    expect(old).toMatchObject({ code: 0, hung: false });
+    expect(old.stdout).toContain("[value-of-prj_web]");
+
+    cli.expireToken();
+    cli.endSession();
+    const fresh = await cli.run(run, { person: [] });
+    expect(fresh).toMatchObject({ code: 0, hung: false });
+    expect(fresh.stdout).toContain("[value-of-prj_web]");
+  });
+
+  it.each([
+    ["list", "linked"],
+    ["switch", "staging"],
+    ["switch", "web"],
+  ])(
+    "does `%s %s` without WorkOS, because it is all in this folder",
+    async (...args) => {
+      await using cli = await sandbox();
+      cli.link();
+      cli.expireToken();
+
+      expect(await cli.run(args, { person: [] })).toMatchObject({ code: 0 });
+      expect(cli.workos.refreshes).toBe(0);
+    }
+  );
+
+  it("connects a new folder for `pull --all` too", async () => {
+    await using cli = await sandbox();
+    withVariables(cli);
+
+    const result = await cli.run(["pull", "--all", "--force"], {
+      person: [
+        ["Connect it now?", ENTER],
+        ["Select an organization", ENTER],
+        ["Select a project", ENTER],
+        ["Select default environment", ENTER],
+      ],
+    });
+
+    expect(result).toMatchObject({ code: 0, hung: false });
+    expect(result.stdout).toContain("Pulled 1 project");
+  });
+
+  it("does not ask a busy WorkOS all over again", async () => {
+    await using cli = await sandbox();
+    cli.expireToken();
+    cli.workos.busy = true;
+
+    const result = await cli.run(["list", "orgs"], { person: [] });
+
+    expect(result).toMatchObject({ code: 1, hung: false });
+    expect(cli.workos.refreshes).toBe(3);
+  });
+
   it("leaves nothing about you behind when you log out of an ended session", async () => {
     await using cli = await sandbox();
     cli.expireToken();
@@ -129,6 +192,11 @@ describe("the project offered first", () => {
     { name: "Web", slug: "web" },
     { name: "Luma Cash", slug: "luma-cash-2" },
   ];
+
+  it("is nobody's guess when two are named alike", () => {
+    const alike = [...projects, { name: "luma-cash", slug: "lc" }];
+    expect(projectNamedLike(alike, "luma-cash")).toBeUndefined();
+  });
 
   it.each([
     ["luma_cash", "luma-cash-2"],

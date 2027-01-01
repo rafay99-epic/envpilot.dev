@@ -35,7 +35,7 @@ export const listCommand = new Command("list")
   .option("--json", "Output as JSON")
   .action(async (resource, options) => {
     try {
-      await requireSession();
+      await requireSession({ renew: resource !== "linked" });
 
       const api = createAPIClient();
       const projectConfig = readProjectConfig();

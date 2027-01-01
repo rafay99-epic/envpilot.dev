@@ -19,6 +19,7 @@ import { requireSession } from "../lib/session.js";
 import { requireLink } from "./init.js";
 import { pickEnvironment } from "../lib/validators.js";
 import { resolveSecrets } from "../lib/secrets/resolve.js";
+import { probeCache } from "../lib/variables-cache.js";
 import {
   checkRequired,
   describeProblem,
@@ -130,8 +131,7 @@ export const runCommand = new Command("run")
         );
       }
       const ttlSeconds = parseTtl(options.cacheTtl);
-      // Within the TTL the saved secrets are used without any network.
-      await requireSession({ renew: ttlSeconds === 0 });
+      await requireSession({ renew: false });
 
       const config = options.project
         ? readProjectConfigV2()
@@ -148,6 +148,17 @@ export const runCommand = new Command("run")
 
       const environment = pickEnvironment(options.env, project.environment);
       const organizationId = options.organization || project.organizationId;
+
+      // Secrets saved within the TTL are used without any network.
+      const saved = probeCache(
+        project.projectId,
+        environment,
+        organizationId,
+        ttlSeconds
+      );
+      const needsNetwork =
+        options.cache === false || !saved.hit || !saved.fresh;
+      if (needsNetwork) await requireSession();
 
       const resolved = await resolveSecrets({
         projectId: project.projectId,

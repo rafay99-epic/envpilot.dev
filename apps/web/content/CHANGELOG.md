@@ -27,10 +27,11 @@ CLI 1.27.0. In a project you have not used before, run the command you wanted in
 envpilot run -- bun run dev
 ```
 
-- **It asks once, then never again.** If you are signed out, it signs you in. If the folder is not connected, it asks which project it is, with the one named like the folder already selected. Then your command starts. One sign-in covers every project on your computer.
+- **It asks once per project.** If you are signed out, it signs you in. If the folder is not connected, it asks which project it is, with the one named like the folder already highlighted. Then your command starts. One sign-in covers every project on your computer.
 - `pull`, `push` and `secrets` connect a new folder the same way.
-- **When your session ends**, any command in a terminal offers to sign you in and then finishes what you asked for. It says when you signed in and last used it, and keeps your active organization and project.
+- **When your session ends**, a command that talks to Envpilot offers to sign you in and then finishes what you asked for. It says when you signed in and last used it, and keeps your active organization and project.
 - Scripts and CI are never asked. They get the same errors and exit codes as before.
+- As before, `run` keeps a decrypted copy of your variables in the `run-cache` folder next to the CLI's config file. Pass `--no-cache` to keep it off disk.
 
 <!-- entry -->
 ---
