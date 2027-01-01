@@ -53,7 +53,7 @@ printf %s "$SECRET" | envpilot requests approve k5738xq2… --value-stdin
 
 - `--status`, `--json` and `--changes` apply to listing only; `--value`, `--value-stdin` and `--reason` apply to review subcommands only.
 - Cancelling is the requester's action, on their own pending request.
-- Agents can no longer file requests. See [Agent requests](/mcp/agent-requests).
+- Agents can no longer file variable requests. An agent's write into a [protected environment](/platform/protected-environments) still becomes a change request, which `--changes` lists.
 - Requests create variables. Editing an existing value is a direct write by someone who holds the capability.
 
 ## Next

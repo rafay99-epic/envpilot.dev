@@ -15,6 +15,16 @@
 
 <!-- entry -->
 ---
+title: Clearer docs on agent requests and where Docker fits
+version: v1.76.5
+date: 2027-01-02
+types: [fix]
+---
+
+An agent no longer files variable requests, but its write into a protected environment still becomes a change request. The docs now keep the two apart. The architecture page lists the Docker image and the JetBrains plugin, and the security page says how to end an MCP connection. On the home page, `/mcp` is marked as a command you type inside Claude Code.
+
+<!-- entry -->
+---
 title: MCP instructions now match how you connect
 version: v1.76.4
 date: 2027-01-02
