@@ -88,14 +88,18 @@ export class FileProtectionService {
     try {
       const [entries, content] = await Promise.all([
         readManifest(getManifestPath()),
-        fs.readFile(filePath),
+        fs.readFile(filePath).catch(() => null),
       ]);
       const resolved = path.resolve(filePath);
       const manifestEntry = entries.find((e) => e.path === resolved);
-      if (manifestEntry && hashContent(content) === manifestEntry.sha256) {
+      if (!manifestEntry) {
+        this.unwatchFile(filePath);
         return;
       }
-    } catch {}
+      if (content && hashContent(content) === manifestEntry.sha256) return;
+    } catch (error) {
+      captureError(error, { phase: "file-protection-check" });
+    }
 
     this.setSyncing(true);
     try {

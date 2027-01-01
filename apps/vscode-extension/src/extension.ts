@@ -20,7 +20,7 @@ import { RequestVariableDialog } from "./ui/requestVariableDialog";
 import { FileProtectionService } from "./services/fileProtection";
 import { ClipboardGuardService } from "./services/clipboardGuard";
 import { CloakService } from "./services/cloak";
-import { GitCommitGuardService } from "./services/gitCommitGuard";
+import { GitCommitGuardService, HOOK_BLOCK } from "./services/gitCommitGuard";
 import { EnvCodeLensProvider } from "./providers/envCodeLensProvider";
 import { registerAutocomplete } from "./providers/autocomplete";
 import { registerEnvHover, revealHoverValue } from "./providers/envHover";
@@ -46,7 +46,7 @@ import {
   shouldAutoInstallHook,
   getIdlePauseMinutes,
 } from "./utils/config";
-import { getDisplayPath, isPathInside } from "./utils/paths";
+import { getDisplayPath } from "./utils/paths";
 import { envFileNamesFor } from "./utils/envFiles";
 import {
   purgeManagedFilesFiltered,
@@ -119,6 +119,7 @@ let linkProjectDialog: LinkProjectDialog;
 let requestVariableDialog: RequestVariableDialog;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let syncRunning = false;
+let pipelineRun = 0;
 let isIdlePaused = false;
 let activeSessionId: string | null = null;
 let sessionChanges: Promise<void> = Promise.resolve();
@@ -174,34 +175,58 @@ async function updateContextFlags(): Promise<void> {
 }
 
 async function startSyncPipeline(): Promise<void> {
+  const run = ++pipelineRun;
+  if (!(await authService.isAuthenticated())) return;
+  await convexReady;
+  if (run !== pipelineRun) return;
+  startFileSync();
+  await realTimeSyncService.startRealTimeSync();
+}
+
+function startFileSync(): void {
   if (!vscode.workspace.isTrusted) {
     output.log(
       "Envpilot: workspace is in Restricted Mode, sync is paused until you trust it (cleanup still runs)."
     );
     return;
   }
-  if (!shouldAutoSync() || !(await authService.isAuthenticated())) return;
+  if (!shouldAutoSync()) return;
 
   syncRunning = true;
-  const folders = vscode.workspace.workspaceFolders ?? [];
-  for (const project of await syncService.getAllLinkedProjectsV2()) {
-    const inWorkspace = project.directories.some((dir) =>
-      folders.some((folder) =>
-        isPathInside(dir.directoryPath, folder.uri.fsPath)
-      )
-    );
-    if (inWorkspace) {
-      void syncService.syncAllDirectories(project).catch(captureError);
-    }
-  }
-
-  await convexReady;
-  if (!syncRunning) return;
+  void syncService.syncWorkspaceDirectories().catch(captureError);
   syncService.startPeriodicSync();
-  await realTimeSyncService.startRealTimeSync();
+}
+
+async function saveSessionMarker(): Promise<void> {
+  await writeSessionMarker(process.pid, sessionFolders());
+}
+
+function sessionFolders(): string[] {
+  const open = (vscode.workspace.workspaceFolders ?? []).map((folder) =>
+    path.resolve(folder.uri.fsPath)
+  );
+  return [...new Set([...open, ...syncService.writtenDirectories])];
+}
+
+function notifyHookSkipped(
+  context: vscode.ExtensionContext,
+  repoRoot: string
+): void {
+  const notified = context.globalState.get<string[]>(HOOK_SKIPPED_KEY) ?? [];
+  if (notified.includes(repoRoot)) return;
+  void context.globalState.update(HOOK_SKIPPED_KEY, [...notified, repoRoot]);
+  void vscode.window
+    .showWarningMessage(
+      `Envpilot: the .env commit guard is not installed in ${getDisplayPath(repoRoot)}, because this repository manages its own git hooks. Add the guard to its pre-commit hook to block .env commits.`,
+      "Copy Guard Script"
+    )
+    .then((action) => {
+      if (action) void vscode.env.clipboard.writeText(HOOK_BLOCK);
+    });
 }
 
 function stopSyncPipeline(): void {
+  pipelineRun++;
   syncRunning = false;
   isIdlePaused = false;
   if (idleTimer) {
@@ -245,8 +270,8 @@ async function applySession(session: AuthSession | null): Promise<void> {
 async function onLinksChanged(): Promise<void> {
   if (syncRunning && !isIdlePaused) {
     await syncService.refreshSubscriptions();
-    await realTimeSyncService.refreshSubscriptions();
   }
+  await realTimeSyncService.refreshSubscriptions();
   if (isCommitGuardEnabled() && shouldAutoInstallHook()) {
     void gitCommitGuardService.installHooks().catch(captureError);
   }
@@ -312,10 +337,12 @@ export async function activate(context: vscode.ExtensionContext) {
     clipboardGuardService.isManaged(fsPath)
   );
   cloakService.activate();
-  gitCommitGuardService = new GitCommitGuardService(() =>
-    storageService
-      .getLinkedProjectsMetadataV2()
-      .flatMap((p) => p.directories.map((d) => d.directoryPath))
+  gitCommitGuardService = new GitCommitGuardService(
+    () =>
+      storageService
+        .getLinkedProjectsMetadataV2()
+        .flatMap((p) => p.directories.map((d) => d.directoryPath)),
+    (repoRoot) => notifyHookSkipped(context, repoRoot)
   );
   syncService = new SyncService(apiService, storageService);
   syncService.setFileProtection(fileProtectionService);
@@ -482,14 +509,20 @@ export async function activate(context: vscode.ExtensionContext) {
         .then((files) => cloakService.limitReveal(files))
         .catch(captureError);
       void updateContextFlags().catch(captureError);
+      void saveSessionMarker();
       void maybeShowUnsyncNotice(context);
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       variablesTreeProvider.refresh();
       void statusBarProvider.update();
+      void saveSessionMarker();
+      if (syncRunning) {
+        void syncService.syncWorkspaceDirectories().catch(captureError);
+        void syncService.refreshSubscriptions().catch(captureError);
+      }
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(() => {
-      void startSyncPipeline().catch(captureError);
+      if (activeSessionId) startFileSync();
     }),
     vscode.window.onDidChangeWindowState((windowState) => {
       if (idleTimer) {
@@ -500,9 +533,8 @@ export async function activate(context: vscode.ExtensionContext) {
       if (windowState.focused) {
         if (!isIdlePaused) return;
         isIdlePaused = false;
-        void realTimeSyncService.resume().catch(captureError);
         syncService.resume();
-        output.log("Envpilot: real-time sync resumed");
+        output.log("Envpilot: automatic sync resumed");
         return;
       }
 
@@ -513,11 +545,10 @@ export async function activate(context: vscode.ExtensionContext) {
         () => {
           idleTimer = null;
           if (vscode.window.state.focused || !syncRunning) return;
-          realTimeSyncService.pause();
           syncService.pause();
           isIdlePaused = true;
           output.log(
-            `Envpilot: real-time sync paused after ${idleMinutes} min without focus`
+            `Envpilot: automatic sync paused after ${idleMinutes} min without focus`
           );
         },
         idleMinutes * 60 * 1000
@@ -558,12 +589,7 @@ export async function activate(context: vscode.ExtensionContext) {
     await storageService.migrateIfNeeded();
 
     const { crashed, deadFolders } = await reapDeadSessionMarkers();
-    await writeSessionMarker(
-      process.pid,
-      vscode.workspace.workspaceFolders?.map((folder) =>
-        path.resolve(folder.uri.fsPath)
-      ) ?? []
-    );
+    await saveSessionMarker();
     if (crashed && deadFolders.length > 0) {
       await runUnsyncPurge("crash-sweep", deadFolders);
     }
@@ -1475,12 +1501,13 @@ async function handleShowStatus(): Promise<void> {
 }
 
 async function handleInstallCommitGuard(): Promise<void> {
+  await storageService.getContext().globalState.update(HOOK_SKIPPED_KEY, []);
   await gitCommitGuardService.initialize();
   const installed = await gitCommitGuardService.installHooks();
   vscode.window.showInformationMessage(
     installed > 0
       ? `Envpilot: commit guard hook installed in ${installed} ${installed === 1 ? "repository" : "repositories"}.`
-      : "Envpilot: no repository with a linked directory needs a commit guard hook."
+      : "Envpilot: no commit guard hook was installed."
   );
 }
 
@@ -1498,11 +1525,7 @@ async function runUnsyncPurge(
   scopeFolders?: string[]
 ): Promise<void> {
   try {
-    const folders = (
-      scopeFolders ??
-      vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ??
-      []
-    ).map((folder) => path.resolve(folder));
+    const folders = scopeFolders ?? sessionFolders();
     if (folders.length === 0) return;
 
     const isInside = (child: string, parent: string) =>
@@ -1560,6 +1583,7 @@ async function runUnsyncPurge(
   }
 }
 
+const HOOK_SKIPPED_KEY = "envpilot.hookSkippedNotified";
 const UNSYNC_NOTICE_KEY = "envpilot.unsyncNoticeShown";
 
 async function maybeShowUnsyncNotice(

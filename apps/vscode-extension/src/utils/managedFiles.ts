@@ -14,6 +14,7 @@ export interface ManagedFileEntry {
   environments?: string[];
   lastWriter?: string;
   removalPending?: boolean;
+  fromServer?: boolean;
 }
 
 export interface ReleaseResult {
@@ -247,36 +248,78 @@ async function writeManifest(
   }
 }
 
+type EntryDetails = Pick<
+  ManagedFileEntry,
+  "mode" | "root" | "environments" | "fromServer"
+> & {
+  projectId?: string;
+};
+
+function withEntry(
+  entries: ManagedFileEntry[],
+  filePath: string,
+  content: string | Buffer,
+  { mode, projectId, root, fromServer }: EntryDetails
+): ManagedFileEntry[] {
+  const resolved = path.resolve(filePath);
+  const previous = entries.find((e) => pathsEqual(e.path, resolved));
+  const owners = new Set(previous?.projectIds ?? []);
+  if (projectId) owners.add(projectId);
+
+  return [
+    ...entries.filter((e) => !pathsEqual(e.path, resolved)),
+    {
+      path: resolved,
+      sha256: hashContent(content),
+      ...(mode ? { mode } : {}),
+      ...(owners.size > 0 ? { projectIds: [...owners] } : {}),
+      ...(projectId ? { lastWriter: projectId } : {}),
+      ...(root ? { root } : {}),
+      ...(fromServer ? { fromServer } : {}),
+    },
+  ];
+}
+
 export async function recordManagedFile(
   filePath: string,
   content: string | Buffer,
   manifestPath: string = getManifestPath(),
-  mode?: ManagedFileEntry["mode"],
-  projectId?: string,
-  root?: string,
-  environments?: string[]
+  details: EntryDetails = {}
 ): Promise<void> {
   try {
     await withManifestLock(manifestPath, async () => {
-      const resolved = path.resolve(filePath);
       const entries = await readManifest(manifestPath);
-      const previous = entries.find((e) => pathsEqual(e.path, resolved));
-      const owners = new Set(previous?.projectIds ?? []);
-      if (projectId) owners.add(projectId);
-
-      const next = entries.filter((e) => !pathsEqual(e.path, resolved));
-      next.push({
-        path: resolved,
-        sha256: hashContent(content),
-        ...(mode ? { mode } : {}),
-        ...(owners.size > 0 ? { projectIds: [...owners] } : {}),
-        ...(projectId ? { lastWriter: projectId } : {}),
-        ...(root ? { root } : {}),
-        ...(environments ? { environments } : {}),
-      });
-      await writeManifest(manifestPath, next);
+      await writeManifest(
+        manifestPath,
+        withEntry(entries, filePath, content, details)
+      );
     });
   } catch {}
+}
+
+export async function writeManagedFile(
+  filePath: string,
+  content: string,
+  permissions: number,
+  details: EntryDetails,
+  manifestPath: string = getManifestPath()
+): Promise<void> {
+  await withManifestLock(manifestPath, async () => {
+    const entries = await readManifest(manifestPath);
+    const tmpPath = `${filePath}.tmp-envpilot.${process.pid}`;
+    try {
+      await fs.writeFile(tmpPath, content, { mode: 0o600 });
+      await fs.chmod(tmpPath, permissions);
+      await fs.rename(tmpPath, filePath);
+    } catch (error) {
+      await fs.unlink(tmpPath).catch(() => {});
+      throw error;
+    }
+    await writeManifest(
+      manifestPath,
+      withEntry(entries, filePath, content, details)
+    );
+  });
 }
 
 export async function renameManagedFile(

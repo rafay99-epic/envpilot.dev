@@ -62,6 +62,7 @@ export class StorageService {
   private cachedAccounts: AuthAccountsBlob | undefined = undefined;
   private accountsLoadPromise: Promise<AuthAccountsBlob> | undefined;
   private accountsGeneration = 0;
+  private accountListeners: Array<() => void> = [];
   private writeQueue: Promise<unknown> = Promise.resolve();
 
   constructor(context: vscode.ExtensionContext) {
@@ -72,9 +73,14 @@ export class StorageService {
           this.accountsGeneration++;
           this.cachedAccounts = undefined;
           this.accountsLoadPromise = undefined;
+          this.accountListeners.forEach((listener) => listener());
         }
       })
     );
+  }
+
+  onAccountsChanged(listener: () => void): void {
+    this.accountListeners.push(listener);
   }
 
   getContext(): vscode.ExtensionContext {

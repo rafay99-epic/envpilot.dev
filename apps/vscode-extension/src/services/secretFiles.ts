@@ -36,16 +36,31 @@ export interface MaterialiseResult {
   failed: Array<{ path: string; message: string }>;
 }
 
+export function selectSecretFiles(
+  files: SecretFileRow[],
+  environments: string[]
+): SecretFileRow[] {
+  const byPath = new Map<string, SecretFileRow>();
+  for (const environment of environments) {
+    for (const file of files) {
+      if (!file.environments.includes(environment)) continue;
+      if (!byPath.has(file.path)) byPath.set(file.path, file);
+    }
+  }
+  return [...byPath.values()];
+}
+
 export async function materialiseSecretFiles(
   api: ApiService,
-  projectId: string,
-  environment: string,
+  listed: SecretFileRow[],
+  environments: string[],
   root: string,
   options: {
     force?: boolean;
     forcePaths?: string[];
     onWritten?: (file: WrittenSecretFile, contents: Buffer) => Promise<void>;
     setSyncing?: (syncing: boolean) => void;
+    isUntouchedCopy?: (absolutePath: string) => Promise<boolean>;
   } = {}
 ): Promise<MaterialiseResult> {
   const result: MaterialiseResult = {
@@ -56,7 +71,7 @@ export async function materialiseSecretFiles(
   };
 
   const files: SecretFileRow[] = [];
-  for (const file of await api.listSecretFiles(projectId, environment)) {
+  for (const file of selectSecretFiles(listed, environments)) {
     try {
       assertSafeSecretFilePath(file.path);
       files.push(file);
@@ -88,7 +103,8 @@ export async function materialiseSecretFiles(
         options.force &&
         (options.forcePaths === undefined ||
           options.forcePaths.includes(file.path))
-      )
+      ) &&
+      !(await isUntouched(root, file.path, options.isUntouchedCopy))
     ) {
       result.conflicts.push(file.path);
     } else {
@@ -155,4 +171,16 @@ export async function materialiseSecretFiles(
   }
 
   return result;
+}
+
+async function isUntouched(
+  root: string,
+  filePath: string,
+  check?: (absolutePath: string) => Promise<boolean>
+): Promise<boolean> {
+  try {
+    return (await check?.(resolveInsideRoot(root, filePath))) ?? false;
+  } catch {
+    return false;
+  }
 }

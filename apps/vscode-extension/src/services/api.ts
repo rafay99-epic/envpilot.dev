@@ -66,6 +66,7 @@ interface MembershipRow {
   role: string;
 }
 interface ProjectMembershipRow {
+  projectId: string;
   environments?: string[];
 }
 type ResolvedFeatures = {
@@ -161,6 +162,33 @@ function isAccessSuspended(err: unknown): boolean {
   );
 }
 
+function mapProject(
+  project: ProjectRow,
+  unifiedRole: string,
+  assignment: ProjectMembershipRow | undefined
+): Project {
+  const isOwner = unifiedRole === "owner";
+  return {
+    _id: project._id,
+    name: project.name,
+    slug: project.slug,
+    description: project.description ?? null,
+    organizationId: project.organizationId,
+    icon: project.icon ?? null,
+    color: project.color ?? null,
+    userRole: null,
+    projectRole: isOwner
+      ? null
+      : unifiedRole === "developer"
+        ? "developer"
+        : "manager",
+    unifiedRole,
+    assigned: isOwner || assignment !== undefined,
+    environmentScope:
+      unifiedRole === "developer" ? (assignment?.environments ?? null) : null,
+  };
+}
+
 export class ApiService {
   private tokenManager: TokenManager;
   private roleCache: Map<string, string> = new Map();
@@ -203,13 +231,10 @@ export class ApiService {
     return this.convex.client;
   }
 
-  async listSecretFiles(
-    projectId: string,
-    environment?: string
-  ): Promise<SecretFileRow[]> {
+  async listSecretFiles(projectId: string): Promise<SecretFileRow[]> {
     return this.convexQuery<SecretFileRow[]>(
       anyApi.features.files.queries.list,
-      { projectId, ...(environment ? { environment } : {}) }
+      { projectId }
     );
   }
 
@@ -411,9 +436,7 @@ export class ApiService {
     ]);
 
     const unifiedRole = normalizeOrgRole(membership?.role);
-    return Promise.all(
-      projects.map((project) => this.mapProject(project, unifiedRole))
-    );
+    return this.withAssignments(projects, () => unifiedRole);
   }
 
   private async listAllProjects(): Promise<Project[]> {
@@ -421,118 +444,92 @@ export class ApiService {
       anyApi.features.projects.queries.listForUser,
       {}
     );
-    return Promise.all(
-      projects.map((project) =>
-        this.mapProject(project, normalizeOrgRole(project.userRole))
-      )
+    return this.withAssignments(projects, (project) =>
+      normalizeOrgRole(project.userRole)
     );
   }
 
-  private async mapProject(
-    project: ProjectRow,
-    unifiedRole: ReturnType<typeof normalizeOrgRole>
-  ): Promise<Project> {
-    const isOwner = unifiedRole === "owner";
-    const projectMembership = isOwner
-      ? null
-      : await this.convexQuery<ProjectMembershipRow | null>(
-          anyApi.features.projects.members.getProjectMembership,
-          { projectId: project._id }
-        );
-
-    return {
-      _id: project._id,
-      name: project.name,
-      slug: project.slug,
-      description: project.description ?? null,
-      organizationId: project.organizationId,
-      icon: project.icon ?? null,
-      color: project.color ?? null,
-      userRole: null,
-      projectRole: isOwner
-        ? null
-        : unifiedRole === "developer"
-          ? "developer"
-          : "manager",
-      unifiedRole,
-      assigned: isOwner || projectMembership !== null,
-      environmentScope:
-        unifiedRole === "developer"
-          ? (projectMembership?.environments ?? null)
-          : null,
-    };
+  private async withAssignments(
+    projects: ProjectRow[],
+    roleFor: (project: ProjectRow) => string
+  ): Promise<Project[]> {
+    const needsAssignments = projects.some((p) => roleFor(p) !== "owner");
+    const rows = needsAssignments
+      ? await this.convexQuery<ProjectMembershipRow[]>(
+          anyApi.features.projects.members.listForCaller
+        )
+      : [];
+    const assignments = new Map(rows.map((row) => [row.projectId, row]));
+    return projects.map((project) =>
+      mapProject(project, roleFor(project), assignments.get(project._id))
+    );
   }
 
   getVariables(
     projectId: string,
-    environment: string,
-    organizationId?: string,
-    options?: { fresh?: boolean }
+    environment: string
   ): Promise<EnvironmentVariable[]> {
-    return this.pullValues(
-      `vars:${projectId}:${environment}:${organizationId ?? ""}`,
-      { projectId, environment },
-      options?.fresh ?? false
+    return this.coalesce(`vars:${projectId}:${environment}`, () =>
+      this.pullValues({ projectId, environment })
     );
   }
 
-  getVariablesMetadata(
+  async getVariablesMetadata(
     projectId: string,
-    environment: string,
-    organizationId?: string
+    environment: string
   ): Promise<EnvironmentVariable[]> {
-    return this.pullValues(
-      `varsmeta:${projectId}:${environment}:${organizationId ?? ""}`,
-      { projectId, environment, metadataOnly: true },
-      false
-    );
-  }
-
-  private async pullValues(
-    cacheKey: string,
-    args: { projectId: string; environment: string; metadataOnly?: true },
-    fresh: boolean
-  ): Promise<EnvironmentVariable[]> {
-    if (!fresh) {
-      const cached = this.getCached<EnvironmentVariable[]>(cacheKey);
-      if (cached) return cached;
-    }
+    const cacheKey = `varsmeta:${projectId}:${environment}`;
+    const cached = this.getCached<EnvironmentVariable[]>(cacheKey);
+    if (cached) return cached;
 
     return this.coalesce(cacheKey, async () => {
       const gen = this.cacheGeneration;
-      const result = await this.convexAction<PullValuesResult>(
-        anyApi.features.variables.values.pullValues,
-        args
-      );
-      assertCompletePull(result.meta);
-
-      const variables = result.variables.map((row): EnvironmentVariable => ({
-        _id: row._id,
-        key: row.key,
-        value: row.value,
-        description: row.description ?? null,
-        environments: row.environments,
-        projectId: row.projectId,
-        isSensitive: row.isSensitive,
-        version: row.version,
-        access: row.access,
-      }));
-      if (gen === this.cacheGeneration) {
-        const { meta } = result;
-        this.roleCache.set(args.projectId, meta.role);
-        this.accessMetaCache.set(args.projectId, {
-          unifiedRole: meta.unifiedRole,
-          assigned: meta.assigned,
-          environmentScope: meta.environmentScope,
-          hasWriteAccess: meta.hasWriteAccess,
-          scopeRestricted: meta.scopeRestricted,
-          autoUnsyncOnClose: meta.autoUnsyncOnClose,
-          capabilities: meta.capabilities,
-        });
-        this.setCached(cacheKey, variables);
-      }
+      const variables = await this.pullValues({
+        projectId,
+        environment,
+        metadataOnly: true,
+      });
+      if (gen === this.cacheGeneration) this.setCached(cacheKey, variables);
       return variables;
     });
+  }
+
+  private async pullValues(args: {
+    projectId: string;
+    environment: string;
+    metadataOnly?: true;
+  }): Promise<EnvironmentVariable[]> {
+    const gen = this.cacheGeneration;
+    const result = await this.convexAction<PullValuesResult>(
+      anyApi.features.variables.values.pullValues,
+      args
+    );
+    assertCompletePull(result.meta);
+
+    if (gen === this.cacheGeneration) {
+      const { meta } = result;
+      this.roleCache.set(args.projectId, meta.role);
+      this.accessMetaCache.set(args.projectId, {
+        unifiedRole: meta.unifiedRole,
+        assigned: meta.assigned,
+        environmentScope: meta.environmentScope,
+        hasWriteAccess: meta.hasWriteAccess,
+        scopeRestricted: meta.scopeRestricted,
+        autoUnsyncOnClose: meta.autoUnsyncOnClose,
+        capabilities: meta.capabilities,
+      });
+    }
+    return result.variables.map((row) => ({
+      _id: row._id,
+      key: row.key,
+      value: row.value,
+      description: row.description ?? null,
+      environments: row.environments,
+      projectId: row.projectId,
+      isSensitive: row.isSensitive,
+      version: row.version,
+      access: row.access,
+    }));
   }
 
   getAccessMeta(projectId: string): AccessMeta | undefined {

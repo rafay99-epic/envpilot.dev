@@ -2,7 +2,7 @@
   "name": "envpilot",
   "displayName": "Envpilot",
   "description": "Securely sync environment variables from Envpilot to your local projects. Real-time revocation, clipboard protection, commit guard, and role-based access.",
-  "version": "1.17.4",
+  "version": "1.17.5",
   "publisher": "envpilot",
   "author": "Envpilot <hello@envpilot.dev> (https://www.envpilot.dev)",
   "license": "MIT",
@@ -328,7 +328,7 @@
         "envpilot.autoSync": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically sync variables when workspace opens"
+          "description": "Sync variables when the workspace opens and when they change. Losing access removes synced files even when this is off."
         },
         "envpilot.targetFile": {
           "type": "string",
@@ -347,8 +347,9 @@
         },
         "envpilot.preventCopyOnRevoke": {
           "type": "boolean",
+          "scope": "application",
           "default": true,
-          "description": "Delete synced .env files when permissions are revoked"
+          "description": "Delete synced files when you remove a linked directory. Files are always deleted when your access is revoked."
         },
         "envpilot.defaultConflictResolution": {
           "type": "string",
@@ -428,7 +429,7 @@
           "type": "number",
           "default": 10,
           "minimum": 0,
-          "description": "Minutes the window must stay unfocused before real-time sync (Convex WebSocket subscriptions) is paused. Set to 0 to disable idle-pausing and keep real-time sync running regardless of focus."
+          "description": "Minutes the window must stay unfocused before automatic sync is paused. Losing access is still noticed while paused. Set to 0 to never pause."
         }
       }
     }

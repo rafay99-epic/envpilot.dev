@@ -15,6 +15,7 @@ import {
   retryPendingRemovals,
   splitLocal,
   wrapLocal,
+  writeManagedFile,
 } from "./managedFiles";
 
 describe("managedFiles", () => {
@@ -352,7 +353,7 @@ describe("releaseProjectFiles", () => {
 
   const write = async (content: string, projectId: string) => {
     await fs.writeFile(file, content);
-    await recordManagedFile(file, content, manifest, undefined, projectId);
+    await recordManagedFile(file, content, manifest, { projectId: projectId });
   };
   const release = (projectId: string) =>
     releaseProjectFiles(projectId, () => true, undefined, manifest);
@@ -380,6 +381,23 @@ describe("releaseProjectFiles", () => {
     expect((await release("proj-b")).deleted).toBe(1);
     await expect(fs.access(file)).rejects.toThrow();
     expect((await readManifest(manifest))[0].projectIds).toEqual(["proj-a"]);
+  });
+
+  it("writes the file and its record as one step across windows", async () => {
+    await Promise.all(
+      ["one", "two", "three"].map((content) =>
+        writeManagedFile(
+          file,
+          content,
+          0o400,
+          { mode: "writable", projectId: "proj-a" },
+          manifest
+        )
+      )
+    );
+    const [entry] = await readManifest(manifest);
+    expect(entry.sha256).toBe(hashContent(await fs.readFile(file)));
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o400);
   });
 
   it("names a file it could not delete and removes it on a later retry", async () => {
@@ -436,9 +454,9 @@ describe("manifest locking", () => {
     await fs.writeFile(file, "bytes");
 
     await Promise.all([
-      recordManagedFile(file, "bytes", manifest, undefined, "proj-a"),
-      recordManagedFile(file, "bytes", manifest, undefined, "proj-b"),
-      recordManagedFile(file, "bytes", manifest, undefined, "proj-c"),
+      recordManagedFile(file, "bytes", manifest, { projectId: "proj-a" }),
+      recordManagedFile(file, "bytes", manifest, { projectId: "proj-b" }),
+      recordManagedFile(file, "bytes", manifest, { projectId: "proj-c" }),
     ]);
 
     const entries = await readManifest(manifest);
@@ -462,7 +480,7 @@ describe("manifest locking", () => {
   it("releases the lock so later writers are not blocked by a dead one", async () => {
     const file = path.join(dir, "a.pem");
     await fs.writeFile(file, "x");
-    await recordManagedFile(file, "x", manifest, undefined, "proj-a");
+    await recordManagedFile(file, "x", manifest, { projectId: "proj-a" });
     await expect(fs.access(`${manifest}.lock`)).rejects.toBeTruthy();
   });
 
@@ -474,7 +492,7 @@ describe("manifest locking", () => {
 
     const file = path.join(dir, "b.pem");
     await fs.writeFile(file, "y");
-    await recordManagedFile(file, "y", manifest, undefined, "proj-a");
+    await recordManagedFile(file, "y", manifest, { projectId: "proj-a" });
 
     const entries = await readManifest(manifest);
     expect(entries).toHaveLength(1);

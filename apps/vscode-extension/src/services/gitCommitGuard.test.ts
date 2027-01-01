@@ -30,6 +30,8 @@ describe("isGuardedEnvFile", () => {
   it("matches secrets by basename and spares templates", () => {
     expect(isGuardedEnvFile("/repo/apps/web/.env.local")).toBe(true);
     expect(isGuardedEnvFile("/repo/.env")).toBe(true);
+    expect(isGuardedEnvFile("/repo/.env-local")).toBe(true);
+    expect(isGuardedEnvFile("/repo/.envrc")).toBe(false);
     expect(isGuardedEnvFile("/repo/.env.example")).toBe(false);
     expect(isGuardedEnvFile("/repo/.env.sample")).toBe(false);
     expect(isGuardedEnvFile("/repo/not.env")).toBe(false);
@@ -60,14 +62,16 @@ describe("installHooks", () => {
   });
 
   it("skips core.hooksPath, non-sh hooks, and unterminated blocks", async () => {
+    const skipped = vi.fn();
     const guard = (root: string) =>
-      new GitCommitGuardService(() => [root]).installHooks();
+      new GitCommitGuardService(() => [root], skipped).installHooks();
 
     const husky = repo();
     execFileSync("git", ["config", "core.hooksPath", ".husky"], {
       cwd: husky,
     });
     expect(await guard(husky)).toBe(0);
+    expect(skipped).toHaveBeenCalledWith(husky);
     mkdirSync(path.join(husky, ".husky"));
     writeFileSync(
       path.join(husky, ".husky", "pre-commit"),
@@ -101,5 +105,26 @@ describe("installHooks", () => {
     expect(content.indexOf("ENVPILOT_GUARD_END")).toBeLessThan(
       content.indexOf("exit 0")
     );
+  });
+
+  it("blocks .env files in folders git quotes, and names like .env-local", async () => {
+    const root = repo();
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, stdio: "pipe" });
+    git("config", "core.quotepath", "true");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "t");
+    await new GitCommitGuardService(() => [root]).installHooks();
+
+    mkdirSync(path.join(root, "café"));
+    for (const file of ["café/.env", ".env-local"]) {
+      writeFileSync(path.join(root, file), "A=1");
+      git("add", "-f", file);
+      expect(() => git("commit", "-m", "x")).toThrow();
+      git("rm", "--cached", "-q", file);
+    }
+    writeFileSync(path.join(root, ".envrc"), "use nix");
+    git("add", ".envrc");
+    git("commit", "-m", "x");
   });
 });

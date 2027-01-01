@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import {
   materialiseSecretFiles,
   modeMatches,
+  selectSecretFiles,
   type WrittenSecretFile,
 } from "./secretFiles";
 import type { ApiService, SecretFileRow } from "./api";
@@ -66,18 +67,26 @@ function fakeApi(files: SecretFileRow[], content: string): ApiService {
   } as unknown as ApiService;
 }
 
+const materialise = async (
+  api: ApiService,
+  options: Parameters<typeof materialiseSecretFiles>[4] = {}
+) =>
+  materialiseSecretFiles(
+    api,
+    await api.listSecretFiles("p1"),
+    ["development"],
+    root,
+    options
+  );
+
 describe("guard registration", () => {
   it("registers a file it just wrote", async () => {
     const file = row();
     const registered: WrittenSecretFile[] = [];
 
-    const result = await materialiseSecretFiles(
-      fakeApi([file], "keystore"),
-      "p1",
-      "development",
-      root,
-      { onWritten: async (f) => void registered.push(f) }
-    );
+    const result = await materialise(fakeApi([file], "keystore"), {
+      onWritten: async (f) => void registered.push(f),
+    });
 
     expect(result.written).toEqual(["android/app/upload.jks"]);
     expect(registered.map((r) => r.path)).toEqual(["android/app/upload.jks"]);
@@ -90,18 +99,12 @@ describe("guard registration", () => {
     const file = row({ sha256: await digestOf(contents, salt) });
     const api = fakeApi([file], "keystore");
 
-    await materialiseSecretFiles(api, "p1", "development", root, {});
+    await materialise(api, {});
 
     const registered: WrittenSecretFile[] = [];
-    const second = await materialiseSecretFiles(
-      api,
-      "p1",
-      "development",
-      root,
-      {
-        onWritten: async (f) => void registered.push(f),
-      }
-    );
+    const second = await materialise(api, {
+      onWritten: async (f) => void registered.push(f),
+    });
 
     expect(second.written, "nothing re-downloaded").toEqual([]);
     expect(second.unchanged).toEqual(["android/app/upload.jks"]);
@@ -116,13 +119,9 @@ describe("guard registration", () => {
     const modified = row({ path: "local.key", sha256: "does-not-match" });
 
     const registered: WrittenSecretFile[] = [];
-    const result = await materialiseSecretFiles(
-      fakeApi([modified], "server"),
-      "p1",
-      "development",
-      root,
-      { onWritten: async (f) => void registered.push(f) }
-    );
+    const result = await materialise(fakeApi([modified], "server"), {
+      onWritten: async (f) => void registered.push(f),
+    });
 
     expect(result.conflicts).toEqual(["local.key"]);
     expect(registered).toEqual([]);
@@ -130,26 +129,18 @@ describe("guard registration", () => {
 
   it("passes the file's own permission bits, never 0444", async () => {
     const registered: WrittenSecretFile[] = [];
-    await materialiseSecretFiles(
-      fakeApi([row({ mode: "0400" })], "k"),
-      "p1",
-      "development",
-      root,
-      { onWritten: async (f) => void registered.push(f) }
-    );
+    await materialise(fakeApi([row({ mode: "0400" })], "k"), {
+      onWritten: async (f) => void registered.push(f),
+    });
     expect(registered[0].numericMode).toBe(0o400);
     expect(registered[0].numericMode).not.toBe(0o444);
   });
 
   it("brackets its writes with setSyncing so the watcher does not self-trip", async () => {
     const calls: boolean[] = [];
-    await materialiseSecretFiles(
-      fakeApi([row()], "keystore"),
-      "p1",
-      "development",
-      root,
-      { setSyncing: (v) => calls.push(v) }
-    );
+    await materialise(fakeApi([row()], "keystore"), {
+      setSyncing: (v) => calls.push(v),
+    });
     expect(calls).toEqual([true, false]);
   });
 
@@ -159,15 +150,45 @@ describe("guard registration", () => {
     const file = row({ sha256: await digestOf(contents, salt) });
     const api = fakeApi([file], "keystore");
 
-    await materialiseSecretFiles(api, "p1", "development", root, {});
+    await materialise(api, {});
     const target = join(root, "android/app/upload.jks");
     chmodSync(target, 0o644);
     expect(modeMatches(root, "android/app/upload.jks", "0400")).toBe(false);
 
-    await materialiseSecretFiles(api, "p1", "development", root, {});
+    await materialise(api, {});
 
     expect(statSync(target).mode & 0o777).toBe(0o400);
     expect(readFileSync(target).toString()).toBe("keystore");
+  });
+});
+
+describe("server changes", () => {
+  it("replaces an untouched copy but not a file the user changed", async () => {
+    writeFileSync(join(root, "a.key"), "v1");
+    const api = fakeApi([row({ path: "a.key", sha256: "v2-digest" })], "v2");
+
+    const edited = await materialise(api, {
+      isUntouchedCopy: async () => false,
+    });
+    expect(edited.conflicts).toEqual(["a.key"]);
+
+    const untouched = await materialise(api, {
+      isUntouchedCopy: async () => true,
+    });
+    expect(untouched.written).toEqual(["a.key"]);
+    expect(readFileSync(join(root, "a.key"), "utf-8")).toBe("v2");
+  });
+
+  it("takes files of every environment, the first one winning a shared path", () => {
+    const files = [
+      row({ _id: "s", path: "x.pem", environments: ["staging"] }),
+      row({ _id: "d", path: "x.pem", environments: ["development"] }),
+      row({ _id: "y", path: "y.pem", environments: ["staging"] }),
+      row({ _id: "z", path: "z.pem", environments: ["production"] }),
+    ];
+    expect(
+      selectSecretFiles(files, ["development", "staging"]).map((f) => f._id)
+    ).toEqual(["d", "y"]);
   });
 });
 
@@ -177,12 +198,7 @@ describe("path denylist", () => {
       row({ path: ".husky/pre-commit" }),
       row({ path: "x/.git/hooks/post-checkout" }),
     ];
-    const result = await materialiseSecretFiles(
-      fakeApi(files, "#!/bin/sh\n"),
-      "p1",
-      "development",
-      root
-    );
+    const result = await materialise(fakeApi(files, "#!/bin/sh\n"));
     expect(result.failed.map((f) => f.path)).toEqual([
       ".husky/pre-commit",
       "x/.git/hooks/post-checkout",

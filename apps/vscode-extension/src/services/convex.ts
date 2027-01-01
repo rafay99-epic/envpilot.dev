@@ -1,6 +1,7 @@
 import { ConvexClient } from "convex/browser";
 import { anyApi } from "convex/server";
 import * as output from "../utils/outputChannel";
+import type { SecretFileRow } from "./api";
 
 function onSubscriptionError(label: string) {
   return (err: Error) => output.warn(`${label} subscription: ${err.message}`);
@@ -159,6 +160,23 @@ export class ConvexService {
         );
       },
       onSubscriptionError("variable metadata")
+    );
+
+    this.subscriptions.set(id, unsubscribe);
+    return id;
+  }
+
+  subscribeToSecretFiles(
+    projectId: string,
+    callback: (files: SecretFileRow[]) => void
+  ): string {
+    const id = `files-${projectId}-${this.nextSubscriptionId++}`;
+
+    const unsubscribe = this.client.onUpdate(
+      anyApi.features.files.queries.list,
+      { projectId },
+      (files: unknown) => callback((files as SecretFileRow[]) ?? []),
+      onSubscriptionError("secret files")
     );
 
     this.subscriptions.set(id, unsubscribe);

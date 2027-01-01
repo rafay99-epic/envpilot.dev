@@ -11,10 +11,12 @@ vi.mock("../utils/config", () => ({
 }));
 
 const query = vi.fn();
+const action = vi.fn();
 vi.mock("convex/browser", () => ({
   ConvexHttpClient: class {
     setAuth() {}
     query = query;
+    action = action;
   },
 }));
 
@@ -58,5 +60,49 @@ describe("ApiService auth retry", () => {
     await expect(api.getVariableRequests("p1", "pending")).resolves.toEqual([]);
     expect(getFreshToken).toHaveBeenLastCalledWith(true);
     expect(showWarningMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("ApiService reads", () => {
+  const api = () =>
+    new ApiService({
+      getFreshToken: async () => "token",
+    } as unknown as TokenManager);
+
+  it("reads every project assignment in one request", async () => {
+    const project = (id: string) => ({
+      _id: id,
+      name: id,
+      slug: id,
+      organizationId: "o1",
+      userRole: "developer",
+    });
+    query
+      .mockReset()
+      .mockResolvedValueOnce(["a", "b", "c"].map(project))
+      .mockResolvedValueOnce([
+        { projectId: "a", environments: ["development"] },
+        { projectId: "b" },
+      ]);
+
+    const projects = await api().getProjects();
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(projects.map((p) => [p.assigned, p.environmentScope])).toEqual([
+      [true, ["development"]],
+      [true, null],
+      [false, null],
+    ]);
+  });
+
+  it("never keeps decrypted values after a read", async () => {
+    action.mockResolvedValue({
+      variables: [{ _id: "1", key: "K", value: "s3cret", environments: [] }],
+      meta,
+    });
+    const service = api();
+    await service.getVariables("p1", "development");
+    await service.getVariables("p1", "development");
+    expect(action).toHaveBeenCalledTimes(2);
+    expect([...service["responseCache"].values()]).toEqual([]);
   });
 });

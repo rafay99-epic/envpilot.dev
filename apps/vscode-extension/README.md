@@ -8,9 +8,9 @@ Securely sync environment variables from Envpilot to your local projects. This e
 - **Project Linking**: Link your workspace to an Envpilot project
 - **Automatic Sync**: Environment variables are synced to your local `.env` file
 - **Real-time Revocation**: When permissions are revoked, synced files are removed via WebSocket. Revoking or unlinking one machine leaves your other machines alone
-- **Clipboard Protection**: Copy/cut is blocked in every Envpilot-managed file by default (`envpilot.clipboardGuard.scope`)
+- **Clipboard Protection**: Keyboard copy and cut are blocked in every Envpilot-managed file by default (`envpilot.clipboardGuard.scope`)
 - **File Protection**: Read-only `.env` files are automatically reverted if edited
-- **Commit Guard**: Dual-layer protection prevents accidental `.env` commits (VS Code staging guard + pre-commit hook in repositories that contain a linked directory). `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are allowed
+- **Commit Guard**: Dual-layer protection prevents accidental `.env` commits in repositories that contain a linked directory (VS Code staging guard + pre-commit hook). `.env.example`, `.env.sample`, `.env.template`, `.env.dist` and `.envrc` are allowed. If a repository manages its own hooks (Husky, for example), the extension tells you and gives you the script to add
 - **Multi-Environment**: Sync variables for development, staging, or production
 - **Multiple accounts**: Each account keeps its own linked projects. Switching accounts leaves the other account's files in place
 - **Multi-Directory**: Link multiple directories within the same project
@@ -49,6 +49,10 @@ Securely sync environment variables from Envpilot to your local projects. This e
 4. Select your organization and project
 5. Variables will be synced to your configured target file (default: `.env.local`)
 
+### How values are written
+
+Values with quotes, backslashes or line breaks are quoted so that dotenv, Node, Next.js, Vite and Bun all read them back unchanged. Next.js, Vite and Bun also expand `$NAME` inside values, so the extension writes `\$` when the nearest `package.json` uses one of them.
+
 ### Pull Variables
 
 Variables are synced automatically, but you can manually pull:
@@ -73,10 +77,10 @@ Open VS Code settings and search for "Envpilot" to configure:
 | Setting                                | Description                                                                                                | Default       |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------- |
 | `envpilot.serverUrl`                   | Envpilot server URL (machine scope)                                                                        | Set at build  |
-| `envpilot.autoSync`                    | Sync variables when the workspace opens                                                                    | `true`        |
+| `envpilot.autoSync`                    | Sync variables when the workspace opens and when they change. Losing access removes files even when off    | `true`        |
 | `envpilot.targetFile`                  | Default target file for synced variables                                                                   | `.env.local`  |
 | `envpilot.environment`                 | Default environment for synced variables                                                                   | `development` |
-| `envpilot.preventCopyOnRevoke`         | Delete synced .env files when permissions are revoked                                                      | `true`        |
+| `envpilot.preventCopyOnRevoke`         | Delete synced files when you remove a linked directory (user setting only)                                 | `true`        |
 | `envpilot.defaultConflictResolution`   | Action when existing .env files are found                                                                  | `prompt`      |
 | `envpilot.convexUrl`                   | Convex deployment URL for real-time sync (machine scope, build-time URL if empty)                          | empty         |
 | `envpilot.enableCodeLens`              | Show CodeLens annotations above .env files                                                                 | `true`        |
@@ -86,13 +90,13 @@ Open VS Code settings and search for "Envpilot" to configure:
 | `envpilot.cloakValues`                 | Mask values in managed .env editors (user setting only)                                                    | `true`        |
 | `envpilot.autocomplete.enable`         | Suggest variable names from the linked project in code                                                     | `true`        |
 | `envpilot.hover.enable`                | Masked hover on env references, with a role-checked reveal                                                 | `true`        |
-| `envpilot.idlePauseMinutes`            | Minutes unfocused before real-time sync pauses (0 disables)                                                | `10`          |
+| `envpilot.idlePauseMinutes`            | Minutes unfocused before automatic sync pauses (0 disables). Losing access is still noticed                | `10`          |
 
 ## Security
 
 - **No plaintext secrets in storage**: Authentication tokens are stored securely in VS Code's secret storage
 - **Real-time revocation**: When access is revoked, synced `.env` files are instantly deleted via WebSocket
-- **Clipboard protection**: Copy/cut is blocked in Envpilot-managed files (all of them by default, or only read-only ones with `readonly-roles`)
+- **Clipboard protection and value masking** prevent accidents. They are not access control: anyone who can read the synced file can read its values
 - **File protection**: Unauthorized edits to read-only `.env` files are automatically reverted
 - **Commit guard**: Dual-layer protection prevents committing `.env` files to git
 - **Link expiration**: A link lasts 30 days and is renewed while you keep using VS Code. After 30 days without use it ends, the synced files are removed, and you link the project again
@@ -176,8 +180,8 @@ revoke a machine's access at any time from the dashboard (device sessions).
 
 - The extension only accesses environment variables for linked projects
 - Authentication tokens are stored locally in VS Code's secure storage
-- No data is sent to third parties
-- All communication is with your Envpilot server
+- When VS Code telemetry is on, the extension sends its own crash reports to Sentry: the error, where it happened, the extension version and your user ID. They never include variable values, your machine name or other extensions' activity
+- Everything else goes only to Envpilot and WorkOS, which handles sign-in
 
 ## Support
 

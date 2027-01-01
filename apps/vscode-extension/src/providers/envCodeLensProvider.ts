@@ -102,7 +102,7 @@ export class EnvCodeLensProvider implements vscode.CodeLensProvider {
       const envMatch = line.match(/Environment:\s*(.+)/i);
       if (envMatch) environment = envMatch[1].trim();
 
-      const syncMatch = line.match(/Synced:\s*(.+)/i);
+      const syncMatch = line.match(/Synced(?: at)?:\s*(.+)/i);
       if (syncMatch) {
         const parsed = Date.parse(syncMatch[1].trim());
         if (!isNaN(parsed)) syncTime = parsed;

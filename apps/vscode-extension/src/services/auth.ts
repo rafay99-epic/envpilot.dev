@@ -32,6 +32,7 @@ export class AuthService {
     this.sessionDeadSubscription = tokenManager.onSessionDead(() => {
       void this.fireCurrentSession();
     });
+    storage.onAccountsChanged(() => void this.fireCurrentSession());
   }
 
   private async fireCurrentSession(): Promise<void> {
@@ -80,16 +81,14 @@ export class AuthService {
       );
     } else {
       output.warn("signIn.browser_open_failed");
-      const action = await vscode.window.showWarningMessage(
-        `Envpilot: open ${device.verification_uri_complete} and enter code "${device.user_code}" to sign in. The URL has been copied to your clipboard.`,
-        "Show Output Log"
-      );
-      await vscode.env.clipboard
-        .writeText(device.verification_uri_complete)
-        .then(undefined, () => undefined);
-      if (action === "Show Output Log") {
-        output.show();
-      }
+      void vscode.window
+        .showWarningMessage(
+          `Envpilot: open ${device.verification_uri_complete} and enter code "${device.user_code}" to sign in. The URL has been copied to your clipboard.`,
+          "Show Output Log"
+        )
+        .then((action) => {
+          if (action === "Show Output Log") output.show();
+        });
     }
   }
 

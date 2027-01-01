@@ -15,6 +15,24 @@
 
 <!-- entry -->
 ---
+title: Values reach your app intact from the VS Code extension
+version: v1.17.5
+date: 2027-01-02
+types: [fix, security, improvement]
+---
+
+JSON, Windows paths and one-line PEM keys used to reach your app with extra backslashes. They now arrive exactly as you saved them. In Next.js, Vite and Bun projects, a password containing `$` also survives.
+
+- **A variable's description can no longer add variables.** Every line of it is now a comment.
+- **Losing access removes synced files even with automatic sync off**, or while the window sits in the background.
+- **Secret files follow the server.** New versions replace old copies, deleted files are removed, and a folder linked to several environments gets the files of all of them.
+- **Automatic sync only writes to folders you have open.** Files written elsewhere are removed when VS Code closes.
+- **Every open window notices** when you switch account or sign out.
+- **The commit guard only acts in repositories with a linked folder.** It also catches names like `.env-local`, and says so when a repository manages its own hooks.
+- **Crash reports contain only our own errors**, without your machine name or other extensions' output.
+
+<!-- entry -->
+---
 title: The VS Code extension stops removing files it should keep
 version: v1.17.4
 date: 2027-01-02
