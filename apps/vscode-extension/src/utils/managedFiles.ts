@@ -129,6 +129,7 @@ async function createLock(lockPath: string): Promise<void> {
   try {
     await fs.link(claimPath, lockPath);
   } catch (error) {
+    if ((await fs.stat(claimPath)).nlink > 1) return;
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
     await fs.writeFile(lockPath, String(process.pid), { flag: "wx" });
   } finally {
