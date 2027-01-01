@@ -43,12 +43,13 @@ test("renewing extends this machine's links and never revives a revoked one", as
   const world = await createWorld();
   await link(world, "laptop", 2);
   await link(world, "desktop", 2);
-  const renew = (deviceId: string) =>
+  const renew = (deviceId: string, projectIds = [world.projectId]) =>
     world.lead.convex.mutation(
       api.features.users.projectAccess.renewForCaller,
-      { deviceId }
+      { deviceId, projectIds }
     );
 
+  expect(await renew("laptop", [])).toEqual({ renewed: 0 });
   expect(await renew("laptop")).toEqual({ renewed: 1 });
   expect(await renew("laptop")).toEqual({ renewed: 0 });
   const daysLeft = Object.fromEntries(

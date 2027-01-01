@@ -27,7 +27,8 @@ import {
   releaseProjectFiles,
   splitLocal,
   wrapLocal,
-  hasBrokenLocalMarkers,
+  getManifestPath,
+  readManifest,
   type ManagedFileEntry,
   type ReleaseResult,
 } from "../utils/managedFiles";
@@ -124,12 +125,12 @@ async function readLocalVariables(filePath: string): Promise<string | null> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
-  if (hasBrokenLocalMarkers(content)) {
+  const { local, isDamaged } = splitLocal(content);
+  if (isDamaged) {
     throw new Error(
       `${filePath} has a damaged "Your own variables" section, so it was not overwritten. Put its first and last comment lines back, or move your variables to another file.`
     );
   }
-  const { local } = splitLocal(content);
   if (local !== null) return local;
   return content.startsWith(ENV_FILE_MARKER) ? null : content;
 }
@@ -151,6 +152,26 @@ async function atomicWriteFile(
     await fs.unlink(tmpPath).catch(() => {});
     throw err;
   }
+}
+
+function isFileOf(
+  directory: LinkedDirectory,
+  entry: ManagedFileEntry,
+  projectId: string
+): boolean {
+  if (entry.projectIds && !entry.projectIds.includes(projectId)) return false;
+  if (entry.root) return pathsEqual(entry.root, directory.directoryPath);
+
+  const directoryPath = toPlatformPath(directory.directoryPath);
+  if (entry.projectIds) return isPathInside(entry.path, directoryPath);
+  return [...envFileNamesFor(directory).values(), directory.targetFile].some(
+    (name) => {
+      const file = path.resolve(directoryPath, name);
+      return (
+        pathsEqual(file, entry.path) || entry.path.startsWith(`${file}.backup-`)
+      );
+    }
+  );
 }
 
 export class SyncService {
@@ -370,7 +391,7 @@ export class SyncService {
         }
       );
 
-      await this.persistAccessFlags(project.projectId);
+      await this.persistUnsyncFlag(project.projectId);
 
       const result: SyncResult = {
         success: true,
@@ -443,7 +464,8 @@ export class SyncService {
               contents,
               undefined,
               "strict-readonly",
-              projectId
+              projectId,
+              root
             );
 
             this.clipboardGuard?.protectFile(
@@ -504,6 +526,7 @@ export class SyncService {
         variables,
       }),
       project.projectId,
+      project.workspacePath,
       this.resolveProtectionMode(project.projectId, variables),
       async () => {
         await this.syncProject(project);
@@ -515,6 +538,7 @@ export class SyncService {
     filePath: string,
     content: string,
     projectId: string,
+    root: string,
     mode: ProtectionMode,
     onDrift: () => Promise<void>
   ): Promise<void> {
@@ -522,7 +546,14 @@ export class SyncService {
     try {
       await fs.chmod(filePath, ENV_FILE_MODES.writable).catch(() => {});
       await atomicWriteFile(filePath, content);
-      await recordManagedFile(filePath, content, undefined, mode, projectId);
+      await recordManagedFile(
+        filePath,
+        content,
+        undefined,
+        mode,
+        projectId,
+        root
+      );
       this.clipboardGuard?.protectFile(filePath, mode);
       if (mode !== "writable") {
         await fs.chmod(filePath, ENV_FILE_MODES.readonly);
@@ -562,18 +593,25 @@ export class SyncService {
     );
   }
 
-  canRevealSecrets(
-    projects: LinkedProjectInfo[],
-    activeAccountId: string | undefined
-  ): boolean {
-    if (projects.length === 0) return false;
-    return projects.every((project) =>
-      isOwnedBy(project, activeAccountId)
-        ? this.api.getAccessMeta(project.projectId)?.capabilities?.[
-            "project.secrets.reveal"
-          ] === true
-        : project.canReveal === true
+  canReveal(projectId: string): boolean {
+    return (
+      this.api.getAccessMeta(projectId)?.capabilities?.[
+        "project.secrets.reveal"
+      ] === true
     );
+  }
+
+  async listRevealableFiles(): Promise<string[]> {
+    const active = await this.storage.getActiveProjectsMetadata();
+    const revealable = new Set(
+      active.map((p) => p.projectId).filter((id) => this.canReveal(id))
+    );
+    return (await readManifest(getManifestPath()))
+      .filter(
+        ({ projectIds }) =>
+          projectIds?.length && projectIds.every((id) => revealable.has(id))
+      )
+      .map((entry) => entry.path);
   }
 
   setConnectionState(state: SyncConnectionState): void {
@@ -741,7 +779,8 @@ export class SyncService {
           existingContent,
           undefined,
           undefined,
-          projectId
+          projectId,
+          directoryPath
         );
       }
       backups.push(backupPath);
@@ -843,7 +882,11 @@ export class SyncService {
         directory.directoryPath
       );
 
-      await this.cleanupStaleMergedFile(directory, envToFile);
+      await this.cleanupStaleMergedFile(
+        project.projectId,
+        directory,
+        envToFile
+      );
 
       const totalVars = varsByEnv.reduce((n, vars) => n + vars.length, 0);
       const failures = writeResults.filter(
@@ -868,7 +911,7 @@ export class SyncService {
         directory.directoryPath
       );
 
-      await this.persistAccessFlags(project.projectId);
+      await this.persistUnsyncFlag(project.projectId);
 
       return {
         success: true,
@@ -886,6 +929,7 @@ export class SyncService {
   }
 
   private async cleanupStaleMergedFile(
+    projectId: string,
     directory: LinkedDirectory,
     envToFile: Map<string, string>
   ): Promise<void> {
@@ -894,7 +938,11 @@ export class SyncService {
     const derived = new Set(envToFile.values());
     if (derived.has(directory.targetFile)) return;
 
-    await this.unlinkDirFile(directory.directoryPath, directory.targetFile);
+    await this.unlinkDirFile(
+      projectId,
+      directory.directoryPath,
+      directory.targetFile
+    );
   }
 
   async syncAllDirectories(project: LinkedProjectV2): Promise<SyncResult[]> {
@@ -928,6 +976,7 @@ export class SyncService {
         local: keepLocal ? await readLocalVariables(envFilePath) : null,
       }),
       projectId,
+      directoryPath,
       this.resolveProtectionMode(projectId, variables),
       async () => {
         const project = await this.storage.getLinkedProjectV2(projectId);
@@ -948,16 +997,16 @@ export class SyncService {
     );
     this.pruneMetadataHashes(project.projectId);
     await this.syncFlight.wait(`sync:${project.projectId}:`);
-    return this.releaseDirectories(project.projectId, project.directories);
+    return this.releaseDirectories(project, project.directories);
   }
 
   async removeAccountFiles(accountId?: string): Promise<ReleaseResult> {
     const total: ReleaseResult = { deleted: 0, spared: 0, failed: [] };
     for (const project of this.storage.getLinkedProjectsMetadataV2()) {
-      if (accountId !== undefined && project.accountId !== accountId) continue;
+      if (accountId !== undefined && !isOwnedBy(project, accountId)) continue;
       await this.syncFlight.wait(`sync:${project.projectId}:`);
       const result = await this.releaseDirectories(
-        project.projectId,
+        project,
         project.directories
       );
       total.deleted += result.deleted;
@@ -968,54 +1017,57 @@ export class SyncService {
   }
 
   private async releaseDirectories(
-    projectId: string,
-    directories: LinkedDirectory[],
-    remaining: LinkedDirectory[] = []
+    {
+      projectId,
+      accountId,
+    }: Pick<LinkedProjectInfo, "projectId" | "accountId">,
+    directories: LinkedDirectory[]
   ): Promise<ReleaseResult> {
-    const holds = (directory: LinkedDirectory, entry: ManagedFileEntry) =>
-      isPathInside(entry.path, toPlatformPath(directory.directoryPath));
-    const isOwnEnvFile = (
-      directory: LinkedDirectory,
-      entry: ManagedFileEntry
-    ) =>
-      [...envFileNamesFor(directory).values()].some((file) =>
-        pathsEqual(
-          path.resolve(toPlatformPath(directory.directoryPath), file),
-          entry.path
+    const signedIn = new Set(
+      (await this.storage.listAccounts()).map((account) => account.user.id)
+    );
+    const heldByOthers = this.storage
+      .getLinkedProjectsMetadataV2()
+      .filter(
+        (p) =>
+          p.projectId === projectId &&
+          p.accountId !== undefined &&
+          p.accountId !== accountId &&
+          signedIn.has(p.accountId)
+      )
+      .flatMap((p) => p.directories);
+    const released = directories.filter(
+      (directory) =>
+        !heldByOthers.some((other) =>
+          pathsEqual(other.directoryPath, directory.directoryPath)
         )
-      );
+    );
 
     const result = await releaseProjectFiles(
       projectId,
       (entry) =>
-        directories.some((directory) => {
-          if (!entry.projectIds) return isOwnEnvFile(directory, entry);
-          return (
-            entry.projectIds.includes(projectId) &&
-            holds(directory, entry) &&
-            !remaining.some(
-              (other) =>
-                isPathInside(other.directoryPath, directory.directoryPath) &&
-                holds(other, entry)
-            )
-          );
-        }),
+        released.some((directory) => isFileOf(directory, entry, projectId)),
       (filePath) => {
         this.fileProtection?.unwatchFile(filePath);
         this.clipboardGuard?.unprotectFile(filePath);
       }
     );
 
-    for (const directory of directories) {
+    for (const directory of released) {
       const derived = new Set(envFileNamesFor(directory).values());
       if (!derived.has(directory.targetFile)) {
-        await this.unlinkDirFile(directory.directoryPath, directory.targetFile);
+        await this.unlinkDirFile(
+          projectId,
+          directory.directoryPath,
+          directory.targetFile
+        );
       }
     }
     return result;
   }
 
   private async unlinkDirFile(
+    projectId: string,
     directoryPath: string,
     filename: string
   ): Promise<void> {
@@ -1029,6 +1081,11 @@ export class SyncService {
     ) {
       return;
     }
+
+    const owners = (await readManifest(getManifestPath())).find((entry) =>
+      pathsEqual(entry.path, filePath)
+    )?.projectIds;
+    if (owners && !owners.includes(projectId)) return;
 
     let content: string;
     try {
@@ -1170,11 +1227,7 @@ export class SyncService {
     await this.syncFlight.wait(`sync:${projectId}:${pathKey(directoryPath)}`);
 
     if (project && directory && shouldPreventCopyOnRevoke()) {
-      await this.releaseDirectories(
-        projectId,
-        [directory],
-        project.directories.filter((d) => d !== directory)
-      );
+      await this.releaseDirectories(project, [directory]);
     }
   }
 
@@ -1197,16 +1250,14 @@ export class SyncService {
     return this.storage.getLinkedProjectsV2();
   }
 
-  private async persistAccessFlags(projectId: string): Promise<void> {
+  private async persistUnsyncFlag(projectId: string): Promise<void> {
     try {
       const meta = this.api.getAccessMeta(projectId);
-      if (!meta) return;
-      await this.storage.setProjectAccessFlags(projectId, {
-        ...(meta.autoUnsyncOnClose === undefined
-          ? {}
-          : { autoUnsyncOnClose: meta.autoUnsyncOnClose }),
-        canReveal: meta.capabilities?.["project.secrets.reveal"] === true,
-      });
+      if (meta?.autoUnsyncOnClose === undefined) return;
+      await this.storage.setProjectUnsyncFlag(
+        projectId,
+        meta.autoUnsyncOnClose
+      );
     } catch {}
   }
 

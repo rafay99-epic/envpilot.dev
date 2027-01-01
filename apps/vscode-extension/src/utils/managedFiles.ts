@@ -3,12 +3,14 @@ import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
 import { pathsEqual } from "./paths";
+import { isPidAlive } from "./unsyncState";
 
 export interface ManagedFileEntry {
   path: string;
   sha256: string;
   mode?: "strict-readonly" | "readonly-with-request" | "writable";
   projectIds?: string[];
+  root?: string;
   lastWriter?: string;
   removalPending?: boolean;
 }
@@ -23,37 +25,48 @@ export function getManifestPath(homedir: string = os.homedir()): string {
   return path.join(homedir, ".envpilot", "vscode-managed-files.json");
 }
 
-const LOCAL_START = "# Envpilot - Your own variables (kept on every sync)\n";
-const LOCAL_END = "# Envpilot - End of your own variables\n";
+const LOCAL_START = "# Envpilot - Your own variables (kept on every sync)";
+const LOCAL_END = "# Envpilot - End of your own variables";
 
 export function wrapLocal(local: string): string {
-  return `${LOCAL_START}${local.replace(/\n*$/, "\n")}${LOCAL_END}`;
+  return `${LOCAL_START}\n${local.replace(/\n*$/, "\n")}${LOCAL_END}\n`;
+}
+
+function findLines(text: string, line: string): Array<[number, number]> {
+  const found: Array<[number, number]> = [];
+  for (
+    let at = text.indexOf(line);
+    at !== -1;
+    at = text.indexOf(line, at + 1)
+  ) {
+    const ending = /^\r?\n|^$/.exec(text.slice(at + line.length));
+    if ((at === 0 || text[at - 1] === "\n") && ending) {
+      found.push([at, at + line.length + ending[0].length]);
+    }
+  }
+  return found;
 }
 
 export function splitLocal(content: string | Buffer): {
   managed: Buffer;
   local: string | null;
+  isDamaged: boolean;
 } {
   const bytes = Buffer.from(content as string);
-  const start = bytes.indexOf(LOCAL_START);
-  const end = bytes.lastIndexOf(LOCAL_END);
-  if (start === -1 || end < start) return { managed: bytes, local: null };
+  const text = bytes.toString("latin1");
+  const start = findLines(text, LOCAL_START)[0];
+  const end = findLines(text, LOCAL_END).at(-1);
+  if (!start || !end || end[0] < start[1]) {
+    return { managed: bytes, local: null, isDamaged: Boolean(start || end) };
+  }
   return {
     managed: Buffer.concat([
-      bytes.subarray(0, start),
-      bytes.subarray(end + Buffer.byteLength(LOCAL_END)),
+      bytes.subarray(0, start[0]),
+      bytes.subarray(end[1]),
     ]),
-    local: bytes
-      .subarray(start + Buffer.byteLength(LOCAL_START), end)
-      .toString("utf-8"),
+    local: bytes.subarray(start[1], end[0]).toString("utf-8"),
+    isDamaged: false,
   };
-}
-
-export function hasBrokenLocalMarkers(content: string): boolean {
-  return (
-    content.includes(LOCAL_START.trimEnd()) &&
-    splitLocal(content).local === null
-  );
 }
 
 export function hashContent(content: string | Buffer): string {
@@ -105,6 +118,11 @@ const LOCK_RENEW_MS = 2_000;
 const LOCK_RETRY_MS = 25;
 const LOCK_MAX_WAIT_MS = 60_000;
 
+async function isHolderGone(lockPath: string): Promise<boolean> {
+  const pid = Number(await fs.readFile(lockPath, "utf-8").catch(() => ""));
+  return pid > 0 && !isPidAlive(pid);
+}
+
 async function withFileLock<T>(
   manifestPath: string,
   fn: () => Promise<T>
@@ -115,8 +133,7 @@ async function withFileLock<T>(
   const deadline = Date.now() + LOCK_MAX_WAIT_MS;
   for (;;) {
     try {
-      const handle = await fs.open(lockPath, "wx");
-      await handle.close();
+      await fs.writeFile(lockPath, String(process.pid), { flag: "wx" });
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -124,7 +141,7 @@ async function withFileLock<T>(
         .stat(lockPath)
         .then((s) => Date.now() - s.mtimeMs)
         .catch(() => 0);
-      if (age > LOCK_STALE_MS) {
+      if (age > LOCK_STALE_MS || (await isHolderGone(lockPath))) {
         await fs.unlink(lockPath).catch(() => {});
         continue;
       }
@@ -183,7 +200,8 @@ export async function recordManagedFile(
   content: string | Buffer,
   manifestPath: string = getManifestPath(),
   mode?: ManagedFileEntry["mode"],
-  projectId?: string
+  projectId?: string,
+  root?: string
 ): Promise<void> {
   try {
     await withManifestLock(manifestPath, async () => {
@@ -200,6 +218,7 @@ export async function recordManagedFile(
         ...(mode ? { mode } : {}),
         ...(owners.size > 0 ? { projectIds: [...owners] } : {}),
         ...(projectId ? { lastWriter: projectId } : {}),
+        ...(root ? { root } : {}),
       });
       await writeManifest(manifestPath, next);
     });
@@ -286,13 +305,13 @@ export async function releaseProjectFiles(
         continue;
       }
 
-      onRelease(entry.path);
       const outcome = await removeIfUnchanged(entry);
+      if (outcome !== "failed") onRelease(entry.path);
       if (outcome === "deleted") result.deleted++;
       if (outcome === "spared") result.spared++;
       if (outcome === "failed") {
         result.failed.push(entry.path);
-        kept.push({ ...entry, removalPending: true });
+        kept.push({ ...entry, projectIds: others, removalPending: true });
       } else if (others.length > 0) {
         kept.push({ ...entry, projectIds: others, lastWriter: undefined });
       }
@@ -331,9 +350,11 @@ export async function purgeManagedFilesFiltered(
           continue;
         }
         result[outcome]++;
-        kept.push(entry);
+        kept.push(
+          outcome === "failed" ? { ...entry, removalPending: true } : entry
+        );
       }
-      if (kept.length !== entries.length) {
+      if (kept.length !== entries.length || result.failed > 0) {
         await writeManifest(manifestPath, kept).catch(() => {});
       }
       return result;

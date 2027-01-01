@@ -14,6 +14,7 @@ const LINKED_PROJECTS_KEY = "envpilot.linkedProjects";
 const LINKED_PROJECTS_V2_KEY = "envpilot.linkedProjectsV2";
 const ACCESS_TOKEN_PREFIX = "envpilot.token.";
 const PROJECT_TOKEN_PREFIX = "envpilot.projectToken.";
+const PENDING_UNLINKS_KEY = "envpilot.pendingUnlinks";
 const STORAGE_VERSION_KEY = "envpilot.storageVersion";
 const CURRENT_STORAGE_VERSION = 2;
 
@@ -41,6 +42,12 @@ export function isOwnedBy(
   accountId: string | undefined
 ): boolean {
   return project.accountId === undefined || project.accountId === accountId;
+}
+
+export interface PendingUnlink {
+  projectId: string;
+  accountId: string;
+  requestedAt: number;
 }
 
 interface AuthAccountsBlob {
@@ -512,16 +519,22 @@ export class StorageService {
     });
   }
 
-  async setProjectAccessFlags(
-    projectId: string,
-    flags: Pick<LinkedProjectInfo, "autoUnsyncOnClose" | "canReveal">
-  ): Promise<void> {
+  async setProjectUnsyncFlag(projectId: string, value: boolean): Promise<void> {
     await this.updateProject(projectId, (project) =>
-      project.autoUnsyncOnClose === flags.autoUnsyncOnClose &&
-      project.canReveal === flags.canReveal
+      project.autoUnsyncOnClose === value
         ? project
-        : { ...project, ...flags }
+        : { ...project, autoUnsyncOnClose: value }
     );
+  }
+
+  getPendingUnlinks(): PendingUnlink[] {
+    return (
+      this.context.globalState.get<PendingUnlink[]>(PENDING_UNLINKS_KEY) ?? []
+    );
+  }
+
+  async setPendingUnlinks(pending: PendingUnlink[]): Promise<void> {
+    await this.context.globalState.update(PENDING_UNLINKS_KEY, pending);
   }
 
   async claimProject(projectId: string, accountId: string): Promise<void> {
@@ -583,6 +596,7 @@ export class StorageService {
           (d) => normalizePath(d.directoryPath) === normalizedPath
         );
 
+        metadata[existingIndex].accountId ??= accountId;
         if (!existingDir) {
           metadata[existingIndex] = {
             ...metadata[existingIndex],

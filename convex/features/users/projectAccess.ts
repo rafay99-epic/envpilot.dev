@@ -135,7 +135,7 @@ export const listForCaller = query({
 });
 
 export const renewForCaller = mutation({
-  args: { deviceId: v.string() },
+  args: { deviceId: v.string(), projectIds: v.array(v.id("projects")) },
   returns: v.object({ renewed: v.number() }),
   handler: async (ctx, args) => {
     const actor = await requireAuthedUser(ctx);
@@ -149,6 +149,7 @@ export const renewForCaller = mutation({
       (row) =>
         row.isActive &&
         row.deviceId === args.deviceId &&
+        args.projectIds.includes(row.projectId) &&
         row.expiresAt >= now &&
         row.expiresAt < now + RENEW_BELOW_MS
     );
@@ -492,9 +493,7 @@ export const unlinkExtension = mutation({
           ) ?? null
       );
 
-    if (!access) {
-      throw new Error("Extension not linked");
-    }
+    if (!access) return null;
 
     await ctx.db.patch(access._id, {
       isActive: false,

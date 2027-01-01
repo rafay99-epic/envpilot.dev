@@ -14,6 +14,7 @@ vi.mock("../utils/config", () => ({
 }));
 
 const server = vi.hoisted(() => ({
+  mutations: new Array<Record<string, unknown>>(),
   access: {} as Record<string, CallerProjectAccess[]>,
 }));
 vi.mock("convex/browser", () => ({
@@ -23,7 +24,9 @@ vi.mock("convex/browser", () => ({
     setAuth(token: string) {
       this.token = token;
     }
-    async mutation() {
+    async mutation(_: unknown, args: Record<string, unknown>) {
+      server.mutations.push({ account: this.token, ...args });
+      if (!server.access[this.token]) throw new Error("offline");
       return { renewed: 0 };
     }
     async query() {
@@ -37,7 +40,7 @@ vi.mock("convex/browser", () => ({
 import * as vscode from "vscode";
 import { RealTimeSyncService } from "./realTimeSync";
 import type { SyncService } from "./sync";
-import type { StorageService } from "../utils/storage";
+import type { PendingUnlink, StorageService } from "../utils/storage";
 import type {
   CallerProjectAccess,
   ConvexService,
@@ -114,6 +117,7 @@ function setup(
   const load = async () => (links = await getLinkedProjectsV2());
   const sessions = accountIds.map((id) => ({ user: { id } }) as AuthSession);
   const claimProject = vi.fn(async () => {});
+  let pendingUnlinks: PendingUnlink[] = [];
   const storage = {
     getLinkedProjectsV2: load,
     getActiveProjectsMetadata: load,
@@ -122,6 +126,10 @@ function setup(
     getActiveAccountId: async () => accountIds[0],
     listAccounts: async () => sessions,
     claimProject,
+    getPendingUnlinks: () => pendingUnlinks,
+    setPendingUnlinks: async (next: PendingUnlink[]) => {
+      pendingUnlinks = next;
+    },
   } as unknown as StorageService;
   const service = new RealTimeSyncService(
     sync,
@@ -142,6 +150,13 @@ function setup(
     onAccess,
     cleanupAllDirectories,
     claimProject,
+    unlinkLater: (projectId: string) =>
+      pendingUnlinks.push({
+        projectId,
+        accountId: "u1",
+        requestedAt: Date.now(),
+      }),
+    waiting: () => pendingUnlinks.length,
     removed,
     loseAuth: () => (authenticated = false),
   };
@@ -155,6 +170,7 @@ const onDevice = (deviceId: string, ...projectIds: string[]) =>
 
 beforeEach(() => {
   server.access = { u1: [] };
+  server.mutations.length = 0;
 });
 
 describe("RealTimeSyncService", () => {
@@ -291,6 +307,46 @@ describe("RealTimeSyncService", () => {
       convex.subscribeToRevocations.mock.calls.length +
       convex.subscribeToProjectAccess.mock.calls.length;
     expect(opened - convex.unsubscribe.mock.calls.length).toBe(2);
+    service.dispose();
+  });
+
+  it("leaves an event for later when access cannot be checked", async () => {
+    server.access = {};
+    const { service, convex, onRevocation, removed } = setup(async () => [
+      project("a", "u1"),
+    ]);
+    await service.startRealTimeSync();
+    onRevocation[0]([revoked("e1", "a")]);
+    await settle();
+    expect(removed()).toEqual([]);
+    expect(convex.acknowledgeRevocations).not.toHaveBeenCalled();
+
+    server.access = { u1: [] };
+    await service["checkConnectionAndReconnect"]();
+    await settle();
+    expect(removed()).toEqual(["a"]);
+    service.dispose();
+  });
+
+  it("tells the server about an unlink it missed, without renewing that link", async () => {
+    const { service, unlinkLater, waiting } = setup(async () => [
+      project("a", "u1"),
+    ]);
+    unlinkLater("gone");
+    server.access = {};
+    await service["renewLinks"]();
+    expect(waiting()).toBe(1);
+
+    server.access = { u1: [] };
+    server.mutations.length = 0;
+    await service.startRealTimeSync();
+    await service.refreshSubscriptions();
+    await service["renewLinks"]();
+    expect(waiting()).toBe(0);
+    expect(server.mutations).toEqual([
+      { account: "u1", projectId: "gone", deviceId: "this-device" },
+      { account: "u1", deviceId: "this-device", projectIds: ["a"] },
+    ]);
     service.dispose();
   });
 });

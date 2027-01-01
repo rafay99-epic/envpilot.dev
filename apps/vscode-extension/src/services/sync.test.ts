@@ -87,6 +87,8 @@ function setup(options: {
     updatedAt: 0,
   };
   let linked: LinkedProjectV2 | null = project;
+  const others: LinkedProjectV2[] = [];
+  const signedIn: string[] = [];
   const api = {
     getVariables:
       options.getVariables ?? (async () => [variable("API_KEY", "secret")]),
@@ -108,6 +110,9 @@ function setup(options: {
   } as unknown as ApiService;
   const storage = {
     getLinkedProjectV2: async () => linked,
+    getLinkedProjectsMetadataV2: () => [...(linked ? [linked] : []), ...others],
+    listAccounts: async () => signedIn.map((id) => ({ user: { id } })),
+    getActiveProjectsMetadata: async () => (linked ? [linked] : []),
     addLinkedProjectV2: vi.fn(async () => {}),
     addDirectoryToProject: vi.fn(async () => {}),
     removeDirectoryFromProject: vi.fn(async () => {
@@ -117,10 +122,18 @@ function setup(options: {
       linked = null;
     }),
     updateDirectorySyncTime: async () => {},
-    setProjectAccessFlags: async () => {},
+    setProjectUnsyncFlag: async () => {},
   };
   const sync = new SyncService(api, storage as unknown as StorageService);
-  return { sync, storage, project, directory, envPath: join(dir, ".env") };
+  return {
+    sync,
+    storage,
+    project,
+    directory,
+    others,
+    signedIn,
+    envPath: join(dir, ".env"),
+  };
 }
 
 describe("SyncService", () => {
@@ -291,6 +304,58 @@ describe("SyncService", () => {
 
     await expect(fs.access(envPath)).rejects.toThrow();
     expect(await fs.readFile(other, "utf-8")).toBe("OTHER=1\n");
+  });
+
+  it("keeps a file another signed-in account still links, until it signs out", async () => {
+    const { sync, project, directory, others, signedIn, envPath } = setup({});
+    others.push({ ...project, accountId: "u2" });
+    signedIn.push("u2");
+    await sync.syncDirectory(project, directory);
+    await sync.cleanupAllDirectories(project);
+    await fs.access(envPath);
+
+    signedIn.length = 0;
+    await sync.cleanupAllDirectories(project);
+    await expect(fs.access(envPath)).rejects.toThrow();
+  });
+
+  it("removing a nested directory keeps the parent link's files inside it", async () => {
+    const { sync, project } = setup({});
+    const nested = join(dir, "app");
+    await fs.mkdir(nested);
+    const record = async (file: string, root: string) => {
+      await fs.writeFile(file, "x");
+      await recordManagedFile(file, "x", undefined, undefined, "p1", root);
+    };
+    await record(join(nested, "parent.pem"), dir);
+    await record(join(nested, "own.pem"), nested);
+    const directory = { ...project.directories[0], directoryPath: nested };
+    project.directories.push(directory);
+
+    await sync.removeDirectoryFromProject("p1", nested);
+    await fs.access(join(nested, "parent.pem"));
+    await expect(fs.access(join(nested, "own.pem"))).rejects.toThrow();
+  });
+
+  it("removes backups an earlier version recorded without an owner", async () => {
+    const { sync, project, envPath } = setup({});
+    const backup = `${envPath}.backup-2026`;
+    await fs.writeFile(backup, "K=1");
+    await recordManagedFile(backup, "K=1");
+    await sync.cleanupAllDirectories(project);
+    await expect(fs.access(backup)).rejects.toThrow();
+  });
+
+  it("never deletes another project's file as a stale merged file", async () => {
+    const { sync, project, directory, envPath } = setup({});
+    const content = "# Envpilot - Synced Environment Variables\nOTHER=1\n";
+    await fs.writeFile(envPath, content);
+    await recordManagedFile(envPath, content, undefined, undefined, "p2");
+    await sync.syncDirectory(project, {
+      ...directory,
+      environments: ["staging", "production"],
+    });
+    expect(await fs.readFile(envPath, "utf-8")).toBe(content);
   });
 
   it("skip leaves the directory unlinked and the file untouched", async () => {

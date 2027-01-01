@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
 import { SyncService } from "./sync";
-import { StorageService } from "../utils/storage";
+import { isOwnedBy, type StorageService } from "../utils/storage";
 import {
   ConvexService,
   type CallerProjectAccess,
@@ -18,6 +18,7 @@ import { captureError } from "../utils/sentry";
 import type { AuthSession, LinkedProjectInfo } from "../types";
 
 const RENEW_INTERVAL_MS = 12 * 60 * 60 * 1000;
+const LINK_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 function projectsOnDevice(
@@ -51,7 +52,8 @@ export class RealTimeSyncService {
     "getFreshToken" | "getFreshTokenForAccount"
   >;
   private getDeviceId: () => Promise<string>;
-  private lastRenewedAt = 0;
+  private renewedAt = new Map<string, number>();
+  private recheckNeeded = false;
   private revocationSubId: string | null = null;
   private accessSubId: string | null = null;
   private isRunning = false;
@@ -253,6 +255,10 @@ export class RealTimeSyncService {
     const linkedProjects = await this.storage.getLinkedProjectsV2();
     const session = await this.storage.getAuthSession();
     const access = session ? await this.fetchAccess(session) : null;
+    if (!access) {
+      this.recheckNeeded = true;
+      return;
+    }
     console.log(`[RealTimeSync] Detected ${events.length} revocation event(s)`);
 
     const eventIds = events.map((e) => e.eventId);
@@ -273,7 +279,7 @@ export class RealTimeSyncService {
         console.warn("[RealTimeSync] Revocation event for unknown project");
         continue;
       }
-      if (access?.has(event.projectId)) continue;
+      if (access.has(event.projectId)) continue;
 
       await this.revokeProject(project, event.reason);
     }
@@ -301,7 +307,10 @@ export class RealTimeSyncService {
     const links = this.storage.getLinkedProjectsMetadataV2();
     if (links.length === 0) return;
     const activeAccountId = await this.storage.getActiveAccountId();
-    if (links.some((link) => link.accountId !== activeAccountId)) {
+    if (
+      this.recheckNeeded ||
+      links.some((link) => link.accountId !== activeAccountId)
+    ) {
       this.enqueueRevocationWork(() => this.reconcileAccess());
     }
   }
@@ -319,6 +328,7 @@ export class RealTimeSyncService {
     );
     const everyAccountAnswered =
       access.size > 0 && [...access.values()].every((ids) => ids !== null);
+    this.recheckNeeded = !everyAccountAnswered;
 
     let revoked = false;
     for (const link of links) {
@@ -388,23 +398,70 @@ export class RealTimeSyncService {
   }
 
   private async renewLinks(): Promise<void> {
-    if (Date.now() - this.lastRenewedAt < RENEW_INTERVAL_MS) return;
-    if (this.storage.getLinkedProjectsMetadataV2().length === 0) return;
-    this.lastRenewedAt = Date.now();
-    try {
-      const deviceId = await this.getDeviceId();
-      for (const session of await this.storage.listAccounts()) {
+    const links = this.storage.getLinkedProjectsMetadataV2();
+    for (const session of await this.storage.listAccounts()) {
+      const accountId = session.user.id;
+      await this.finishUnlinks(session);
+      const projectIds = links
+        .filter((link) => isOwnedBy(link, accountId))
+        .map((link) => link.projectId);
+      const last = this.renewedAt.get(accountId) ?? 0;
+      if (projectIds.length === 0 || Date.now() - last < RENEW_INTERVAL_MS) {
+        continue;
+      }
+      try {
         const client = await this.clientFor(session);
         if (!client) continue;
         await withTimeout(
           client.mutation(anyApi.features.users.projectAccess.renewForCaller, {
-            deviceId,
+            deviceId: await this.getDeviceId(),
+            projectIds,
           })
         );
+        this.renewedAt.set(accountId, Date.now());
+      } catch (err) {
+        captureError(err, { phase: "link-renewal" });
       }
-    } catch (err) {
-      this.lastRenewedAt = 0;
-      captureError(err, { phase: "link-renewal" });
+    }
+  }
+
+  private async finishUnlinks(session: AuthSession): Promise<void> {
+    const accountId = session.user.id;
+    for (const unlink of this.storage.getPendingUnlinks()) {
+      if (unlink.accountId !== accountId) continue;
+      const isOver = Date.now() - unlink.requestedAt > LINK_LIFETIME_MS;
+      const isLinkedAgain = this.storage
+        .getLinkedProjectsMetadataV2()
+        .some(
+          (link) =>
+            link.projectId === unlink.projectId && isOwnedBy(link, accountId)
+        );
+      try {
+        if (!isOver && !isLinkedAgain) {
+          const client = await this.clientFor(session);
+          if (!client) return;
+          await withTimeout(
+            client.mutation(
+              anyApi.features.users.projectAccess.unlinkExtension,
+              {
+                projectId: unlink.projectId,
+                deviceId: await this.getDeviceId(),
+              }
+            )
+          );
+        }
+        await this.storage.setPendingUnlinks(
+          this.storage
+            .getPendingUnlinks()
+            .filter(
+              (other) =>
+                other.projectId !== unlink.projectId ||
+                other.accountId !== accountId
+            )
+        );
+      } catch (err) {
+        captureError(err, { phase: "unlink-retry" });
+      }
     }
   }
 

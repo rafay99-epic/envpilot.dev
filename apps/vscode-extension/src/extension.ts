@@ -123,9 +123,16 @@ let activeSessionId: string | null = null;
 let sessionChanges: Promise<void> = Promise.resolve();
 
 async function canRevealSecrets(): Promise<boolean> {
-  return syncService.canRevealSecrets(
-    storageService.getLinkedProjectsMetadataV2(),
-    await storageService.getActiveAccountId()
+  const active = await storageService.getActiveProjectsMetadata();
+  return active.some((project) => syncService.canReveal(project.projectId));
+}
+
+async function canUnmaskEverything(): Promise<boolean> {
+  const active = await storageService.getActiveProjectsMetadata();
+  return (
+    active.length > 0 &&
+    active.length === storageService.getLinkedProjectsMetadataV2().length &&
+    active.every((project) => syncService.canReveal(project.projectId))
   );
 }
 
@@ -417,9 +424,9 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand(
       "envpilot.toggleCloaking",
       wrapCommand(async () => {
-        if (cloakService.isEnabled() && !(await canRevealSecrets())) {
+        if (cloakService.isEnabled() && !(await canUnmaskEverything())) {
           vscode.window.showWarningMessage(
-            "Envpilot: your role does not allow unmasking secret values."
+            'Envpilot: you can only turn masking off when your active account may reveal the values of every linked project. Use "Reveal Values" for the projects you have access to.'
           );
           return;
         }
@@ -435,7 +442,7 @@ export async function activate(context: vscode.ExtensionContext) {
           );
           return;
         }
-        cloakService.reveal();
+        cloakService.reveal(await syncService.listRevealableFiles());
       })
     ),
     vscode.commands.registerCommand(
@@ -1198,11 +1205,21 @@ async function handleUnlinkProject(item?: ProjectTreeItem): Promise<void> {
     const deviceId = await getDeviceId(storageService.getContext());
     await apiService
       .unlinkExtension(targetProject.projectId, deviceId)
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
         captureError(err, { phase: "unlink-extension" });
-        output.warn("The server did not confirm the unlink", {
+        output.warn("The server did not confirm the unlink, will retry", {
           error: err instanceof Error ? err.message : String(err),
         });
+        const accountId = await authService.getActiveAccountId();
+        if (!accountId) return;
+        await storageService.setPendingUnlinks([
+          ...storageService.getPendingUnlinks(),
+          {
+            projectId: targetProject.projectId,
+            accountId,
+            requestedAt: Date.now(),
+          },
+        ]);
       });
 
     if (failed.length > 0) {

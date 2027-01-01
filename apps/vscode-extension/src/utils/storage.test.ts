@@ -83,7 +83,7 @@ describe("StorageService metadata writes", () => {
       ),
       storage.addDirectoryToProject("p1", directory("/work/c")),
       storage.updateDirectorySyncTime("p1", "/work/a"),
-      storage.setProjectAccessFlags("p1", { autoUnsyncOnClose: false }),
+      storage.setProjectUnsyncFlag("p1", false),
     ]);
 
     const [p1, p2] = storage.getLinkedProjectsMetadataV2();
@@ -133,6 +133,15 @@ describe("StorageService links per account", () => {
 
     await storage.setActiveAccount("u1");
     expect(await visible(storage)).toEqual(["p1", "shared"]);
+  });
+
+  it("gives an older link to the account that adds a directory to it", async () => {
+    const storage = new StorageService(fakeContext());
+    await link(storage, "old");
+    await storage.setAuthSession(session("u1"));
+    await link(storage, "old");
+    await storage.setAuthSession(session("u2"));
+    expect(await visible(storage)).toEqual([]);
   });
 
   it("lets the account that holds an older link claim it", async () => {

@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { spawnSync } from "child_process";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
@@ -12,6 +13,7 @@ import {
   recordManagedFile,
   releaseProjectFiles,
   retryPendingRemovals,
+  splitLocal,
   wrapLocal,
 } from "./managedFiles";
 
@@ -30,6 +32,23 @@ describe("managedFiles", () => {
 
   it("resolves the default manifest inside the throwaway test home", () => {
     expect(getManifestPath()).toContain("envpilot-test-home-");
+  });
+
+  describe("splitLocal", () => {
+    const merged = `# header\n${wrapLocal("MINE=1\n")}K=1\n`;
+    const [start, , end] = wrapLocal("MINE=1\n").split("\n");
+
+    it("finds the user's section, also after a CRLF save", () => {
+      expect(splitLocal(merged).local).toBe("MINE=1\n");
+      const crlf = splitLocal(merged.replace(/\n/g, "\r\n"));
+      expect(crlf).toMatchObject({ local: "MINE=1\r\n", isDamaged: false });
+    });
+
+    it("notices when either marker line is missing", () => {
+      expect(splitLocal(merged.replace(`${start}\n`, "")).isDamaged).toBe(true);
+      expect(splitLocal(merged.replace(`${end}\n`, "")).isDamaged).toBe(true);
+      expect(splitLocal(`K="${start}"\n`).isDamaged).toBe(false);
+    });
   });
 
   describe("recordManagedFile", () => {
@@ -236,6 +255,25 @@ describe("managedFiles", () => {
       expect(entries).toHaveLength(1);
     });
 
+    it("retries a file that could not be deleted", async () => {
+      const folder = path.join(tmpDir, "locked");
+      const filePath = path.join(folder, ".env");
+      await fs.mkdir(folder);
+      await fs.writeFile(filePath, "K=1");
+      await recordManagedFile(filePath, "K=1", manifestPath);
+      await fs.chmod(folder, 0o500);
+      try {
+        const result = await purgeManagedFilesFiltered(
+          () => true,
+          manifestPath
+        );
+        expect(result.failed).toBe(1);
+      } finally {
+        await fs.chmod(folder, 0o700);
+      }
+      expect((await retryPendingRemovals(manifestPath)).deleted).toBe(1);
+    });
+
     it("keeps the manifest file itself (unlike purgeManagedFiles)", async () => {
       const filePath = path.join(tmpDir, "synced.env");
       const content = "KEY=value";
@@ -339,13 +377,15 @@ describe("releaseProjectFiles", () => {
     await fs.chmod(dir, 0o500);
     const held = path.join(os.tmpdir(), `envpilot-held-${process.pid}.json`);
     await fs.copyFile(manifest, held);
+    const onRelease = vi.fn();
     try {
       const result = await releaseProjectFiles(
         "proj-a",
         () => true,
-        undefined,
+        onRelease,
         held
       );
+      expect(onRelease).not.toHaveBeenCalled();
       expect(result).toEqual({ deleted: 0, spared: 0, failed: [file] });
       expect(await fs.readFile(file, "utf-8")).toBe("secret");
 
@@ -398,6 +438,15 @@ describe("manifest locking", () => {
       "proj-b",
       "proj-c",
     ]);
+  });
+
+  it("takes over at once when the process holding the lock is gone", async () => {
+    const { pid } = spawnSync(process.execPath, ["-e", ""]);
+    await fs.writeFile(`${manifest}.lock`, String(pid));
+    const startedAt = Date.now();
+    await recordManagedFile(path.join(dir, "a"), "x", manifest);
+    expect(await readManifest(manifest)).toHaveLength(1);
+    expect(Date.now() - startedAt).toBeLessThan(2000);
   });
 
   it("releases the lock so later writers are not blocked by a dead one", async () => {

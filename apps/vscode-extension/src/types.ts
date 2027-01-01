@@ -161,7 +161,6 @@ export interface LinkedProjectV2 {
   updatedAt: number;
   accountId?: string;
   autoUnsyncOnClose?: boolean;
-  canReveal?: boolean;
 }
 
 export type LinkedProjectInfo = Omit<LinkedProjectV2, "accessToken">;

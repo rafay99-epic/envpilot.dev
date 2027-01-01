@@ -64,7 +64,7 @@ Variables are synced automatically, but you can manually pull:
 
 ### Existing `.env` files
 
-If the directory already has a `.env` file, you choose what happens to it. **Merge** keeps your variables in a marked section at the top of the synced file. Synced variables win when a key is in both. When VS Code closes or you unlink, your variables stay and only the synced ones are removed.
+If the directory already has a `.env` file, you choose what happens to it. **Merge** keeps your variables in a marked section at the top of the synced file. Synced variables win when a key is in both. When you unlink, or when VS Code closes with unsync on close enabled, your variables stay and only the synced ones are removed.
 
 ## Configuration
 
