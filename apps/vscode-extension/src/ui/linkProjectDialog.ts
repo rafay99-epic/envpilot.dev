@@ -79,11 +79,11 @@ export class LinkProjectDialog {
         if (!value) {
           return "Filename is required";
         }
-        if (!ENV_NAME.test(value)) {
-          return "Name it .env or start with .env. (for example .env.local)";
-        }
         if (value.includes("/") || value.includes("\\")) {
           return "Filename cannot contain path separators";
+        }
+        if (!ENV_NAME.test(value)) {
+          return "Use a name like .env, .env.local or .env-local";
         }
         return undefined;
       },

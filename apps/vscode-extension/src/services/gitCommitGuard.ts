@@ -21,7 +21,7 @@ const HOOK_START_MARKER = "# ENVPILOT_GUARD_START";
 const HOOK_END_MARKER = "# ENVPILOT_GUARD_END";
 
 export const HOOK_BLOCK = `${HOOK_START_MARKER} - Do not remove. Installed by Envpilot VS Code extension.
-ENV_FILES=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR | grep -E '(^|/)\\.env($|[._-])' | grep -vE '\\.env\\.(example|sample|template|dist)$' || true)
+ENV_FILES=$(git diff --cached --name-only -z --diff-filter=ACMR | tr '\\0' '\\n' | grep -E '(^|/)\\.env($|[._-][^/]*$)' | grep -vE '\\.env\\.(example|sample|template|dist)$' || true)
 if [ -n "$ENV_FILES" ]; then
   echo ""
   echo "\\033[1;31mERROR:\\033[0m Envpilot commit guard blocked this commit."

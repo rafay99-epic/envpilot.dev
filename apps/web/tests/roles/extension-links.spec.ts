@@ -77,4 +77,19 @@ test("a person lists only their own project assignments", async () => {
     world.projectId,
   ]);
   expect(await mine("colleague")).toEqual([]);
+
+  await world.owner.convex.mutation(
+    api.features.projects.members.setMemberEnvironments,
+    {
+      projectId: world.projectId,
+      userId: world.dev.userId,
+      environments: ["development"],
+    }
+  );
+  expect(
+    await world.dev.convex.query(
+      api.features.projects.members.listForCaller,
+      {}
+    )
+  ).toEqual([{ projectId: world.projectId, environments: ["development"] }]);
 });

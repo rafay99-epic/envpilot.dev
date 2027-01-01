@@ -349,7 +349,7 @@
           "type": "boolean",
           "scope": "application",
           "default": true,
-          "description": "Delete synced files when you remove a linked directory. Files are always deleted when your access is revoked."
+          "description": "Delete unchanged synced files when you remove a linked directory. Losing access deletes them whatever this is set to."
         },
         "envpilot.defaultConflictResolution": {
           "type": "string",

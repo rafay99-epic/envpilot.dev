@@ -36,6 +36,9 @@ export interface MaterialiseResult {
   failed: Array<{ path: string; message: string }>;
 }
 
+const isCaseInsensitive =
+  process.platform === "darwin" || process.platform === "win32";
+
 export function selectSecretFiles(
   files: SecretFileRow[],
   environments: string[]
@@ -44,7 +47,8 @@ export function selectSecretFiles(
   for (const environment of environments) {
     for (const file of files) {
       if (!file.environments.includes(environment)) continue;
-      if (!byPath.has(file.path)) byPath.set(file.path, file);
+      const key = isCaseInsensitive ? file.path.toLowerCase() : file.path;
+      if (!byPath.has(key)) byPath.set(key, file);
     }
   }
   return [...byPath.values()];

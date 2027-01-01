@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { execFileSync } from "child_process";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  rmSync,
+} from "fs";
 import { tmpdir } from "os";
 import * as path from "path";
 
@@ -122,9 +128,14 @@ describe("installHooks", () => {
       git("add", "-f", file);
       expect(() => git("commit", "-m", "x")).toThrow();
       git("rm", "--cached", "-q", file);
+      rmSync(path.join(root, file));
     }
+    mkdirSync(path.join(root, ".env-local"));
+    mkdirSync(path.join(root, 'a"b'));
+    writeFileSync(path.join(root, ".env-local/README.md"), "x");
+    writeFileSync(path.join(root, 'a"b/.env.example'), "A=");
     writeFileSync(path.join(root, ".envrc"), "use nix");
-    git("add", ".envrc");
+    git("add", ".envrc", ".env-local", 'a"b');
     git("commit", "-m", "x");
   });
 });

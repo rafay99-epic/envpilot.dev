@@ -51,7 +51,7 @@ Securely sync environment variables from Envpilot to your local projects. This e
 
 ### How values are written
 
-Values with quotes, backslashes or line breaks are quoted so that dotenv, Node, Next.js, Vite and Bun all read them back unchanged. Next.js, Vite and Bun also expand `$NAME` inside values, so the extension writes `\$` when the nearest `package.json` uses one of them.
+Values with quotes, backslashes or line breaks are quoted so that dotenv, Node, Next.js, Vite and Bun all read them back unchanged. The one exception is a value that contains `'`, `"` and a backtick together, which no `.env` format can hold. Next.js, Vite and Bun also expand `$NAME` inside values, so the extension writes `\$` when the nearest `package.json` uses one of them.
 
 ### Pull Variables
 

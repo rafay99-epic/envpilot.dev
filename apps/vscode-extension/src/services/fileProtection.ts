@@ -1,12 +1,11 @@
 import * as vscode from "vscode";
 import * as fs from "fs/promises";
-import * as path from "path";
 import {
   getManifestPath,
   hashContent,
-  readManifest,
+  loadManifest,
 } from "../utils/managedFiles";
-import { pathKey } from "../utils/paths";
+import { pathKey, pathsEqual } from "../utils/paths";
 import { captureError } from "../utils/sentry";
 import type { ProtectionMode } from "../roles";
 
@@ -87,16 +86,15 @@ export class FileProtectionService {
     const { filePath, mode } = entry;
     try {
       const [entries, content] = await Promise.all([
-        readManifest(getManifestPath()),
+        loadManifest(getManifestPath()).catch(() => null),
         fs.readFile(filePath).catch(() => null),
       ]);
-      const resolved = path.resolve(filePath);
-      const manifestEntry = entries.find((e) => e.path === resolved);
-      if (!manifestEntry) {
+      const manifestEntry = entries?.find((e) => pathsEqual(e.path, filePath));
+      if (entries && !manifestEntry) {
         this.unwatchFile(filePath);
         return;
       }
-      if (content && hashContent(content) === manifestEntry.sha256) return;
+      if (content && hashContent(content) === manifestEntry?.sha256) return;
     } catch (error) {
       captureError(error, { phase: "file-protection-check" });
     }

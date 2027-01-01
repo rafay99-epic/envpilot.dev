@@ -496,27 +496,74 @@ describe("SyncService", () => {
       vi.useRealTimers();
     });
 
+    const at = (version: number) => [{ key: "API_KEY", version }];
+    const calls = (fn: () => unknown, count: number) =>
+      vi.waitFor(() => expect(fn).toHaveBeenCalledTimes(count), {
+        timeout: 4000,
+      });
+
     it("syncs a change that arrives right before the subscriptions restart", async () => {
       const getVariables = vi.fn(async () => [variable("API_KEY", "1")]);
+      const { sync } = setup({ getVariables });
+      const listeners = watch(sync);
+      sync.startPeriodicSync();
+      await vi.waitFor(() => expect(listeners).toHaveLength(1));
+      listeners[0](at(1));
+      await calls(getVariables, 1);
+      await vi.waitFor(() =>
+        expect(sync["syncedState"].size).toBeGreaterThan(0)
+      );
+
+      listeners[0](at(2));
+      await sync.refreshSubscriptions();
+      listeners[1](at(2));
+      await calls(getVariables, 2);
+      await vi.waitFor(() =>
+        expect([...sync["syncedState"].values()]).toEqual(["API_KEY:2"])
+      );
+
+      listeners[1](at(2));
+      expect(sync["pendingState"].size).toBe(0);
+    });
+
+    it("syncs again when a change arrives while the first sync is running", async () => {
+      const release: Array<() => void> = [];
+      const getVariables = vi.fn(
+        () =>
+          new Promise<EnvironmentVariable[]>((resolve) => {
+            release.push(() => resolve([variable("API_KEY", "1")]));
+          })
+      );
       const { sync, project, directory } = setup({ getVariables });
       const listeners = watch(sync);
-      await sync.syncDirectory(project, directory);
-      await sync.refreshSubscriptions();
-      listeners[0]([{ key: "API_KEY", version: 1 }]);
-      listeners[0]([{ key: "API_KEY", version: 2 }]);
+      sync.startPeriodicSync();
+      await vi.waitFor(() => expect(listeners).toHaveLength(1));
+      const first = sync.syncDirectory(project, directory);
+      listeners[0](at(1));
+      listeners[0](at(2));
+      release[0]();
+      await first;
+      await calls(getVariables, 2);
+      release[1]();
+    });
 
+    it("does not watch until syncing starts, nor while it is paused", async () => {
+      const { sync } = setup({});
+      const listeners = watch(sync);
       await sync.refreshSubscriptions();
-      expect(getVariables).toHaveBeenCalledTimes(1);
-      listeners[1]([{ key: "API_KEY", version: 2 }]);
-      await vi.waitFor(() => expect(getVariables).toHaveBeenCalledTimes(2), {
-        timeout: 3000,
-      });
+      expect(listeners).toHaveLength(0);
+      sync.startPeriodicSync();
+      await vi.waitFor(() => expect(listeners).toHaveLength(1));
+      sync.pause();
+      await sync.refreshSubscriptions();
+      expect(listeners).toHaveLength(1);
     });
 
     it("watches only directories inside the open folders", async () => {
       const { sync } = setup({});
       const listeners = watch(sync);
       openFolder = join(dir, "somewhere-else");
+      sync.startPeriodicSync();
       await sync.refreshSubscriptions();
       expect(listeners).toHaveLength(0);
       openFolder = dir;

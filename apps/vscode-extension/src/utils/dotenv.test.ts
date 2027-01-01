@@ -45,6 +45,8 @@ describe("expandsDollarSigns", () => {
 
     expect(await expandsDollarSigns(join(root, "web/config"))).toBe(true);
     expect(await expandsDollarSigns(join(root, "api"))).toBe(false);
+    writeFileSync(join(root, "bun.lock"), "");
+    expect(await expandsDollarSigns(join(root, "api"))).toBe(true);
   });
 });
 

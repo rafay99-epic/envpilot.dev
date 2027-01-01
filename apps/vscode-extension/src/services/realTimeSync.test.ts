@@ -110,7 +110,7 @@ function setup(
   }));
   const sync = {
     setConnectionState: vi.fn(),
-    startPeriodicSync: vi.fn(),
+    refreshSubscriptions: vi.fn(async () => {}),
     cleanupAllDirectories,
   } as unknown as SyncService;
   let links: LinkedProjectV2[] = [];

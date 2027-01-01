@@ -20,7 +20,7 @@ describe("crash reports", () => {
     console.info("another extension says hunter2");
 
     client.captureException(
-      new Error("EACCES: /Users/someone/app/.env.local"),
+      new Error("EACCES: /Users/some one/app/.env.local"),
       {},
       new Scope()
     );
@@ -28,7 +28,7 @@ describe("crash reports", () => {
 
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain("EACCES: /~/app/.env.local");
-    expect(sent[0]).not.toContain("someone");
+    expect(sent[0]).not.toContain("some one");
     expect(sent[0]).not.toContain("hunter2");
     expect(sent[0]).not.toContain("server_name");
     expect(process.listenerCount("uncaughtException")).toBe(listeners);

@@ -4,6 +4,7 @@ import type { Id } from "../../_generated/dataModel";
 import { getAuthedUser, requireAuthedUser } from "../../lib/identity";
 import { canViewProject } from "./queries";
 import {
+  getActiveMembership,
   assertCanManageUserAsync,
   assertEnvironmentScopeNarrows,
   assertProjectAction,
@@ -12,6 +13,10 @@ import {
   hasCapability,
   normalizeOrgRole,
 } from "../../lib/authz";
+import {
+  effectiveEnvironments,
+  type RoleProfile,
+} from "../../lib/roleProfiles";
 
 /**
  * Project Members - Project-level access control
@@ -143,10 +148,33 @@ export const listForCaller = query({
       .query("projectMembers")
       .withIndex("by_user", (q) => q.eq("userId", actor._id))
       .collect();
-    return rows.map(({ projectId, environments }) => ({
-      projectId,
-      environments,
-    }));
+
+    const profiles = new Map<
+      Id<"organizations">,
+      Promise<RoleProfile | null>
+    >();
+    const profileIn = (organizationId: Id<"organizations">) => {
+      const known = profiles.get(organizationId);
+      if (known) return known;
+      const profile = getActiveMembership(ctx, organizationId, actor._id).then(
+        (membership) => membership && getRoleProfile(ctx, membership.role)
+      );
+      profiles.set(organizationId, profile);
+      return profile;
+    };
+    const assignments = await Promise.all(
+      rows.map(async ({ projectId, environments }) => {
+        const project = await ctx.db.get(projectId);
+        const profile = project && (await profileIn(project.organizationId));
+        return profile
+          ? {
+              projectId,
+              environments: effectiveEnvironments(profile, environments),
+            }
+          : null;
+      })
+    );
+    return assignments.filter((row) => row !== null);
   },
 });
 

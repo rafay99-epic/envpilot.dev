@@ -169,7 +169,7 @@ export class RealTimeSyncService {
       this.isRunning = false;
       this.teardownSubscriptions();
       await this.startRealTimeSync();
-      this.syncService.startPeriodicSync();
+      await this.syncService.refreshSubscriptions();
     } catch (error) {
       captureError(error, { phase: "realtime-reconnect" });
       console.error("[RealTimeSync] Reconnect attempt failed:", error);

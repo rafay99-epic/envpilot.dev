@@ -24,7 +24,7 @@ types: [fix, security, improvement]
 JSON, Windows paths and one-line PEM keys used to reach your app with extra backslashes. They now arrive exactly as you saved them. In Next.js, Vite and Bun projects, a password containing `$` also survives.
 
 - **A variable's description can no longer add variables.** Every line of it is now a comment.
-- **Losing access removes synced files even with automatic sync off**, or while the window sits in the background.
+- **Losing access removes synced files even with automatic sync off**, or while the window sits in the background. Files you edited are kept.
 - **Secret files follow the server.** New versions replace old copies, deleted files are removed, and a folder linked to several environments gets the files of all of them.
 - **Automatic sync only writes to folders you have open.** Files written elsewhere are removed when VS Code closes.
 - **Every open window notices** when you switch account or sign out.

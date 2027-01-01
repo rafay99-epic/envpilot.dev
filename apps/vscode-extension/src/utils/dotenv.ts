@@ -39,18 +39,28 @@ export function toComment(text: string): string {
 }
 
 export async function expandsDollarSigns(directory: string): Promise<boolean> {
+  let usesTool: boolean | undefined;
   for (let dir = path.resolve(directory); ; dir = path.dirname(dir)) {
-    try {
-      const manifest = JSON.parse(
-        await fs.readFile(path.join(dir, "package.json"), "utf-8")
-      );
-      const names = new Set([
-        ...Object.keys(manifest?.dependencies ?? {}),
-        ...Object.keys(manifest?.devDependencies ?? {}),
-      ]);
-      return EXPANDING_TOOLS.some((tool) => names.has(tool));
-    } catch {
-      if (dir === path.dirname(dir)) return false;
+    const names = await fs.readdir(dir).catch((): string[] => []);
+    if (names.includes("bun.lock") || names.includes("bun.lockb")) return true;
+    if (names.includes("package.json")) {
+      usesTool ??= await dependsOnExpandingTool(path.join(dir, "package.json"));
     }
+    if (usesTool || names.includes(".git") || dir === path.dirname(dir)) {
+      return usesTool ?? false;
+    }
+  }
+}
+
+async function dependsOnExpandingTool(manifestPath: string): Promise<boolean> {
+  try {
+    const manifest = JSON.parse(await fs.readFile(manifestPath, "utf-8"));
+    const names = new Set([
+      ...Object.keys(manifest?.dependencies ?? {}),
+      ...Object.keys(manifest?.devDependencies ?? {}),
+    ]);
+    return EXPANDING_TOOLS.some((tool) => names.has(tool));
+  } catch {
+    return false;
   }
 }

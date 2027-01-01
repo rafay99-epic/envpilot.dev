@@ -7,7 +7,7 @@ const vscodeMock = vi.hoisted(() => {
   const handlers: Array<() => void> = [];
   const events: string[] = [];
   return {
-    manifest: new Array<{ path: string; sha256: string }>(),
+    manifest: [] as Array<{ path: string; sha256: string }> | null,
     handlers,
     events,
     module: {
@@ -33,7 +33,10 @@ vi.mock("vscode", () => vscodeMock.module);
 vi.mock("../utils/managedFiles", () => ({
   getManifestPath: () => "/nonexistent",
   hashContent: () => "",
-  readManifest: async () => vscodeMock.manifest,
+  loadManifest: async () => {
+    if (!vscodeMock.manifest) throw new Error("unreadable");
+    return vscodeMock.manifest;
+  },
 }));
 
 import { FileProtectionService } from "./fileProtection";
@@ -75,6 +78,14 @@ describe("FileProtectionService", () => {
     vscodeMock.handlers[1]();
     await vi.waitFor(() => expect(vscodeMock.events).toEqual(["dispose"]));
     expect(resync).not.toHaveBeenCalled();
+  });
+
+  it("keeps protecting a file when the manifest cannot be read", async () => {
+    vscodeMock.manifest = null;
+    const resync = vi.fn(async () => {});
+    new FileProtectionService().watchFile("/tmp/kept/.env", resync);
+    vscodeMock.handlers[0]();
+    await vi.waitFor(() => expect(resync).toHaveBeenCalled());
   });
 
   it("stops watching once the mode becomes writable", () => {

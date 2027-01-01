@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "crypto";
+import { createHash, randomBytes, randomUUID } from "crypto";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
@@ -78,10 +78,16 @@ export function hashContent(content: string | Buffer): string {
 export async function readManifest(
   manifestPath: string
 ): Promise<ManagedFileEntry[]> {
+  return loadManifest(manifestPath).catch(() => []);
+}
+
+export async function loadManifest(
+  manifestPath: string
+): Promise<ManagedFileEntry[]> {
   try {
     const raw = await fs.readFile(manifestPath, "utf-8");
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) throw new Error("Manifest is not a list");
     const entries = parsed.filter(
       (e): e is ManagedFileEntry =>
         typeof e?.path === "string" && typeof e?.sha256 === "string"
@@ -116,8 +122,9 @@ export async function readManifest(
       }
     }
     return entries;
-  } catch {
-    return [];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
   }
 }
 
@@ -248,6 +255,10 @@ async function writeManifest(
   }
 }
 
+function tempPathFor(filePath: string): string {
+  return `${filePath}.tmp-envpilot.${randomBytes(6).toString("hex")}`;
+}
+
 type EntryDetails = Pick<
   ManagedFileEntry,
   "mode" | "root" | "environments" | "fromServer"
@@ -259,7 +270,7 @@ function withEntry(
   entries: ManagedFileEntry[],
   filePath: string,
   content: string | Buffer,
-  { mode, projectId, root, fromServer }: EntryDetails
+  { mode, projectId, root, environments, fromServer }: EntryDetails
 ): ManagedFileEntry[] {
   const resolved = path.resolve(filePath);
   const previous = entries.find((e) => pathsEqual(e.path, resolved));
@@ -275,6 +286,7 @@ function withEntry(
       ...(owners.size > 0 ? { projectIds: [...owners] } : {}),
       ...(projectId ? { lastWriter: projectId } : {}),
       ...(root ? { root } : {}),
+      ...(environments ? { environments } : {}),
       ...(fromServer ? { fromServer } : {}),
     },
   ];
@@ -306,19 +318,25 @@ export async function writeManagedFile(
 ): Promise<void> {
   await withManifestLock(manifestPath, async () => {
     const entries = await readManifest(manifestPath);
-    const tmpPath = `${filePath}.tmp-envpilot.${process.pid}`;
+    const tmpPath = tempPathFor(filePath);
     try {
-      await fs.writeFile(tmpPath, content, { mode: 0o600 });
+      await fs.writeFile(tmpPath, content, { mode: 0o600, flag: "wx" });
       await fs.chmod(tmpPath, permissions);
+      await fs.chmod(filePath, 0o600).catch(() => {});
       await fs.rename(tmpPath, filePath);
     } catch (error) {
       await fs.unlink(tmpPath).catch(() => {});
       throw error;
     }
-    await writeManifest(
-      manifestPath,
-      withEntry(entries, filePath, content, details)
-    );
+    try {
+      await writeManifest(
+        manifestPath,
+        withEntry(entries, filePath, content, details)
+      );
+    } catch (error) {
+      await fs.unlink(filePath).catch(() => {});
+      throw error;
+    }
   });
 }
 
@@ -366,11 +384,11 @@ async function removeIfUnchanged(
   if (hashContent(content) !== entry.sha256) return "spared";
 
   const { local } = splitLocal(content);
-  const tmpPath = `${entry.path}.tmp-envpilot.${process.pid}.restore`;
+  const tmpPath = tempPathFor(entry.path);
   try {
     await fs.chmod(entry.path, 0o600);
     if (local?.trim()) {
-      await fs.writeFile(tmpPath, local, { mode: 0o600 });
+      await fs.writeFile(tmpPath, local, { mode: 0o600, flag: "wx" });
       await fs.rename(tmpPath, entry.path);
     } else {
       await fs.unlink(entry.path);

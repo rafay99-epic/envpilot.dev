@@ -17,8 +17,8 @@ const scope = new Scope();
 
 export function scrubHomePath(text: string): string {
   return text
-    .replace(/\/(?:Users|home)\/[^/\s"']+/g, "/~")
-    .replace(/[A-Z]:\\Users\\[^\\\s"']+/gi, "C:\\~");
+    .replace(/\/(?:Users|home)\/[^/\n]+/g, "/~")
+    .replace(/[A-Z]:\\Users\\[^\\\n]+/gi, "C:\\~");
 }
 
 export function createClient(

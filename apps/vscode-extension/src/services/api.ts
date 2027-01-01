@@ -184,8 +184,7 @@ function mapProject(
         : "manager",
     unifiedRole,
     assigned: isOwner || assignment !== undefined,
-    environmentScope:
-      unifiedRole === "developer" ? (assignment?.environments ?? null) : null,
+    environmentScope: assignment?.environments ?? null,
   };
 }
 

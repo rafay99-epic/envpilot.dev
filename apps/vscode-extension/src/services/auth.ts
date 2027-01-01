@@ -36,7 +36,11 @@ export class AuthService {
   }
 
   private async fireCurrentSession(): Promise<void> {
-    this._onAuthStateChanged.fire(await this.storage.getAuthSession());
+    try {
+      this._onAuthStateChanged.fire(await this.storage.getAuthSession());
+    } catch (error) {
+      captureError(error, { phase: "session-change" });
+    }
   }
 
   async signIn(): Promise<boolean> {

@@ -140,6 +140,9 @@ function singleLine(text: string): string {
   return text.replace(/\s+/g, " ");
 }
 
+const CHANGE_DELAY_MS = 2000;
+const FIRST_LOOK_DELAY_MS = 50;
+
 function isInWorkspace(directory: LinkedDirectory): boolean {
   return (vscode.workspace.workspaceFolders ?? []).some((folder) =>
     isPathInside(directory.directoryPath, folder.uri.fsPath)
@@ -200,9 +203,13 @@ export class SyncService {
   private clipboardGuard: ClipboardGuardService | null = null;
   private metadataSubIds: string[] = [];
   private syncedState = new Map<string, string>();
-  private pendingState = new Map<string, Map<string, string>>();
+  private pendingState = new Map<
+    string,
+    { states: Map<string, string>; arrivedAt: number }
+  >();
   private syncDebounceTimers = new Map<string, NodeJS.Timeout>();
-  private syncedDirectories = new Set<string>();
+  private lastSyncStartedAt = new Map<string, number>();
+  private isWatching = false;
   readonly writtenDirectories = new Set<string>();
   private syncFlight = new SingleFlight();
   private refreshSubscriptionsQueue: Promise<void> = Promise.resolve();
@@ -236,6 +243,7 @@ export class SyncService {
   }
 
   startPeriodicSync(): void {
+    this.isWatching = true;
     const task = this.refreshSubscriptionsQueue.then(() =>
       this.setupMetadataSubscriptions()
     );
@@ -291,22 +299,23 @@ export class SyncService {
     state: string
   ): void {
     const key = this.hashKey(project.projectId, directory.directoryPath);
-    const seen = this.syncedState.get(`${key}|${source}`);
-    if (seen === state) return;
-    if (seen === undefined && this.syncedDirectories.has(key)) {
-      this.syncedState.set(`${key}|${source}`, state);
-      return;
-    }
+    if (this.syncedState.get(`${key}|${source}`) === state) return;
 
-    const pending = this.pendingState.get(key) ?? new Map<string, string>();
-    this.pendingState.set(key, pending.set(source, state));
+    const states = this.pendingState.get(key)?.states ?? new Map();
+    this.pendingState.set(key, {
+      states: states.set(source, state),
+      arrivedAt: performance.now(),
+    });
     clearTimeout(this.syncDebounceTimers.get(key));
     this.syncDebounceTimers.set(
       key,
-      setTimeout(() => {
-        this.syncDebounceTimers.delete(key);
-        void this.applyPending(project, directory, key);
-      }, 2000)
+      setTimeout(
+        () => {
+          this.syncDebounceTimers.delete(key);
+          void this.applyPending(project, directory, key);
+        },
+        this.lastSyncStartedAt.has(key) ? CHANGE_DELAY_MS : FIRST_LOOK_DELAY_MS
+      )
     );
   }
 
@@ -320,19 +329,18 @@ export class SyncService {
     if (!pending) return;
     this.pendingState.delete(key);
 
-    const isFirstLook = [...pending.keys()].every(
-      (source) => !this.syncedState.has(`${key}|${source}`)
-    );
-    if (!isFirstLook || !this.syncedDirectories.has(key)) {
+    const lastStart = this.lastSyncStartedAt.get(key) ?? -1;
+    if (lastStart < pending.arrivedAt) {
       const { success } = await this.syncDirectory(project, directory);
       if (!success) return;
     }
-    for (const [source, state] of pending) {
+    for (const [source, state] of pending.states) {
       this.syncedState.set(`${key}|${source}`, state);
     }
   }
 
   async refreshSubscriptions(): Promise<void> {
+    if (!this.isWatching) return;
     const task = this.refreshSubscriptionsQueue.then(() =>
       this.doRefreshSubscriptions()
     );
@@ -375,29 +383,38 @@ export class SyncService {
     for (const key of this.syncedState.keys()) {
       if (isForgotten(key)) this.syncedState.delete(key);
     }
-    for (const key of this.syncedDirectories) {
-      if (isForgotten(key)) this.syncedDirectories.delete(key);
+    for (const key of this.lastSyncStartedAt.keys()) {
+      if (isForgotten(key)) this.lastSyncStartedAt.delete(key);
     }
   }
 
   stopPeriodicSync(): void {
     this.teardownMetadataSubscriptions();
+    this.isWatching = false;
     this.syncedState.clear();
-    this.syncedDirectories.clear();
+    this.lastSyncStartedAt.clear();
   }
 
-  async syncWorkspaceDirectories(): Promise<void> {
+  async syncMissedDirectories(): Promise<void> {
+    if (!this.isWatching) return;
     const projects = await this.storage.getLinkedProjectsV2();
     await Promise.all(
       projects.flatMap((project) =>
         project.directories
-          .filter(isInWorkspace)
+          .filter(
+            (directory) =>
+              isInWorkspace(directory) &&
+              !this.lastSyncStartedAt.has(
+                this.hashKey(project.projectId, directory.directoryPath)
+              )
+          )
           .map((directory) => this.syncDirectory(project, directory))
       )
     );
   }
 
   pause(): void {
+    this.isWatching = false;
     if (this.metadataSubIds.length === 0) return;
     this.teardownMetadataSubscriptions();
   }
@@ -413,9 +430,7 @@ export class SyncService {
   ): Promise<void> {
     this._onPermissionRevoked.fire(project);
 
-    if (shouldPreventCopyOnRevoke()) {
-      await this.deleteEnvFile(project);
-    }
+    await this.deleteEnvFile(project);
 
     await this.storage.removeLinkedProject(
       project.projectId,
@@ -539,7 +554,7 @@ export class SyncService {
               pathsEqual(e.path, absolutePath)
             );
             return (
-              entry?.fromServer === true &&
+              entry?.root !== undefined &&
               entry.sha256 === hashContent(await fs.readFile(absolutePath))
             );
           },
@@ -616,8 +631,9 @@ export class SyncService {
 
     const isUnlisted = (entry: ManagedFileEntry) =>
       entry.projectIds?.includes(projectId) === true &&
-      entry.mode === "strict-readonly" &&
-      !path.basename(entry.path).startsWith(".env") &&
+      (entry.fromServer ||
+        (entry.mode === "strict-readonly" &&
+          !path.basename(entry.path).startsWith(".env"))) &&
       (entry.root
         ? pathsEqual(entry.root, root)
         : isPathInside(entry.path, root)) &&
@@ -955,6 +971,7 @@ export class SyncService {
     const envToFile = envFileNamesFor(directory);
     const envs = Array.from(envToFile.keys());
     const derivedFiles = Array.from(envToFile.values());
+    const startedAt = performance.now();
 
     try {
       const varsByEnv = await Promise.all(
@@ -1016,8 +1033,9 @@ export class SyncService {
         };
       }
 
-      this.syncedDirectories.add(
-        this.hashKey(project.projectId, directory.directoryPath)
+      this.lastSyncStartedAt.set(
+        this.hashKey(project.projectId, directory.directoryPath),
+        startedAt
       );
       await this.storage.updateDirectorySyncTime(
         project.projectId,

@@ -120,6 +120,7 @@ let requestVariableDialog: RequestVariableDialog;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let syncRunning = false;
 let pipelineRun = 0;
+let markerWrites: Promise<void> = Promise.resolve();
 let isIdlePaused = false;
 let activeSessionId: string | null = null;
 let sessionChanges: Promise<void> = Promise.resolve();
@@ -193,12 +194,22 @@ function startFileSync(): void {
   if (!shouldAutoSync()) return;
 
   syncRunning = true;
-  void syncService.syncWorkspaceDirectories().catch(captureError);
   syncService.startPeriodicSync();
+  syncMissedSoon();
 }
 
-async function saveSessionMarker(): Promise<void> {
-  await writeSessionMarker(process.pid, sessionFolders());
+function syncMissedSoon(): void {
+  setTimeout(
+    () => void syncService.syncMissedDirectories().catch(captureError),
+    3000
+  );
+}
+
+function saveSessionMarker(): Promise<void> {
+  markerWrites = markerWrites.then(() =>
+    writeSessionMarker(process.pid, sessionFolders())
+  );
+  return markerWrites;
 }
 
 function sessionFolders(): string[] {
@@ -516,8 +527,8 @@ export async function activate(context: vscode.ExtensionContext) {
       variablesTreeProvider.refresh();
       void statusBarProvider.update();
       void saveSessionMarker();
-      if (syncRunning) {
-        void syncService.syncWorkspaceDirectories().catch(captureError);
+      if (syncRunning && !isIdlePaused) {
+        syncMissedSoon();
         void syncService.refreshSubscriptions().catch(captureError);
       }
     }),

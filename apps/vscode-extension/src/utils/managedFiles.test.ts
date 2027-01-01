@@ -400,6 +400,14 @@ describe("releaseProjectFiles", () => {
     expect((await fs.stat(file)).mode & 0o777).toBe(0o400);
   });
 
+  it("never leaves a secret on disk that it could not record", async () => {
+    await fs.mkdir(`${manifest}.tmp`);
+    await expect(
+      writeManagedFile(file, "secret", 0o600, {}, manifest)
+    ).rejects.toThrow();
+    await expect(fs.access(file)).rejects.toThrow();
+  });
+
   it("names a file it could not delete and removes it on a later retry", async () => {
     await write("secret", "proj-a");
     await fs.chmod(dir, 0o500);
