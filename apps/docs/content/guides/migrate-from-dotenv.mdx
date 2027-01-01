@@ -66,7 +66,7 @@ For the full setup walkthrough, see [Getting Started](/start/quickstart).
 2. Add `.env*` to `.gitignore` (and scrub any committed history with `git filter-repo` if needed).
 3. **Rotate every secret that was ever shared over chat or email** — assume they're compromised, because you can't prove they aren't.
 4. Scope access: production credentials to the people who deploy, staging to the team, local-dev to everyone.
-5. Switch local development to runtime injection (`envpilot run -- <command>`) so plaintext files stop being created at all.
+5. Switch local development to runtime injection (`envpilot run -- <command>`) so no more `.env` files are created. The CLI keeps a decrypted [cache](/cli/run#freshness-without-the-round-trip) outside your project; add `--no-cache` to keep that off disk too.
 6. Turn on audit logging and review it when offboarding.
 
 The rotation step is the one teams skip — and it's the most important. A secrets manager protects you going forward; it can't un-leak what's already in your chat history.

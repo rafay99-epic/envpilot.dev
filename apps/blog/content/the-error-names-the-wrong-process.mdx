@@ -15,7 +15,7 @@ author:
   name: "Abdul Rafay"
 ---
 
-`envpilot run -- bun run dev` is supposed to be simple. Fetch the project's secrets, put them in the environment, start the command. No `.env` on disk, nothing to leak, nothing to forget to rotate.
+`envpilot run -- bun run dev` is supposed to be simple. Fetch the project's secrets, put them in the environment, start the command. No `.env` in the project, nothing to commit by accident, nothing to forget to rotate.
 
 It did not work. Over an afternoon it failed four separate ways, and every error message named software that was behaving perfectly.
 
@@ -34,7 +34,7 @@ lib/format-converter.ts:122 # pull --format default filename
 commands/run.ts: no matches
 ```
 
-`run` injects into the child process in memory and stops there. So something else wrote that file, and the contents name the culprit: `CONVEX_DEPLOYMENT` and `NEXT_PUBLIC_CONVEX_URL` are what the Convex CLI writes into `.env.local` when it starts, creating the file if it is missing.
+`run` injects into the child process in memory and never writes to your project. So something else wrote that file, and the contents name the culprit: `CONVEX_DEPLOYMENT` and `NEXT_PUBLIC_CONVEX_URL` are what the Convex CLI writes into `.env.local` when it starts, creating the file if it is missing.
 
 The developer had deleted `.env.local` on the reasonable theory that `envpilot run` made it unnecessary. `convex dev` recreated it with exactly two keys. Nothing was broken. The file was just younger and emptier than it looked.
 

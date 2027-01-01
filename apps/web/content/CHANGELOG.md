@@ -15,6 +15,16 @@
 
 <!-- entry -->
 ---
+title: What envpilot run keeps on disk, said correctly
+version: v1.76.3
+date: 2027-01-01
+types: [fix]
+---
+
+Our home page, a comparison page, three blog posts and a guide said or implied that `envpilot run` leaves nothing on disk. It writes no file to your project, but by default the CLI keeps a decrypted copy in its own cache folder, which only your user can read. The pages now say so. Pass `--no-cache` to keep no copy, and run `envpilot logout` to delete the ones there are.
+
+<!-- entry -->
+---
 title: The CLI no longer freezes in a terminal without a width
 version: v1.27.1
 date: 2027-01-01

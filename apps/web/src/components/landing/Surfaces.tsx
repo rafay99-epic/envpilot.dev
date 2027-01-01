@@ -19,7 +19,7 @@ const SURFACES: Surface[] = [
   {
     id: "cli",
     label: "cli",
-    body: "Link a directory once, then run anything with its secrets already in the environment. Nothing lands on disk, so nothing leaks after the process exits.",
+    body: "Link a directory once, then run anything with its secrets already in the environment. There is no .env file in your project to commit by accident. Add --no-cache to keep the CLI's own decrypted copy off disk too.",
     lines: [
       { text: "❯ envpilot init", tone: "cmd" },
       { text: "✓ linked backend-api / staging", tone: "ok" },
