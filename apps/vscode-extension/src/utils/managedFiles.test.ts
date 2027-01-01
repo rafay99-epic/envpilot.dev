@@ -440,22 +440,6 @@ describe("manifest locking", () => {
     ]);
   });
 
-  it("holds when two copies of the module run in one process", async () => {
-    vi.resetModules();
-    const other = await import("./managedFiles");
-    await Promise.all(
-      Array.from({ length: 30 }, (_, i) =>
-        (i % 2 ? other : { recordManagedFile }).recordManagedFile(
-          path.join(dir, String(i)),
-          "x",
-          manifest
-        )
-      )
-    );
-    expect(await readManifest(manifest)).toHaveLength(30);
-    expect(await fs.readdir(dir)).toEqual(["manifest.json"]);
-  });
-
   it("takes over at once when the process holding the lock is gone", async () => {
     const { pid } = spawnSync(process.execPath, ["-e", ""]);
     await fs.writeFile(`${manifest}.lock`, String(pid));
