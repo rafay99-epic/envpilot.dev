@@ -129,6 +129,27 @@ async function getProjectMembershipCore(
     .first();
 }
 
+export const listForCaller = query({
+  args: {},
+  returns: v.array(
+    v.object({
+      projectId: v.id("projects"),
+      environments: v.optional(v.array(v.string())),
+    })
+  ),
+  handler: async (ctx) => {
+    const actor = await requireAuthedUser(ctx);
+    const rows = await ctx.db
+      .query("projectMembers")
+      .withIndex("by_user", (q) => q.eq("userId", actor._id))
+      .collect();
+    return rows.map(({ projectId, environments }) => ({
+      projectId,
+      environments,
+    }));
+  },
+});
+
 export const getProjectMembership = query({
   args: {
     projectId: v.id("projects"),
