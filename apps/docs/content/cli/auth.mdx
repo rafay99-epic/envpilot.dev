@@ -18,6 +18,8 @@ envpilot login --api-url <url>       # non-production instances only
 
 A device-code flow: the CLI mints a one-time code, your browser confirms it, and the CLI polls until the session is live. Tokens refresh automatically afterwards.
 
+One sign-in covers every project on your computer. If you are signed out or your session has ended, any command you run in a terminal offers to sign you in and then carries on. In a script or CI it fails with [exit code 2](/cli/ci#exit-codes) instead.
+
 ## Several accounts, no logout dance
 
 Each `envpilot login` **adds** an account rather than replacing the current one — a work identity and a personal one can coexist.

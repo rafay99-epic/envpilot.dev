@@ -3,20 +3,20 @@ import crossSpawn from "cross-spawn";
 import { constants as osConstants } from "node:os";
 import chalk from "chalk";
 import { info, error, warning, success } from "../lib/ui.js";
-import { isAuthenticated } from "../lib/config.js";
 import {
   readProjectConfigV2,
   resolveProject,
   getActiveProject,
 } from "../lib/project-config.js";
 import {
-  notAuthenticated,
   notInitialized,
   unknownProject,
   invalidInput,
   incompleteSecrets,
   handleError,
 } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
+import { requireLink } from "./init.js";
 import { pickEnvironment } from "../lib/validators.js";
 import { resolveSecrets } from "../lib/secrets/resolve.js";
 import {
@@ -129,9 +129,13 @@ export const runCommand = new Command("run")
           "No command provided. Usage: envpilot run -- <command> [args...]"
         );
       }
-      if (!isAuthenticated()) throw notAuthenticated();
+      const ttlSeconds = parseTtl(options.cacheTtl);
+      // Within the TTL the saved secrets are used without any network.
+      await requireSession({ renew: ttlSeconds === 0 });
 
-      const config = readProjectConfigV2();
+      const config = options.project
+        ? readProjectConfigV2()
+        : await requireLink();
       if (!config) throw notInitialized();
 
       const project = options.project
@@ -151,7 +155,7 @@ export const runCommand = new Command("run")
         environment,
         organizationId,
         useCache: options.cache !== false,
-        ttlSeconds: parseTtl(options.cacheTtl),
+        ttlSeconds,
         quiet: options.quiet,
       });
 

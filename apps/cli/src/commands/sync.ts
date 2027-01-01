@@ -35,6 +35,7 @@ import {
   type ProjectAccess,
 } from "../lib/roles.js";
 import { performLogin } from "../lib/auth-flow.js";
+import { requireSession } from "../lib/session.js";
 import { selectOrgProjectEnv, setUpWorktrees } from "./init.js";
 import { installCommitGuard } from "../lib/commit-guard.js";
 import { handleError } from "../lib/errors.js";
@@ -94,6 +95,7 @@ export const syncCommand = new Command("sync")
         await performLogin();
         console.log();
       } else {
+        await requireSession();
         info("Already authenticated.");
       }
 

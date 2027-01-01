@@ -7,7 +7,6 @@ import {
   getActiveProjectId,
   getUser,
   getUnifiedRole,
-  isAuthenticated,
   listAccounts,
 } from "../lib/config.js";
 import { formatRoleLabel } from "../lib/roles.js";
@@ -15,7 +14,8 @@ import {
   readProjectConfigV2,
   getActiveProject,
 } from "../lib/project-config.js";
-import { handleError, notAuthenticated } from "../lib/errors.js";
+import { handleError } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
 import { printJson } from "../lib/json-output.js";
 import { header, keyValue, blank } from "../lib/ui.js";
 
@@ -33,9 +33,7 @@ export const whoamiCommand = new Command("whoami")
   .option("--json", "Output as JSON")
   .action(async (options: { json?: boolean }) => {
     try {
-      if (!isAuthenticated()) {
-        throw notAuthenticated();
-      }
+      await requireSession();
 
       const api = createAPIClient();
       const user = getUser();

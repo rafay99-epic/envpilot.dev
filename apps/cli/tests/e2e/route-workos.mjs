@@ -8,3 +8,8 @@ globalThis.fetch = (input, init) =>
     ),
     init
   );
+
+if (process.env.FAKE_TERMINAL) {
+  process.stdin.isTTY = true;
+  process.stdout.isTTY = true;
+}

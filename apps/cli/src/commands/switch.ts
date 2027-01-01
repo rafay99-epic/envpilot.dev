@@ -13,7 +13,6 @@ import {
 } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
 import {
-  isAuthenticated,
   getActiveOrganizationId,
   setActiveOrganizationId,
   setActiveProjectId,
@@ -33,7 +32,6 @@ import {
   setActiveProjectInConfig,
 } from "../lib/project-config.js";
 import {
-  notAuthenticated,
   notInitialized,
   invalidInput,
   unknownProject,
@@ -41,6 +39,7 @@ import {
   projectNotFound,
   handleError,
 } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
 import { pickEnvironment } from "../lib/validators.js";
 import type { Organization } from "../types/index.js";
 
@@ -83,9 +82,7 @@ export const switchCommand = new Command("switch")
         target = undefined;
       }
 
-      if (!isAuthenticated()) {
-        throw notAuthenticated();
-      }
+      await requireSession();
 
       const api = createAPIClient();
       const projectConfig = readProjectConfig();

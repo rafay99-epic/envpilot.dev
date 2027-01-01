@@ -26,12 +26,23 @@ export const accountSchema = z.object({
   refreshToken: z.string().optional(),
   sessionId: z.string().optional(),
   deviceName: z.string().optional(),
+  signedInAt: z.number().optional(),
+  renewedAt: z.number().optional(),
   role: z.string().optional(),
   activeOrganizationId: z.string().optional(),
   activeProjectId: z.string().optional(),
 });
 
 export type Account = z.infer<typeof accountSchema>;
+
+/** What is kept of an account whose session ended: never a token. */
+const endedSessionSchema = accountSchema.omit({
+  accessToken: true,
+  refreshToken: true,
+  sessionId: true,
+});
+
+export type EndedSession = z.infer<typeof endedSessionSchema>;
 
 const organizationSchema = z.object({
   _id: z.string(),
@@ -117,6 +128,7 @@ const cliConfigSchema = z.object({
   apiUrl: z.url(),
   accounts: z.record(z.string(), accountSchema).optional(),
   activeAccountId: z.string().optional(),
+  endedSession: endedSessionSchema.optional(),
   accessToken: z.string().optional(),
   refreshToken: z.string().optional(),
   activeProjectId: z.string().optional(),

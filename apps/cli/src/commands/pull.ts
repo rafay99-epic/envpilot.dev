@@ -19,7 +19,6 @@ import {
   type FileStatus,
   writeSecretFile,
 } from "../lib/secret-files.js";
-import { isAuthenticated } from "../lib/config.js";
 import {
   readProjectConfig,
   readProjectConfigV2,
@@ -43,11 +42,12 @@ import {
 import {
   CLIError,
   ErrorCodes,
-  notAuthenticated,
   notInitialized,
   unknownProject,
   handleError,
 } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
+import { requireLink } from "./init.js";
 import {
   normalizeOrgRole,
   formatRoleLabel,
@@ -106,9 +106,7 @@ export const pullCommand = new Command("pull")
   .option("--all", "Pull all linked projects")
   .action(async (options) => {
     try {
-      if (!isAuthenticated()) {
-        throw notAuthenticated();
-      }
+      await requireSession();
 
       if (options.all) {
         if (options.env || options.file) {
@@ -132,6 +130,7 @@ export const pullCommand = new Command("pull")
         return;
       }
 
+      await requireLink();
       const projectConfig = readProjectConfig();
       if (!projectConfig) throw notInitialized();
 

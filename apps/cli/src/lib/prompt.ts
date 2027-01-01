@@ -1,5 +1,6 @@
 import inquirer from "inquirer";
 import { CLIError, ErrorCodes } from "./errors.js";
+import { isJsonOutput } from "./json-output.js";
 
 const isOn = (value: string | undefined): boolean =>
   value !== undefined && !["", "0", "false"].includes(value.toLowerCase());
@@ -10,6 +11,11 @@ export function canPrompt(): boolean {
     !isOn(process.env.CI) &&
     !isOn(process.env.ENVPILOT_NONINTERACTIVE)
   );
+}
+
+/** Signing in and linking print to stdout, which a pipe, `$(...)` or `--json` owns. */
+export function canSetUp(): boolean {
+  return canPrompt() && Boolean(process.stdout.isTTY) && !isJsonOutput();
 }
 
 /**

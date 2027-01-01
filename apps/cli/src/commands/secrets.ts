@@ -3,10 +3,8 @@ import { ask, canPrompt } from "../lib/prompt.js";
 import chalk from "chalk";
 import { error, success, info, warning, withSpinner } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
-import { isAuthenticated } from "../lib/config.js";
 import { readProjectConfigV2, resolveProject } from "../lib/project-config.js";
 import {
-  notAuthenticated,
   notInitialized,
   unknownProject,
   invalidInput,
@@ -14,6 +12,8 @@ import {
   isProtectedEnvironmentError,
   formatProtectedEnvironments,
 } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
+import { requireLink } from "./init.js";
 import { pickEnvironment } from "../lib/validators.js";
 
 export function requestedSuccessMessage(requestId: string): string {
@@ -63,14 +63,14 @@ interface SecretsOptions {
   allEnvs?: boolean;
 }
 
-function resolveTarget(options: SecretsOptions): {
+async function resolveTarget(options: SecretsOptions): Promise<{
   projectId: string;
   projectName: string;
   environment: "development" | "staging" | "production";
-} {
-  if (!isAuthenticated()) throw notAuthenticated();
+}> {
+  await requireSession();
 
-  const config = readProjectConfigV2();
+  const config = options.project ? readProjectConfigV2() : await requireLink();
   if (!config) throw notInitialized();
 
   const project = resolveProject(config, options.project);
@@ -129,7 +129,8 @@ const setCommand = new Command("set")
   .action(
     async (keyOrAssignment: string | undefined, options: SecretsOptions) => {
       try {
-        const { projectId, projectName, environment } = resolveTarget(options);
+        const { projectId, projectName, environment } =
+          await resolveTarget(options);
 
         const route = await withSpinner("Checking role and plan...", () =>
           resolveWriteRoute(projectId)
@@ -323,7 +324,8 @@ const rmCommand = new Command("rm")
   .option("-y, --yes", "Skip the confirmation prompt")
   .action(async (key: string, options: SecretsOptions) => {
     try {
-      const { projectId, projectName, environment } = resolveTarget(options);
+      const { projectId, projectName, environment } =
+        await resolveTarget(options);
 
       const api = createAPIClient();
       const roles = await withSpinner("Checking role...", () =>
