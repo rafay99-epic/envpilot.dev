@@ -463,6 +463,7 @@ export const removeMember = mutation({
       await ctx.db.patch(token._id, { isActive: false });
       await ctx.db.insert("permissionRevocationEvents", {
         accessToken: token.accessToken,
+        deviceId: token.deviceId,
         projectId: args.projectId,
         userId: args.userId,
         reason: "Removed from project",

@@ -71,6 +71,7 @@ export async function revokeAllSessionsForMember(
       await ctx.db.patch(token._id, { isActive: false });
       await ctx.db.insert("permissionRevocationEvents", {
         accessToken: token.accessToken,
+        deviceId: token.deviceId,
         projectId: project._id,
         userId: targetUserId,
         reason,
@@ -335,6 +336,7 @@ export const revokeMemberExtensionSession = mutation({
     // Create revocation event for real-time extension sync
     await ctx.db.insert("permissionRevocationEvents", {
       accessToken: access.accessToken,
+      deviceId: access.deviceId,
       projectId: access.projectId,
       userId: access.userId,
       reason: "Session revoked by administrator",

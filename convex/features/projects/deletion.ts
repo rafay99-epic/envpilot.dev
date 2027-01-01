@@ -270,6 +270,7 @@ async function deleteProjectRows(
       if (row.isActive) {
         await ctx.db.insert("permissionRevocationEvents", {
           accessToken: row.accessToken,
+          deviceId: row.deviceId,
           projectId,
           userId: row.userId,
           reason: "Project deleted",
