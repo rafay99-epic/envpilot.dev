@@ -34,9 +34,10 @@ async function renderLlmsTxt() {
 
 Envpilot is a platform for managing, sharing, and syncing environment variables across development teams. Secrets are encrypted at rest using AES-256 via WorkOS Vault with per-organization key isolation. Access is controlled through two-tier role-based permissions (organization roles + project roles) with optional per-variable grants.
 
-The platform has five client surfaces:
+Ways to use it:
 - **CLI** (\`@envpilot/cli\`) — pull, push, run, and manage secret files from the terminal
 - **VS Code Extension** — real-time sync inside VS Code and Cursor
+- **JetBrains Plugin** — pull variables and secret files into IntelliJ-based IDEs
 - **Web Dashboard** — full management UI at envpilot.dev
 - **REST API, GitHub Action + Docker image** — read-only machine access with org-scoped API keys
 - **MCP Server** — a coding agent signs in as a person and works under that person's role, with every value read audited

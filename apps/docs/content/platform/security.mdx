@@ -63,7 +63,7 @@ Retention is tier-dependent: **7 days** on Free, **365 days** on Pro (`audit_log
 | REST / Action / Docker | API key (`envpk_…`) — SHA-256 hash stored, plaintext shown once                     |
 | MCP server             | OAuth sign-in in the browser; the token works on the MCP server only                |
 
-Sessions use short-lived access tokens with automatic refresh, and CLI and extension sessions can be revoked from Settings. An MCP connection is not listed there. To end your own, remove the server from the client. To cut off a teammate's, suspend or remove the member, and its next call gets nothing.
+Sessions use short-lived access tokens with automatic refresh, and CLI and extension sessions can be revoked from Settings. An MCP connection is not listed there. To end your own, remove the server from the client; an access token it already holds works until it expires. To cut off a teammate's, suspend or remove the member: the next call against your organization is denied. Their access to other organizations does not change.
 
 ## What stays on your side
 

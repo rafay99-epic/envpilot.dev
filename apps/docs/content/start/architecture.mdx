@@ -19,7 +19,7 @@ Envpilot exposes your projects and variables through six client surfaces. Two ar
 | GitHub Action      | CI                    | API key (`envpk_…`)                | Read only — never requests  |
 | Docker image       | A container           | API key (`envpk_…`)                | Read only                   |
 
-The CLI and the editor plugins are **human** surfaces: a person completes a WorkOS device-flow login in a browser, and their organization/project role decides what they can read and write. The MCP server signs an agent in as a person too, so that person's role decides what it can read and write. The REST API is a **machine** surface: a program presents an API key. MCP used to take API keys as well; see [API keys (legacy)](/mcp/api-keys). The GitHub Action is a machine surface too, but a deliberately narrow one — a CI reader locked to a single project's variables.
+The CLI and the editor plugins are **human** surfaces: a person completes a WorkOS device-flow login in a browser, and their organization/project role decides what they can read and write. The MCP server signs an agent in as a person too, so that person's role decides what it can read and write. The REST API is a **machine** surface: a program presents an API key. The MCP server used to take API keys and now rejects them. An old key still works on the other surfaces it was created for; see [API keys (legacy)](/mcp/api-keys). The GitHub Action is a machine surface too, but a deliberately narrow one — a CI reader locked to a single project's variables.
 
 ## One key, one core
 
