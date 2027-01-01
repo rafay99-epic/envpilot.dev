@@ -13,7 +13,7 @@ const SCENES: TerminalScene[] = [
     output: [
       { text: "✓ 47 variables injected — backend-api/production", tone: "ok" },
       {
-        text: "  nothing written to disk. gone when the process exits.",
+        text: "  no .env in your project. nothing to commit.",
         tone: "dim",
       },
       { text: "$ bun dev — listening on :3000", tone: "out" },
@@ -39,7 +39,7 @@ const SCENES: TerminalScene[] = [
     ],
   },
   {
-    command: "envpilot run --env production -- bun start",
+    command: "envpilot run --env production --no-cache -- bun start",
     output: [
       { text: "✓ 24 secrets injected into the child process", tone: "ok" },
       { text: "  nothing written to disk, no value ever printed", tone: "dim" },

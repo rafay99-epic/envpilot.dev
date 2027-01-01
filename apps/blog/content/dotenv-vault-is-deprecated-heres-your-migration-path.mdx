@@ -45,7 +45,7 @@ Both are mature, both solve team sync properly, both price **per seat** — Dopp
 
 [Envpilot](https://www.envpilot.dev) is an open-source (MIT) environment variable manager built for exactly the team that used dotenv-vault: small, moving fast, no dedicated ops person.
 
-- **No files in the repo at all.** `envpilot run -- npm run dev` injects variables straight into the process; nothing secret touches disk.
+- **No files in the repo at all.** `envpilot run -- npm run dev` injects variables straight into the process, with no `.env` in your project. By default the CLI keeps a decrypted copy in its own cache folder. Add `--no-cache` to save none, and run `envpilot logout` to delete earlier ones.
 - **Team sync with actual access control** — role-based, per-variable permissions, and an audit log of who read what, when, from where.
 - **Per-environment values** with enforced key uniqueness — `DATABASE_URL` for development and production are separate variables that can never silently collide.
 - **Flat pricing.** Free for 3 teammates and 3 projects; the paid tier is one flat price per organization, not per seat. Adding your seventh developer costs nothing.
