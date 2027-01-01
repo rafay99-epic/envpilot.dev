@@ -34,7 +34,7 @@ lib/format-converter.ts:122 # pull --format default filename
 commands/run.ts: no matches
 ```
 
-`run` injects into the child process in memory and never writes to your project. So something else wrote that file, and the contents name the culprit: `CONVEX_DEPLOYMENT` and `NEXT_PUBLIC_CONVEX_URL` are what the Convex CLI writes into `.env.local` when it starts, creating the file if it is missing.
+`run` injects into the child process in memory and writes no `.env` to your project. By default the CLI keeps a decrypted copy, but in [its own cache folder](https://docs.envpilot.dev/cli/run#freshness-without-the-round-trip), not in the repo. So something else wrote that file, and the contents name the culprit: `CONVEX_DEPLOYMENT` and `NEXT_PUBLIC_CONVEX_URL` are what the Convex CLI writes into `.env.local` when it starts, creating the file if it is missing.
 
 The developer had deleted `.env.local` on the reasonable theory that `envpilot run` made it unnecessary. `convex dev` recreated it with exactly two keys. Nothing was broken. The file was just younger and emptier than it looked.
 

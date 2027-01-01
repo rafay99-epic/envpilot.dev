@@ -363,7 +363,7 @@ export const COMPARISONS: Comparison[] = [
     faq: [
       {
         q: "Do I have to delete my .env files to use Envpilot?",
-        a: "You import them once, then stop maintaining them. envpilot run injects variables directly into your process, so your project needs no .env file. The CLI keeps a decrypted copy in its own cache folder; add --no-cache to keep that off disk too.",
+        a: "You import them once, then stop maintaining them. envpilot run injects variables directly into your process, so your project needs no .env file. The CLI keeps a decrypted copy in its own cache folder; add --no-cache to save none, and run envpilot logout to delete earlier ones.",
       },
       {
         q: "Does this work with dotenv-based frameworks like Next.js or Vite?",
