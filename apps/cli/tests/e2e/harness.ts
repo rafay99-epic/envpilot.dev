@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -63,14 +64,23 @@ export type Sandbox = AsyncDisposable & {
   answers: Record<string, Answer>;
   /** Parts of the backend that start an answer and never finish it. */
   stalls: { version: boolean; convex: boolean };
-  workos: { down: boolean };
+  /** `busy` answers 503. `refreshes` counts the attempts. */
+  workos: { down: boolean; busy: boolean; refreshes: number };
   link(entry?: Record<string, unknown>): void;
   /** Makes the next command refresh the session first. */
   expireToken(): void;
+  /** WorkOS refuses the saved session from now on, as when it ran out. */
+  endSession(): void;
+  config(): Record<string, unknown>;
   accounts(): Record<string, { refreshToken: string }>;
   run(
     args: string[],
-    options?: { stdin?: "closed" | "open"; env?: Record<string, string> }
+    options?: {
+      stdin?: "closed" | "open";
+      env?: Record<string, string>;
+      /** Acts as a person: when the text shows up, the keys are typed. */
+      person?: Array<[text: string, keys: string]>;
+    }
   ): Promise<Result>;
 };
 
@@ -89,6 +99,13 @@ export async function sandbox({
   const configDir = join(root, "config");
   mkdirSync(join(dir, ".git"), { recursive: true });
   mkdirSync(configDir);
+  // Signing in opens a browser. Not in a test.
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  for (const name of ["open", "xdg-open"]) {
+    writeFileSync(join(bin, name), "#!/bin/sh\n");
+    chmodSync(join(bin, name), 0o755);
+  }
 
   const stalls = { version: false, convex: false };
   const answers: Record<string, Answer> = {
@@ -106,7 +123,7 @@ export async function sandbox({
   };
 
   // Like WorkOS: a refresh token works once, and answering takes a moment.
-  const workos = { down: false };
+  const workos = { down: false, busy: false, refreshes: 0 };
   let current = "refresh-0";
   let issued = 0;
   const server: Server = createServer(async (req, res) => {
@@ -116,9 +133,31 @@ export async function sandbox({
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(value));
     };
+    if (req.url?.startsWith("/user_management/") && workos.down) {
+      return void req.socket.destroy();
+    }
+    if (req.url === "/user_management/authorize/device") {
+      return send(200, {
+        device_code: "device",
+        user_code: "ABCD",
+        verification_uri: url,
+        verification_uri_complete: url,
+        interval: 0.01,
+      });
+    }
     if (req.url === "/user_management/authenticate") {
-      if (workos.down) return void req.socket.destroy();
-      const token = new URLSearchParams(body).get("refresh_token");
+      const form = new URLSearchParams(body);
+      if (form.get("device_code")) {
+        current = `refresh-${++issued}`;
+        return send(200, {
+          access_token: jwt(3600),
+          refresh_token: current,
+          user: { id: "user_1", email: "sam@example.com" },
+        });
+      }
+      workos.refreshes++;
+      if (workos.busy) return send(503, {});
+      const token = form.get("refresh_token");
       if (token !== current) return send(400, { error: "invalid_grant" });
       current = `refresh-${++issued}`;
       const refresh_token = current;
@@ -198,26 +237,43 @@ export async function sandbox({
           ],
         })
       ),
+    endSession: () => {
+      current = "";
+    },
+    config: () => JSON.parse(readFileSync(configPath, "utf8")),
     accounts: () => JSON.parse(readFileSync(configPath, "utf8")).accounts,
-    run: (args, { stdin = "closed", env = {} } = {}) =>
+    run: (args, { stdin = "closed", env = {}, person } = {}) =>
       new Promise((resolve) => {
         const [program, ...script] = CLI;
         const child = spawn(program, [...script, ...args], {
           cwd: dir,
-          stdio: [stdin === "open" ? "pipe" : "ignore", "pipe", "pipe"],
+          stdio: [
+            stdin === "open" || person ? "pipe" : "ignore",
+            "pipe",
+            "pipe",
+          ],
           env: {
             // Only what the system ships, so a binary that needs Node fails.
-            PATH: TEST_BINARY ? "/usr/bin:/bin" : process.env.PATH,
+            PATH: `${bin}:${TEST_BINARY ? "/usr/bin:/bin" : process.env.PATH}`,
             HOME: root,
             ENVPILOT_CONFIG_DIR: configDir,
             NEXT_PUBLIC_CONVEX_URL: url,
+            ...(person ? { FAKE_TERMINAL: "1" } : {}),
             ...env,
           },
         });
         let stdout = "";
         let stderr = "";
         let hung = false;
-        child.stdout?.on("data", (chunk) => (stdout += chunk));
+        const waiting = [...(person ?? [])];
+        let seen = 0;
+        child.stdout?.on("data", (chunk) => {
+          stdout += chunk;
+          if (!waiting[0] || !stdout.slice(seen).includes(waiting[0][0]))
+            return;
+          seen = stdout.length;
+          child.stdin?.write(waiting.shift()![1]);
+        });
         child.stderr?.on("data", (chunk) => (stderr += chunk));
         const limit = setTimeout(() => {
           hung = true;

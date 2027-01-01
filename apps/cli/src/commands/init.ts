@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import { ask, canPrompt } from "../lib/prompt.js";
+import { basename } from "node:path";
+import { ask, canPrompt, canSetUp } from "../lib/prompt.js";
 import { pickEnvironment } from "../lib/validators.js";
 import {
   success,
@@ -13,7 +14,7 @@ import {
 } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
 import {
-  isAuthenticated,
+  getActiveOrganizationId,
   getUnifiedRole,
   setActiveOrganizationId,
   setActiveProjectId,
@@ -33,20 +34,23 @@ import {
   addToGitignore,
   ensureEnvInGitignore,
   getTrackedEnvFiles,
+  linkProblem,
   unlinkedMainCheckout,
 } from "../lib/project-config.js";
 import { getEnvPathForEnvironment } from "../lib/env-file.js";
+import { mainCheckoutOf } from "../lib/worktree.js";
 import {
   installWorktreeHook,
   worktreeHookState,
   WORKTREE_HOOK_LINE,
 } from "../lib/commit-guard.js";
 import {
-  notAuthenticated,
   handleError,
+  notInitialized,
   organizationNotFound,
   projectNotFound,
 } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
 import type {
   Organization,
   Project,
@@ -73,9 +77,7 @@ export const initCommand = new Command("init")
   .option("--add", "Add another project to existing config")
   .action(async (options) => {
     try {
-      if (!isAuthenticated()) {
-        throw notAuthenticated();
-      }
+      await requireSession();
 
       const existingConfig = readProjectConfigV2();
 
@@ -105,31 +107,7 @@ export const initCommand = new Command("init")
         }
       }
 
-      const { selectedOrg, selectedProject, selectedEnvironment } =
-        await selectOrgProjectEnv(options);
-
-      writeProjectConfigV2({
-        version: 1 as const,
-        activeProjectId: selectedProject._id,
-        projects: [
-          {
-            projectId: selectedProject._id,
-            organizationId: selectedOrg._id,
-            projectName: selectedProject.name,
-            organizationName: selectedOrg.name,
-            environment: selectedEnvironment,
-          },
-        ],
-      });
-
-      setActiveOrganizationId(selectedOrg._id);
-      setActiveProjectId(selectedProject._id);
-      setUnifiedRole(orgUnifiedRole(selectedOrg));
-
-      ensureEnvInGitignore();
-      addToGitignore();
-      warnTrackedFiles();
-      setUpWorktrees();
+      const { selectedOrg, selectedProject } = await linkFolder(options);
 
       console.log();
       success("Project initialized!");
@@ -138,6 +116,67 @@ export const initCommand = new Command("init")
       await handleError(err);
     }
   });
+
+async function linkFolder(
+  options: Parameters<typeof selectOrgProjectEnv>[0]
+): ReturnType<typeof selectOrgProjectEnv> {
+  const selection = await selectOrgProjectEnv(options);
+  const { selectedOrg, selectedProject, selectedEnvironment } = selection;
+
+  writeProjectConfigV2({
+    version: 1 as const,
+    activeProjectId: selectedProject._id,
+    projects: [
+      {
+        projectId: selectedProject._id,
+        organizationId: selectedOrg._id,
+        projectName: selectedProject.name,
+        organizationName: selectedOrg.name,
+        environment: selectedEnvironment,
+      },
+    ],
+  });
+
+  setActiveOrganizationId(selectedOrg._id);
+  setActiveProjectId(selectedProject._id);
+  setUnifiedRole(orgUnifiedRole(selectedOrg));
+
+  ensureEnvInGitignore();
+  addToGitignore();
+  warnTrackedFiles();
+  setUpWorktrees();
+  return selection;
+}
+
+/**
+ * The project this folder is linked to. Someone at a terminal can link it right
+ * here and the command carries on. A script gets the error.
+ */
+export async function requireLink(): Promise<ProjectConfigV2> {
+  const linked = readProjectConfigV2();
+  if (linked) return linked;
+  if (linkProblem() || !canSetUp()) throw notInitialized();
+
+  info("This folder is not connected to an Envpilot project yet.");
+  const { connect } = await ask("Run `envpilot init`.")([
+    {
+      type: "confirm",
+      name: "connect",
+      message: "Connect it now? You only do this once per project.",
+      default: true,
+    },
+  ]);
+  if (!connect) throw notInitialized();
+
+  await requireSession();
+  const { selectedProject, selectedEnvironment } = await linkFolder({});
+  success(`Connected to ${selectedProject.name} (${selectedEnvironment}).`);
+  console.log();
+
+  const config = readProjectConfigV2();
+  if (!config) throw notInitialized();
+  return config;
+}
 
 async function addProject(
   existingConfig: ProjectConfigV2,
@@ -293,6 +332,7 @@ export async function selectOrgProjectEnv(options: {
         type: "list",
         name: "orgId",
         message: "Select an organization:",
+        default: getActiveOrganizationId(),
         choices: organizations.map((org) => ({
           name: `${org.name} ${org.tier === "pro" ? chalk.green("(Pro)") : chalk.dim("(Free)")}`,
           value: org._id,
@@ -332,6 +372,7 @@ export async function selectOrgProjectEnv(options: {
         name: "projectId",
         message: "Select a project:",
         choices: projectChoices(projects),
+        default: projectNamedLike(projects, folderName())?._id,
       },
     ]);
     selectedProject = projects.find((p) => p._id === projectId)!;
@@ -360,6 +401,23 @@ export async function selectOrgProjectEnv(options: {
   }
 
   return { selectedOrg, selectedProject, selectedEnvironment };
+}
+
+/** A worktree can be called anything, so it goes by the name of its repo. */
+function folderName(): string {
+  return basename(mainCheckoutOf(process.cwd()) ?? process.cwd());
+}
+
+export function projectNamedLike<T extends { name: string; slug: string }>(
+  projects: readonly T[],
+  folder: string
+): T | undefined {
+  const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const wanted = plain(folder);
+  const matches = projects.filter(
+    ({ name, slug }) => plain(name) === wanted || plain(slug) === wanted
+  );
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function backfillNames(config: ProjectConfigV2): ProjectConfigV2 {

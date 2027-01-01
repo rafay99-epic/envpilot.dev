@@ -87,6 +87,8 @@ export async function performLogin(options?: {
           refreshToken: token.refresh_token,
           sessionId,
           deviceName,
+          signedInAt: Date.now(),
+          renewedAt: undefined,
         };
         upsertAccount(account);
         setActiveAccount(account.id);

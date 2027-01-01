@@ -120,6 +120,8 @@ async function ensureFreshAccessTokenForAccount(
     return account.accessToken;
   }
 
+  if (unrenewed && Date.now() < unrenewed.until) throw unrenewed.error;
+
   const existing = refreshesInFlight.get(account.id);
   if (existing) return existing;
 
@@ -135,6 +137,22 @@ async function ensureFreshAccessTokenForAccount(
   });
   refreshesInFlight.set(account.id, refresh);
   return refresh;
+}
+
+/** Set by `sessionEnded`, so the command after it does not wait for WorkOS again. */
+let unrenewed: { error: APIError; until: number } | undefined;
+
+/** Renews the session if it is due. True when only a new login can help. */
+export async function sessionEnded(): Promise<boolean> {
+  try {
+    await ensureFreshAccessToken();
+    return false;
+  } catch (error) {
+    if (!(error instanceof APIError)) return false;
+    if (error.code === "SESSION_EXPIRED") return true;
+    unrenewed = { error, until: Date.now() + 10_000 };
+    return false;
+  }
 }
 
 // WorkOS replaces the refresh token each time, so exiting before the new one

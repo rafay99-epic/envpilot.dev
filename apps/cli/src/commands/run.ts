@@ -3,22 +3,23 @@ import crossSpawn from "cross-spawn";
 import { constants as osConstants } from "node:os";
 import chalk from "chalk";
 import { info, error, warning, success } from "../lib/ui.js";
-import { isAuthenticated } from "../lib/config.js";
 import {
   readProjectConfigV2,
   resolveProject,
   getActiveProject,
 } from "../lib/project-config.js";
 import {
-  notAuthenticated,
   notInitialized,
   unknownProject,
   invalidInput,
   incompleteSecrets,
   handleError,
 } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
+import { requireLink } from "./init.js";
 import { pickEnvironment } from "../lib/validators.js";
 import { resolveSecrets } from "../lib/secrets/resolve.js";
+import { probeCache } from "../lib/variables-cache.js";
 import {
   checkRequired,
   describeProblem,
@@ -129,9 +130,12 @@ export const runCommand = new Command("run")
           "No command provided. Usage: envpilot run -- <command> [args...]"
         );
       }
-      if (!isAuthenticated()) throw notAuthenticated();
+      const ttlSeconds = parseTtl(options.cacheTtl);
+      await requireSession({ renew: false });
 
-      const config = readProjectConfigV2();
+      const config = options.project
+        ? readProjectConfigV2()
+        : await requireLink();
       if (!config) throw notInitialized();
 
       const project = options.project
@@ -145,13 +149,24 @@ export const runCommand = new Command("run")
       const environment = pickEnvironment(options.env, project.environment);
       const organizationId = options.organization || project.organizationId;
 
+      // Secrets saved within the TTL are used without any network.
+      const saved = probeCache(
+        project.projectId,
+        environment,
+        organizationId,
+        ttlSeconds
+      );
+      const needsNetwork =
+        options.cache === false || !saved.hit || !saved.fresh;
+      if (needsNetwork) await requireSession();
+
       const resolved = await resolveSecrets({
         projectId: project.projectId,
         projectName: project.projectName,
         environment,
         organizationId,
         useCache: options.cache !== false,
-        ttlSeconds: parseTtl(options.cacheTtl),
+        ttlSeconds,
         quiet: options.quiet,
       });
 

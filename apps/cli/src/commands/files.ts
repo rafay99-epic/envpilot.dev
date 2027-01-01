@@ -15,7 +15,6 @@ import {
 } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
 import type { SecretFileRow } from "../lib/api.js";
-import { isAuthenticated } from "../lib/config.js";
 import {
   readProjectConfigV2,
   resolveProject,
@@ -30,12 +29,12 @@ import {
   writeSecretFile,
 } from "../lib/secret-files.js";
 import {
-  notAuthenticated,
   notInitialized,
   handleError,
   isProtectedEnvironmentError,
   formatProtectedEnvironments,
 } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -104,7 +103,7 @@ const listCommand = new Command("list")
   .option("--json", "Output as JSON")
   .action(async (options) => {
     try {
-      if (!isAuthenticated()) throw notAuthenticated();
+      await requireSession();
       const { projectId, projectName } = requireProject(options.project);
 
       const env = pickEnvironment(options.env, undefined);
@@ -139,7 +138,7 @@ const statusCommand = new Command("status")
   .option("--json", "Output as JSON")
   .action(async (options) => {
     try {
-      if (!isAuthenticated()) throw notAuthenticated();
+      await requireSession();
       const { projectId, projectName, environment } = requireProject(
         options.project
       );
@@ -198,7 +197,7 @@ const pullCommand = new Command("pull")
   .option("--project <name-or-id>", "Use a specific linked project")
   .action(async (options) => {
     try {
-      if (!isAuthenticated()) throw notAuthenticated();
+      await requireSession();
       const { projectId, projectName, environment } = requireProject(
         options.project
       );
@@ -326,7 +325,7 @@ const addCommand = new Command("add")
   )
   .action(async (localPath, options) => {
     try {
-      if (!isAuthenticated()) throw notAuthenticated();
+      await requireSession();
       const { projectId, projectName } = requireProject(options.project);
 
       if (!existsSync(localPath) || !statSync(localPath).isFile()) {
@@ -429,7 +428,7 @@ const getCommand = new Command("get")
   .option("--project <name-or-id>", "Use a specific linked project")
   .action(async (targetPath, options) => {
     try {
-      if (!isAuthenticated()) throw notAuthenticated();
+      await requireSession();
       const { projectId, environment } = requireProject(options.project);
       const env = pickEnvironment(options.env, environment);
       const client = createAPIClient();
@@ -493,7 +492,7 @@ const rmCommand = new Command("rm")
   .option("--project <name-or-id>", "Use a specific linked project")
   .action(async (targetPath, options) => {
     try {
-      if (!isAuthenticated()) throw notAuthenticated();
+      await requireSession();
       const { projectId, environment } = requireProject(options.project);
       const env = pickEnvironment(options.env, environment);
       const client = createAPIClient();

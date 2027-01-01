@@ -2,7 +2,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { info, table, header, withSpinner, maskValue } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
-import { isAuthenticated, getUnifiedRole } from "../lib/config.js";
+import { getUnifiedRole } from "../lib/config.js";
 import { formatRoleLabel } from "../lib/roles.js";
 import {
   readProjectConfig,
@@ -11,12 +11,8 @@ import {
 } from "../lib/project-config.js";
 import { getEnvPathForEnvironment } from "../lib/env-file.js";
 import { pickEnvironment } from "../lib/validators.js";
-import {
-  notAuthenticated,
-  notInitialized,
-  handleError,
-  invalidInput,
-} from "../lib/errors.js";
+import { notInitialized, handleError, invalidInput } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
 import { pickOrganizationId, pickProjectId } from "../lib/target.js";
 import { printJson } from "../lib/json-output.js";
 import type { VariablesMeta } from "../types/index.js";
@@ -39,9 +35,7 @@ export const listCommand = new Command("list")
   .option("--json", "Output as JSON")
   .action(async (resource, options) => {
     try {
-      if (!isAuthenticated()) {
-        throw notAuthenticated();
-      }
+      await requireSession({ renew: resource !== "linked" });
 
       const api = createAPIClient();
       const projectConfig = readProjectConfig();

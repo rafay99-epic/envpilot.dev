@@ -11,16 +11,15 @@ import {
   withSpinner,
 } from "../lib/ui.js";
 import { createAPIClient, type APIClient } from "../lib/api.js";
-import { isAuthenticated } from "../lib/config.js";
 import { readProjectConfigV2, resolveProject } from "../lib/project-config.js";
 import {
-  notAuthenticated,
   notInitialized,
   invalidInput,
   unknownProject,
   handleError,
   isChangeRequestNotFoundError,
 } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
 import {
   formatRequestRows,
   formatRequestsListHeader,
@@ -78,7 +77,7 @@ interface ListOptions {
 }
 
 async function runList(options: ListOptions): Promise<void> {
-  if (!isAuthenticated()) throw notAuthenticated();
+  await requireSession();
 
   const configV2 = readProjectConfigV2();
   if (!configV2) throw notInitialized();
@@ -221,7 +220,7 @@ const approveSub = new Command("approve")
       }
     ) => {
       try {
-        if (!isAuthenticated()) throw notAuthenticated();
+        await requireSession();
         const api = createAPIClient();
 
         const changeRequest = await findChangeRequest(api, id);
@@ -304,7 +303,7 @@ const rejectSub = new Command("reject")
   .option("--reason <text>", "Optional review note shown to the requester")
   .action(async (id: string, options: { reason?: string }) => {
     try {
-      if (!isAuthenticated()) throw notAuthenticated();
+      await requireSession();
       const api = createAPIClient();
 
       const changeRequest = await findChangeRequest(api, id);
@@ -330,7 +329,7 @@ const cancelSub = new Command("cancel")
   .argument("<id>", "Request id (from `envpilot requests`)")
   .action(async (id: string) => {
     try {
-      if (!isAuthenticated()) throw notAuthenticated();
+      await requireSession();
       const api = createAPIClient();
 
       const changeRequest = await findChangeRequest(api, id);

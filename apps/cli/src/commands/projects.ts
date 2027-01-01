@@ -6,7 +6,6 @@ import { createAPIClient } from "../lib/api.js";
 import { pickEnvironment } from "../lib/validators.js";
 import { orgUnifiedRole, setUpWorktrees } from "./init.js";
 import {
-  isAuthenticated,
   setActiveOrganizationId,
   setActiveProjectId,
   setUnifiedRole,
@@ -17,12 +16,8 @@ import {
   hasProjectConfig,
   writeProjectConfigV2,
 } from "../lib/project-config.js";
-import {
-  CLIError,
-  ErrorCodes,
-  handleError,
-  notAuthenticated,
-} from "../lib/errors.js";
+import { CLIError, ErrorCodes, handleError } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
 import {
   type Environment,
   type Organization,
@@ -123,7 +118,7 @@ async function createProject(
   name: string,
   options: CreateOptions
 ): Promise<void> {
-  if (!isAuthenticated()) throw notAuthenticated();
+  await requireSession();
   const environment = pickEnvironment(options.env, "development");
 
   const api = createAPIClient();

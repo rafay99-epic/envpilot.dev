@@ -2,7 +2,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { ask } from "../lib/prompt.js";
 import { success, error, info } from "../lib/ui.js";
-import { isAuthenticated, setActiveProjectId } from "../lib/config.js";
+import { setActiveProjectId } from "../lib/config.js";
 import {
   readProjectConfigV2,
   writeProjectConfigV2,
@@ -13,12 +13,8 @@ import {
   findLocalConfigDir,
   findMainCheckoutConfigDir,
 } from "../lib/project-config.js";
-import {
-  notAuthenticated,
-  notInitialized,
-  unknownProject,
-  handleError,
-} from "../lib/errors.js";
+import { notInitialized, unknownProject, handleError } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
 
 export const unlinkCommand = new Command("unlink")
   .description("Remove a linked project from this directory")
@@ -26,9 +22,7 @@ export const unlinkCommand = new Command("unlink")
   .option("--force", "Skip confirmation")
   .action(async (projectArg, options) => {
     try {
-      if (!isAuthenticated()) {
-        throw notAuthenticated();
-      }
+      await requireSession({ renew: false });
 
       const config = readProjectConfigV2();
       if (!config) throw notInitialized();

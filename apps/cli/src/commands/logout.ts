@@ -6,6 +6,7 @@ import {
 } from "../lib/api.js";
 import {
   clearAuth,
+  forgetEndedSession,
   isAuthenticated,
   getActiveAccount,
   listAccounts,
@@ -19,6 +20,7 @@ export const logoutCommand = new Command("logout")
   .action(async (options) => {
     try {
       if (!isAuthenticated()) {
+        forgetEndedSession();
         info("You are not logged in.");
         return;
       }

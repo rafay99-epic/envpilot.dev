@@ -11,7 +11,6 @@ import {
   table,
 } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
-import { isAuthenticated } from "../lib/config.js";
 import {
   readProjectConfig,
   readProjectConfigV2,
@@ -32,7 +31,6 @@ import {
 import { pickEnvironment, validateEnvVars } from "../lib/validators.js";
 import {
   invalidInput,
-  notAuthenticated,
   notInitialized,
   unknownProject,
   fileNotFound,
@@ -40,6 +38,8 @@ import {
   isProtectedEnvironmentError,
   formatProtectedEnvironments,
 } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
+import { requireLink } from "./init.js";
 import type { PushBulkResult } from "../lib/api.js";
 import type { Environment, VariablesMeta } from "../types/index.js";
 
@@ -94,9 +94,7 @@ export const pushCommand = new Command("push")
   )
   .action(async (options) => {
     try {
-      if (!isAuthenticated()) {
-        throw notAuthenticated();
-      }
+      await requireSession();
 
       let projectId: string;
       let organizationId: string;
@@ -115,6 +113,7 @@ export const pushCommand = new Command("push")
         organizationId = resolved.organizationId;
         defaultEnvironment = resolved.environment;
       } else {
+        await requireLink();
         const projectConfig = readProjectConfig();
         if (!projectConfig) throw notInitialized();
 

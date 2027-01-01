@@ -33,7 +33,10 @@ npx @envpilot/cli login
 ## Quick Start
 
 ```bash
-# One-command setup: authenticate, select a project, and pull variables
+# Signs you in and asks which project this folder is, the first time only
+envpilot run -- npm run dev
+
+# Or write the variables to a .env file
 envpilot sync
 
 # Or step by step:

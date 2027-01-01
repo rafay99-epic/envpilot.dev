@@ -3,14 +3,10 @@ import chalk from "chalk";
 import { ask } from "../lib/prompt.js";
 import { success, error, info, warning, withSpinner } from "../lib/ui.js";
 import { createAPIClient, APIClient } from "../lib/api.js";
-import { isAuthenticated, getUser } from "../lib/config.js";
+import { getUser } from "../lib/config.js";
 import { readProjectConfigV2, resolveProject } from "../lib/project-config.js";
-import {
-  notAuthenticated,
-  notInitialized,
-  unknownProject,
-  handleError,
-} from "../lib/errors.js";
+import { notInitialized, unknownProject, handleError } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
 import {
   allowedRequestEnvironments,
   buildCreateVariableRequestBody,
@@ -45,9 +41,7 @@ export const requestCommand = new Command("request")
   )
   .action(async (options) => {
     try {
-      if (!isAuthenticated()) {
-        throw notAuthenticated();
-      }
+      await requireSession();
 
       const email = getUser()?.email ?? "unknown account";
       const api = createAPIClient();

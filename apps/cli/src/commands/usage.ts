@@ -9,13 +9,9 @@ import {
   blank,
 } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
-import { isAuthenticated } from "../lib/config.js";
 import { pickOrganizationId } from "../lib/target.js";
-import {
-  notAuthenticated,
-  notInOrganization,
-  handleError,
-} from "../lib/errors.js";
+import { notInOrganization, handleError } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
 import { printJson } from "../lib/json-output.js";
 
 function formatUsage(current: number, limit: number | null): string {
@@ -38,9 +34,7 @@ export const usageCommand = new Command("usage")
   .option("--json", "Output as JSON")
   .action(async (options) => {
     try {
-      if (!isAuthenticated()) {
-        throw notAuthenticated();
-      }
+      await requireSession();
 
       const api = createAPIClient();
       const usage = await withSpinner("Fetching usage...", async () => {

@@ -13,7 +13,6 @@ import {
 } from "../lib/ui.js";
 import { createAPIClient } from "../lib/api.js";
 import {
-  isAuthenticated,
   getActiveOrganizationId,
   setActiveOrganizationId,
   setActiveProjectId,
@@ -33,7 +32,6 @@ import {
   setActiveProjectInConfig,
 } from "../lib/project-config.js";
 import {
-  notAuthenticated,
   notInitialized,
   invalidInput,
   unknownProject,
@@ -41,6 +39,7 @@ import {
   projectNotFound,
   handleError,
 } from "../lib/errors.js";
+import { requireSession } from "../lib/session.js";
 import { pickEnvironment } from "../lib/validators.js";
 import type { Organization } from "../types/index.js";
 
@@ -83,9 +82,8 @@ export const switchCommand = new Command("switch")
         target = undefined;
       }
 
-      if (!isAuthenticated()) {
-        throw notAuthenticated();
-      }
+      // Renewed below only where the server is asked: the rest edits a local file.
+      await requireSession({ renew: false });
 
       const api = createAPIClient();
       const projectConfig = readProjectConfig();
@@ -136,6 +134,7 @@ export const switchCommand = new Command("switch")
       }
 
       if (options.organization && !options.project) {
+        await requireSession();
         const organizations = await withSpinner(
           "Fetching organizations...",
           async () => {
@@ -167,6 +166,7 @@ export const switchCommand = new Command("switch")
         const projectIdentifier = options.project || target;
         let named: Organization | undefined;
         if (options.organization) {
+          await requireSession();
           const organizations = await withSpinner(
             "Fetching organizations...",
             () => api.listOrganizations()
@@ -204,6 +204,7 @@ export const switchCommand = new Command("switch")
           }
         }
 
+        await requireSession();
         let organizationId =
           named?._id ??
           projectConfig?.organizationId ??
@@ -366,6 +367,7 @@ export const switchCommand = new Command("switch")
         }
 
         if (switchType === "organization" || switchType === "project") {
+          await requireSession();
           const organizations = await withSpinner(
             "Fetching organizations...",
             async () => {

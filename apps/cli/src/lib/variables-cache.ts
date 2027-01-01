@@ -245,5 +245,7 @@ export function formatAge(fetchedAt: number): string {
   if (ageSec < 60) return `${ageSec}s ago`;
   const ageMin = Math.floor(ageSec / 60);
   if (ageMin < 60) return `${ageMin}m ago`;
-  return `${Math.floor(ageMin / 60)}h ago`;
+  const ageHours = Math.floor(ageMin / 60);
+  if (ageHours < 48) return `${ageHours}h ago`;
+  return `${Math.floor(ageHours / 24)} days ago`;
 }

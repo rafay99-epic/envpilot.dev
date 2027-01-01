@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Account } from "../src/types/index.js";
@@ -107,6 +107,26 @@ describe("account-bound refresh persistence", () => {
     expect(result).toEqual({ kind: "expired" });
     expect(config.getActiveAccountId()).toBeUndefined();
     expect(config.listAccounts().map(({ id }) => id)).toEqual(["account-b"]);
+  });
+
+  it("keeps no token of an ended session, and its project for the next login", async () => {
+    const config = await isolatedConfig();
+    config.upsertAccount({ ...account("account-a"), activeProjectId: "prj_1" });
+    await config.expireAccountSession({
+      accountId: "account-a",
+      refreshToken: "refresh-account-a",
+    });
+
+    const saved = readFileSync(config.getConfigPath(), "utf8");
+    expect(saved).not.toContain("refresh-account-a");
+    expect(saved).not.toContain("access-account-a");
+
+    config.upsertAccount(account("account-a", "refresh-new"));
+    expect(config.getActiveAccount()).toMatchObject({
+      refreshToken: "refresh-new",
+      activeProjectId: "prj_1",
+    });
+    expect(config.getEndedSession()).toBeUndefined();
   });
 
   it("does not expire an account whose refresh token already changed", async () => {

@@ -1,5 +1,5 @@
 import Conf from "conf";
-import type { Account, CLIConfig, User } from "../types/index.js";
+import type { Account, CLIConfig, EndedSession, User } from "../types/index.js";
 import {
   withConfigLock,
   withConfigLockSync,
@@ -139,12 +139,27 @@ export function setActiveAccount(id: string): boolean {
   return true;
 }
 
+export function getEndedSession(): EndedSession | undefined {
+  return config.get("endedSession");
+}
+
+export function forgetEndedSession(): void {
+  withConfigLockSync(config.path, () => config.delete("endedSession"));
+}
+
+/** Signing in again keeps the organization and project that were active. */
 export function upsertAccount(account: Account): void {
   withConfigLockSync(config.path, () => {
     const accounts = readAccounts();
     const isFirst = Object.keys(accounts).length === 0;
-    accounts[account.id] = account;
+    const ended = getEndedSession();
+    accounts[account.id] = {
+      ...(ended?.id === account.id ? ended : {}),
+      ...accounts[account.id],
+      ...account,
+    };
     writeAccounts(accounts);
+    config.delete("endedSession");
     if (isFirst) config.set("activeAccountId", account.id);
   });
 }
@@ -225,6 +240,7 @@ export async function commitRefreshedTokens(
       ...current,
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
+      renewedAt: Date.now(),
     };
     accounts[attempt.accountId] = updated;
     writeAccounts(accounts);
@@ -252,7 +268,16 @@ export async function expireAccountSession(
     delete accounts[attempt.accountId];
     writeAccounts(accounts);
     const wasActive = config.get("activeAccountId") === attempt.accountId;
-    if (wasActive) config.delete("activeAccountId");
+    if (wasActive) {
+      config.delete("activeAccountId");
+      const {
+        accessToken: _access,
+        refreshToken: _refresh,
+        sessionId: _session,
+        ...ended
+      } = current;
+      config.set("endedSession", ended);
+    }
     return { kind: "expired", wasActive } as const;
   });
 
@@ -374,6 +399,7 @@ export function isAuthenticated(): boolean {
 export function clearAuth(): { newActiveId?: string } {
   const id = getActiveAccountId();
   const result = id ? removeAccount(id) : { newActiveId: undefined };
+  forgetEndedSession();
   try {
     clearRunCache();
   } catch {}

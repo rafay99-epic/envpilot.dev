@@ -14,6 +14,8 @@ Secrets are fetched and injected into the child process environment. No file is 
 
 Everything after `--` is the command to run.
 
+The first time you use it in a project, at a terminal, `run` signs you in if you are signed out, asks which project this folder belongs to, and then starts your command. After that it only asks when your session has ended. One sign-in covers every project on your computer.
+
 ```bash
 envpilot run -- npm test
 envpilot run -- python manage.py runserver
