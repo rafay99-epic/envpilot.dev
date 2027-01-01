@@ -8,6 +8,8 @@ export function createSpinner(text: string): Ora {
   return ora({
     text,
     color: "cyan",
+    // ora divides by the width to clear its lines, and would never finish.
+    ...(process.stderr.columns === 0 ? { isEnabled: false } : {}),
   });
 }
 

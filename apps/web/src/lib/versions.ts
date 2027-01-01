@@ -15,7 +15,7 @@
  */
 export const APP_VERSIONS = {
   web: "1.76.2",
-  cli: "1.27.0",
+  cli: "1.27.1",
   extension: "1.17.3",
   // JetBrains plugin: `latest` must track what is live on the Marketplace,
   // or the plugin's /api/version poll tells every user they are current.

@@ -15,6 +15,16 @@
 
 <!-- entry -->
 ---
+title: The CLI no longer freezes in a terminal without a width
+version: v1.27.1
+date: 2027-01-01
+types: [fix]
+---
+
+Some automated tools run commands in a terminal that reports a width of zero. Any CLI command that showed a spinner froze there and kept a processor core busy. It now finishes as usual.
+
+<!-- entry -->
+---
 title: Start a new project with one command
 version: v1.27.0
 date: 2027-01-01

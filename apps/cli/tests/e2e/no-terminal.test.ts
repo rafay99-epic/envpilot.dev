@@ -85,6 +85,19 @@ describe("without a terminal", () => {
   });
 });
 
+// Needs a Node preload to fake the width, which a binary cannot load.
+it.skipIf(TEST_BINARY).each(["0", "80"])(
+  "finishes in a terminal %s columns wide",
+  async (width) => {
+    await using cli = await sandbox();
+    const args = ["init", "-o", "acme", "-p", "web", "-e", "staging"];
+
+    const result = await cli.run(args, { env: { FAKE_WIDTH: width } });
+
+    expect(result).toMatchObject({ code: 0, hung: false });
+  }
+);
+
 // Needs a Node preload to reach the fake WorkOS, which a binary cannot load.
 describe.skipIf(TEST_BINARY)("several CLIs at once", () => {
   it("refresh the session once between them and stay signed in", async () => {
