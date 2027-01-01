@@ -1,4 +1,4 @@
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
@@ -124,12 +124,11 @@ async function isHolderGone(lockPath: string): Promise<boolean> {
 }
 
 async function createLock(lockPath: string): Promise<void> {
-  const claimPath = `${lockPath}.${process.pid}`;
+  const claimPath = `${lockPath}.${randomUUID()}`;
   await fs.writeFile(claimPath, String(process.pid));
   try {
     await fs.link(claimPath, lockPath);
   } catch (error) {
-    if ((await fs.stat(claimPath)).nlink > 1) return;
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
     await fs.writeFile(lockPath, String(process.pid), { flag: "wx" });
   } finally {
