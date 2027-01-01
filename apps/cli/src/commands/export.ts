@@ -49,7 +49,7 @@ export const exportCommand = new Command("export")
     "--allow-partial",
     "Emit even when secrets are missing or undecryptable"
   )
-  .option("--no-cache", "Skip cache and always fetch fresh secrets")
+  .option("--no-cache", "Always fetch fresh secrets and write no copy to disk")
   .action(async (options: ExportOptions) => {
     try {
       if (!isAuthenticated()) throw notAuthenticated();

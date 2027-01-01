@@ -83,9 +83,9 @@ The TUI only opens when stdout is an interactive terminal, so scripts and CI nev
 | -------------------------------------- | ---------------------------------------------------------------- |
 | `.envpilot` (in your repo)             | Which project(s) this directory is linked to, and the active one |
 | Global config (`envpilot config path`) | Authenticated accounts, tokens, API URL                          |
-| `~/.config/envpilot/run-cache/`        | `envpilot run`'s metadata cache, mode `0600`                     |
+| `run-cache/` next to the global config | Decrypted secrets from `envpilot run`, mode `0600`               |
 
-Secrets are never written to any of those. The only plaintext the CLI puts on disk is what a `pull` or `files pull` was explicitly asked to write.
+The run cache is what lets `envpilot run` skip a download when nothing changed. Pass `--no-cache` to keep it off disk. Besides that, the CLI only writes plaintext when a `pull` or `files pull` asks for it.
 
 ## Version policy
 

@@ -56,8 +56,9 @@ export const runCommand = new Command("run")
       "the child in memory (no .env file is written) and, on Node children, " +
       "re-delivered through a NODE_OPTIONS shim so wrappers that filter the " +
       "environment (Turborepo strict mode and friends) cannot silently drop " +
-      "them. A decrypted copy is cached at ~/.config/envpilot/run-cache " +
-      "(mode 0600); use --no-cache to skip it or `envpilot logout` to purge."
+      "them. A decrypted copy is cached in the run-cache folder next to " +
+      "the config file (mode 0600, see `envpilot config path`); use --no-cache " +
+      "to keep it off disk or `envpilot logout` to purge."
   )
   .argument("[command...]", "Command and arguments to execute")
   .option(
@@ -111,7 +112,7 @@ export const runCommand = new Command("run")
       "(safe from shell injection)."
   )
   .option("-q, --quiet", "Suppress informational messages")
-  .option("--no-cache", "Skip cache and always fetch fresh secrets from server")
+  .option("--no-cache", "Always fetch fresh secrets and write no copy to disk")
   .option(
     "--cache-ttl <seconds>",
     "How long cached secrets are served without even a fingerprint check " +

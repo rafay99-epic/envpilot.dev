@@ -1,6 +1,6 @@
 ---
 title: Running commands with secrets
-description: Inject secrets straight into a child process — no .env on disk, nothing to gitignore, nothing to leak.
+description: Inject secrets straight into a child process — no .env in your project, nothing to gitignore.
 icon: terminal
 ---
 
@@ -10,7 +10,7 @@ icon: terminal
 envpilot run -- bun dev
 ```
 
-Secrets are fetched, injected into the child process environment, and gone when it exits. No file is written, so there is nothing to `.gitignore`, nothing to forget to delete, and nothing for a backup tool to pick up.
+Secrets are fetched and injected into the child process environment. No file is written to your project, so there is nothing to `.gitignore` and no `.env` to forget about. A decrypted copy is [cached next to your config file](#freshness-without-the-round-trip), where a backup of your home folder can include it. Pass `--no-cache` to keep it off disk.
 
 Everything after `--` is the command to run.
 
@@ -31,7 +31,7 @@ envpilot run --project api -- pnpm test
 | `--keep-existing`            | off            | Let your shell's variables win over fetched secrets                  |
 | `--print`                    | off            | Preview what would be injected, run nothing                          |
 | `--shell`                    | off            | Run through the user's shell, enabling pipes, `&&`, `$VAR` expansion |
-| `--no-cache`                 | off            | Always fetch fresh                                                   |
+| `--no-cache`                 | off            | Always fetch fresh, and write no copy to disk                        |
 | `--cache-ttl <seconds>`      | `0`            | Serve cached secrets without even a freshness check for this long    |
 | `-q, --quiet`                | off            | Suppress informational output                                        |
 
@@ -48,7 +48,7 @@ Every run does one cheap metadata fingerprint check (roughly 50–100 ms, no dec
 
 A variable changed in the dashboard is visible on your very next run. `--cache-ttl` skips even the fingerprint check for a window — fastest, and blind to changes for that long.
 
-Cache files live in `~/.config/envpilot/run-cache/` with mode `0600`. A different account, server URL, or token invalidates the cache automatically.
+The cache holds decrypted values, in a `run-cache` folder next to your config file (`envpilot config path`) that only your user can read (mode `0600`). It is used for at most 12 hours, and never for a different account or server URL. `--no-cache` writes no copy at all, and `envpilot logout` deletes the ones there are.
 
 ## Overriding shell variables
 
@@ -81,7 +81,7 @@ envpilot run --print
 
 - Secrets exist in the child's environment. Anything that can read `/proc/<pid>/environ` or a crash dump can read them — `run` removes the _file_ risk, not every risk.
 - Without `--shell`, shell syntax (`&&`, pipes, globs) is not interpreted — that is deliberate, so a command cannot be smuggled through an argument.
-- The cache holds metadata for freshness checks, not plaintext secrets.
+- The cache is a decrypted copy on disk. Pass `--no-cache` on a shared machine or CI runner.
 - `run` reads only variables; [secret files](/cli/files) still have to be materialised with `files pull`.
 
 ## In CI
@@ -90,4 +90,4 @@ envpilot run --print
 envpilot run --env production --quiet --no-cache -- ./scripts/deploy.sh
 ```
 
-`--no-cache` guarantees freshness, `--quiet` keeps the log clean. See [CLI in CI](/cli/ci).
+`--no-cache` guarantees freshness and leaves no copy on the runner, `--quiet` keeps the log clean. See [CLI in CI](/cli/ci).

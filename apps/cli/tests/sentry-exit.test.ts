@@ -9,6 +9,7 @@ it("sends nothing when a command ends well, so a slow Sentry cannot hold it", ()
   initSentry();
 
   expect(getClient()?.getIntegrationByName("ProcessSession")).toBeUndefined();
+  expect(getClient()?.getOptions().sendClientReports).toBe(false);
   expect(
     getClient()?.getIntegrationByName("OnUncaughtException")
   ).toBeDefined();

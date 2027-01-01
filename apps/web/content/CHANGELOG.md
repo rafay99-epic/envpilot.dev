@@ -15,6 +15,18 @@
 
 <!-- entry -->
 ---
+title: The CLI finishes sooner and --no-cache leaves nothing behind
+version: v1.26.1
+date: 2026-12-31
+types: [fix, security]
+---
+
+- `envpilot run --no-cache` and `envpilot export --no-cache` no longer save a decrypted copy of your secrets on disk. They fetched fresh values but still wrote the copy. If you used the flag on a shared machine or a long-lived CI runner, run `envpilot logout` there once to delete old copies.
+- Commands that talk to the server exit as soon as they are done. They used to wait for our error reporting service first, about half a second in our test.
+- The help and docs now say where `envpilot run` keeps its cache, and that it holds decrypted values.
+
+<!-- entry -->
+---
 title: A clearer CLI that no longer needs Node.js
 version: v1.26.0
 date: 2026-12-27

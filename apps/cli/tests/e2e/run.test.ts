@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { sandbox } from "./harness.js";
@@ -28,6 +28,29 @@ it("gives a command its secrets and passes its exit code on", async () => {
   expect({ code, hung }).toEqual({ code: 7, hung: false });
   expect(stdout).toContain("got s3cret");
 });
+
+it.each([
+  ["run", "--no-cache", "--", "sh", "-c", 'echo "got $TOKEN"'],
+  ["export", "--no-cache"],
+])(
+  "writes no copy of the secrets to disk with `%s --no-cache`",
+  async (...args) => {
+    await using cli = await sandbox();
+    cli.link();
+    cli.answers["features/variables/values:pullValues"] = () => pulled;
+    cli.answers["features/variables/queries:listWithAccess"] = () =>
+      pulled.variables.map((variable) => ({ ...variable, hasAccess: true }));
+    const cache = join(cli.dir, "../config/run-cache");
+
+    const { code, stdout } = await cli.run(args);
+    expect(code).toBe(0);
+    expect(stdout).toContain("s3cret");
+    expect(existsSync(cache)).toBe(false);
+
+    await cli.run(args.filter((arg) => arg !== "--no-cache"));
+    expect(existsSync(cache)).toBe(true);
+  }
+);
 
 it("takes nothing from files in the current folder", async () => {
   await using cli = await sandbox();
