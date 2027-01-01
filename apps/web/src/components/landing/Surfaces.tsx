@@ -88,7 +88,7 @@ const SURFACES: Surface[] = [
         text: "    envpilot https://www.envpilot.dev/api/mcp",
         tone: "cmd",
       },
-      { text: "❯ /mcp", tone: "cmd" },
+      { text: "❯ /mcp   # inside Claude Code", tone: "cmd" },
       { text: "✓ envpilot connected, signed in as you", tone: "ok" },
     ],
     note: "no key to paste · follows your role · no .env in the repo",

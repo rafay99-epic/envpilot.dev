@@ -33,7 +33,7 @@ Revoking a key from the dashboard takes effect on the **next request** — there
 ## Why 401 vs 403 vs 404 are deliberately uninformative
 
 - **401** covers every reason a key doesn't work — missing, malformed, invalid, expired, or revoked — as one message. This stops an attacker from using error responses to fingerprint _why_ a specific key failed.
-- **403** means the key is valid but the org's plan or the key's own resource scope doesn't cover this call (e.g. a `variables`-only key hitting `/accounts`, or the org isn't on a plan with `public_api` or `docker_image` enabled).
+- **403** means the key is valid but the org's plan or the key's own resource scope doesn't cover this call (e.g. a `variables`-only key hitting `/accounts`, or the plan lacks the gate for that surface: `public_api` for REST and the GitHub Action, `docker_image` for Docker).
 - **404** means the target doesn't exist **or** exists but is outside the key's scope — both return the same 404. A key is never allowed to confirm the existence of a project it can't see.
 
 ## Fail-loud, never partial
@@ -70,7 +70,7 @@ GitHub-hosted (and most self-hosted) runners are torn down after each job. A pul
 
 ## Tier downgrades
 
-If an organization's plan is downgraded below the tier that grants `public_api` or `docker_image`, existing keys aren't proactively deleted — the same per-request gate check simply starts returning `403` on the next call. There's no background sweep to race and no window where a downgraded org's keys keep working past the next request.
+If an organization's plan is downgraded below the tier that grants a key's gate (`public_api`, or `docker_image` for Docker), existing keys aren't proactively deleted — the same per-request gate check simply starts returning `403` on the next call. There's no background sweep to race and no window where a downgraded org's keys keep working past the next request.
 
 ## Limits
 

@@ -113,7 +113,7 @@ envpilot push
 
 ## Requests
 
-When a developer wants to add a variable they cannot create directly, they file a request with the value, and a reviewer (Owner, Project Manager, or Team Lead) approves it. The full loop is in [Requests & approvals](/platform/requests). An agent on the [MCP server](/mcp/overview) works under your role and does not file these requests.
+When a developer wants to add a variable they cannot create directly, they file a request with the value, and someone with `project.requests.review` (by default an Owner, Project Manager, or Team Lead) approves it. The full loop is in [Requests & approvals](/platform/requests). An agent on the [MCP server](/mcp/overview) works under your role and does not file variable requests; its writes into a [protected environment](/platform/protected-environments) become change requests.
 
 ## Security Hold
 

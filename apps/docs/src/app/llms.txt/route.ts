@@ -38,8 +38,8 @@ The platform has five client surfaces:
 - **CLI** (\`@envpilot/cli\`) — pull, push, run, and manage secret files from the terminal
 - **VS Code Extension** — real-time sync inside VS Code and Cursor
 - **Web Dashboard** — full management UI at envpilot.dev
-- **REST API + GitHub Action** — read-only machine access with org-scoped API keys
-- **MCP Server** — scoped, audited secret access for coding agents
+- **REST API, GitHub Action + Docker image** — read-only machine access with org-scoped API keys
+- **MCP Server** — a coding agent signs in as a person and works under that person's role, with every value read audited
 
 ## Key Links
 

@@ -1,24 +1,25 @@
 ---
 title: "Architecture: the machine surfaces"
-description: How Envpilot's five client surfaces share one auth core, and why machine credentials can read secrets but never write them.
+description: How Envpilot's six client surfaces authenticate, and why machine credentials can read secrets but never write them.
 icon: network
 ---
 
 # Architecture: the machine surfaces
 
-Envpilot exposes your projects and variables through five client surfaces. Two are driven by a human at a keyboard, one by an agent signed in as a person, one by your own programs, and one is a hard-locked CI reader. They differ in how they authenticate and in what they are allowed to do — but the backend decides scope, plan, and audit for all of them. Everything that presents an API key goes through a **single enforcement core**.
+Envpilot exposes your projects and variables through six client surfaces. Two are driven by a human at a keyboard, one by an agent signed in as a person, and three by programs that hold an API key. They differ in how they authenticate and in what they are allowed to do — but the backend decides scope, plan, and audit for all of them. Everything that presents an API key goes through a **single enforcement core**.
 
-## The five surfaces
+## The six surfaces
 
-| Surface           | Who drives it         | Auth                               | What it can do              |
-| ----------------- | --------------------- | ---------------------------------- | --------------------------- |
-| CLI               | A human               | WorkOS device flow (browser login) | Read and write (role-gated) |
-| VS Code extension | A human               | WorkOS device flow (browser login) | Read and write (role-gated) |
-| REST API          | A program             | API key (`envpk_…`)                | Read                        |
-| MCP server        | An agent, as a person | OAuth sign-in (browser login)      | Read and write (role-gated) |
-| GitHub Action     | CI                    | API key (`envpk_…`)                | Read only — never requests  |
+| Surface            | Who drives it         | Auth                               | What it can do              |
+| ------------------ | --------------------- | ---------------------------------- | --------------------------- |
+| CLI                | A human               | WorkOS device flow (browser login) | Read and write (role-gated) |
+| VS Code, JetBrains | A human               | WorkOS device flow (browser login) | Read and write (role-gated) |
+| REST API           | A program             | API key (`envpk_…`)                | Read                        |
+| MCP server         | An agent, as a person | OAuth sign-in (browser login)      | Read and write (role-gated) |
+| GitHub Action      | CI                    | API key (`envpk_…`)                | Read only — never requests  |
+| Docker image       | A container           | API key (`envpk_…`)                | Read only                   |
 
-The CLI and the VS Code extension are **human** surfaces: a person completes a WorkOS device-flow login in a browser, and their organization/project role decides what they can read and write. The MCP server signs an agent in as a person too, so that person's role decides what it can read and write. The REST API is a **machine** surface: a program presents an API key. MCP used to take API keys as well; see [API keys (legacy)](/mcp/api-keys). The GitHub Action is a machine surface too, but a deliberately narrow one — a CI reader locked to a single project's variables.
+The CLI and the editor plugins are **human** surfaces: a person completes a WorkOS device-flow login in a browser, and their organization/project role decides what they can read and write. The MCP server signs an agent in as a person too, so that person's role decides what it can read and write. The REST API is a **machine** surface: a program presents an API key. MCP used to take API keys as well; see [API keys (legacy)](/mcp/api-keys). The GitHub Action is a machine surface too, but a deliberately narrow one — a CI reader locked to a single project's variables.
 
 ## One key, one core
 
@@ -35,10 +36,11 @@ Because every key surface (REST, the GitHub Action and Docker) routes through on
 ```mermaid
 flowchart TD
     A[CLI] --> W[WorkOS sign-in<br/>the person's role]
-    B[VS Code extension] --> W
+    B[VS Code and JetBrains] --> W
     E[MCP server] --> W
     D[REST API] --> C
     F[GitHub Action] --> C
+    I[Docker image] --> C
     C[_authorizeRequest<br/>one enforcement core for API keys] --> G[(Convex<br/>metadata + refs)]
     W --> G
     W --> H

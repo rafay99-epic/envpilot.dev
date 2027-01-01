@@ -54,7 +54,7 @@ Every member holds one organization role, plus optional per-project roles and pe
 
 ## Request
 
-A request is a proposal, not a write: "add `STRIPE_SECRET_KEY` to development, with this value." Developers file them, and nothing is created until a reviewer approves. A coding agent on the [MCP server](/mcp/overview) does not file these: it is signed in as you and works under your role. See [Requests & approvals](/platform/requests).
+A request is a proposal, not a write: "add `STRIPE_SECRET_KEY` to development, with this value." Developers file them, and the variable does not exist until a reviewer approves. A coding agent on the [MCP server](/mcp/overview) does not file variable requests: it is signed in as you and works under your role. Its writes into a [protected environment](/platform/protected-environments) become change requests. See [Requests & approvals](/platform/requests).
 
 ## How the pieces map to surfaces
 
@@ -69,7 +69,7 @@ A request is a proposal, not a write: "add `STRIPE_SECRET_KEY` to development, w
 
 ## Next
 
-- [Architecture](/start/architecture) — one enforcement core behind all six surfaces
+- [Architecture](/start/architecture) — how the six surfaces authenticate
 - [Plans & limits](/limits/plans) — what each tier allows
 
 ## Limits worth knowing early
