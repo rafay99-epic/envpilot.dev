@@ -10,16 +10,54 @@ export interface ManagedFileEntry {
   mode?: "strict-readonly" | "readonly-with-request" | "writable";
   projectIds?: string[];
   lastWriter?: string;
+  removalPending?: boolean;
+}
+
+export interface ReleaseResult {
+  deleted: number;
+  spared: number;
+  failed: string[];
 }
 
 export function getManifestPath(homedir: string = os.homedir()): string {
   return path.join(homedir, ".envpilot", "vscode-managed-files.json");
 }
 
+const LOCAL_START = "# Envpilot - Your own variables (kept on every sync)\n";
+const LOCAL_END = "# Envpilot - End of your own variables\n";
+
+export function wrapLocal(local: string): string {
+  return `${LOCAL_START}${local.replace(/\n*$/, "\n")}${LOCAL_END}`;
+}
+
+export function splitLocal(content: string | Buffer): {
+  managed: Buffer;
+  local: string | null;
+} {
+  const bytes = Buffer.from(content as string);
+  const start = bytes.indexOf(LOCAL_START);
+  const end = bytes.lastIndexOf(LOCAL_END);
+  if (start === -1 || end < start) return { managed: bytes, local: null };
+  return {
+    managed: Buffer.concat([
+      bytes.subarray(0, start),
+      bytes.subarray(end + Buffer.byteLength(LOCAL_END)),
+    ]),
+    local: bytes
+      .subarray(start + Buffer.byteLength(LOCAL_START), end)
+      .toString("utf-8"),
+  };
+}
+
+export function hasBrokenLocalMarkers(content: string): boolean {
+  return (
+    content.includes(LOCAL_START.trimEnd()) &&
+    splitLocal(content).local === null
+  );
+}
+
 export function hashContent(content: string | Buffer): string {
-  return typeof content === "string"
-    ? createHash("sha256").update(content, "utf-8").digest("hex")
-    : createHash("sha256").update(content).digest("hex");
+  return createHash("sha256").update(splitLocal(content).managed).digest("hex");
 }
 
 export async function readManifest(
@@ -198,81 +236,110 @@ export async function forgetManagedFile(
   } catch {}
 }
 
-export async function releaseManagedFile(
-  filePath: string,
-  projectId: string,
-  manifestPath: string = getManifestPath()
-): Promise<boolean> {
+async function removeIfUnchanged(
+  entry: ManagedFileEntry
+): Promise<"deleted" | "spared" | "failed" | "missing"> {
+  let content: Buffer;
   try {
-    return await withManifestLock(manifestPath, async () => {
-      const entries = await readManifest(manifestPath);
-      const entry = entries.find((e) => pathsEqual(e.path, filePath));
-      if (!entry) return true;
+    content = await fs.readFile(entry.path);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? "missing"
+      : "failed";
+  }
+  if (hashContent(content) !== entry.sha256) return "spared";
 
-      const owners = entry.projectIds ?? [];
-      const remaining = owners.filter((id) => id !== projectId);
-      if (owners.length > 0 && remaining.length > 0) {
-        const holdsOurBytes = entry.lastWriter === projectId;
-        entry.projectIds = remaining;
-        if (holdsOurBytes) delete entry.lastWriter;
-        await writeManifest(manifestPath, entries);
-        return holdsOurBytes;
-      }
-
-      await writeManifest(
-        manifestPath,
-        entries.filter((e) => !pathsEqual(e.path, filePath))
-      );
-      return true;
-    });
+  const { local } = splitLocal(content);
+  const tmpPath = `${entry.path}.tmp-envpilot.${process.pid}.restore`;
+  try {
+    await fs.chmod(entry.path, 0o600);
+    if (local?.trim()) {
+      await fs.writeFile(tmpPath, local, { mode: 0o600 });
+      await fs.rename(tmpPath, entry.path);
+    } else {
+      await fs.unlink(entry.path);
+    }
+    return "deleted";
   } catch {
-    return false;
+    await fs.unlink(tmpPath).catch(() => {});
+    return "failed";
   }
 }
 
+export async function releaseProjectFiles(
+  projectId: string,
+  isReleased: (entry: ManagedFileEntry) => boolean,
+  onRelease: (filePath: string) => void = () => {},
+  manifestPath: string = getManifestPath()
+): Promise<ReleaseResult> {
+  return withManifestLock(manifestPath, async () => {
+    const result: ReleaseResult = { deleted: 0, spared: 0, failed: [] };
+    const kept: ManagedFileEntry[] = [];
+    for (const entry of await readManifest(manifestPath)) {
+      if (!isReleased(entry)) {
+        kept.push(entry);
+        continue;
+      }
+      const others = (entry.projectIds ?? []).filter((id) => id !== projectId);
+      if (others.length > 0 && entry.lastWriter !== projectId) {
+        kept.push({ ...entry, projectIds: others });
+        continue;
+      }
+
+      onRelease(entry.path);
+      const outcome = await removeIfUnchanged(entry);
+      if (outcome === "deleted") result.deleted++;
+      if (outcome === "spared") result.spared++;
+      if (outcome === "failed") {
+        result.failed.push(entry.path);
+        kept.push({ ...entry, removalPending: true });
+      } else if (others.length > 0) {
+        kept.push({ ...entry, projectIds: others, lastWriter: undefined });
+      }
+    }
+    await writeManifest(manifestPath, kept);
+    return result;
+  });
+}
+
+export function retryPendingRemovals(
+  manifestPath: string = getManifestPath()
+): Promise<{ deleted: number; spared: number; failed: number }> {
+  return purgeManagedFilesFiltered(
+    (_, entry) => entry.removalPending === true,
+    manifestPath
+  );
+}
+
 export async function purgeManagedFilesFiltered(
-  shouldPurge: (filePath: string) => boolean,
+  shouldPurge: (filePath: string, entry: ManagedFileEntry) => boolean,
   manifestPath: string = getManifestPath()
 ): Promise<{ deleted: number; spared: number; failed: number }> {
   try {
     return await withManifestLock(manifestPath, async () => {
-      let deleted = 0;
-      let spared = 0;
-      let failed = 0;
+      const result = { deleted: 0, spared: 0, failed: 0 };
       const entries = await readManifest(manifestPath);
       const kept: ManagedFileEntry[] = [];
       for (const entry of entries) {
-        if (!shouldPurge(entry.path)) {
+        if (!shouldPurge(entry.path, entry)) {
           kept.push(entry);
           continue;
         }
-        let content: Buffer;
-        try {
-          content = await fs.readFile(entry.path);
-        } catch {
+        const outcome = await removeIfUnchanged(entry);
+        if (outcome === "deleted" || outcome === "missing") {
+          if (outcome === "deleted") result.deleted++;
           continue;
         }
-        if (hashContent(content) !== entry.sha256) {
-          spared++;
-          kept.push(entry);
-          continue;
-        }
-        try {
-          await fs.chmod(entry.path, 0o600);
-          await fs.unlink(entry.path);
-          deleted++;
-        } catch {
-          failed++;
-          kept.push(entry);
-        }
+        result[outcome]++;
+        kept.push(entry);
       }
-      try {
-        await writeManifest(manifestPath, kept);
-      } catch {}
-      return { deleted, spared, failed };
+      if (kept.length !== entries.length) {
+        await writeManifest(manifestPath, kept).catch(() => {});
+      }
+      return result;
     });
   } catch {
-    return { deleted: 0, spared: 0, failed: 0 };
+    return { deleted: 0, spared: 0, failed: 1 };
   }
 }
 
@@ -283,16 +350,9 @@ export async function purgeManagedFiles(
   let spared = 0;
   const entries = await readManifest(manifestPath);
   for (const entry of entries) {
-    try {
-      const content = await fs.readFile(entry.path);
-      if (hashContent(content) !== entry.sha256) {
-        spared++;
-        continue;
-      }
-      await fs.chmod(entry.path, 0o600);
-      await fs.unlink(entry.path);
-      deleted++;
-    } catch {}
+    const outcome = await removeIfUnchanged(entry);
+    if (outcome === "deleted") deleted++;
+    if (outcome === "spared") spared++;
   }
   try {
     await fs.unlink(manifestPath);

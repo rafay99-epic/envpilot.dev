@@ -39,20 +39,13 @@ import type {
   LinkedProjectV2,
 } from "../types";
 
-let home: string;
 let dir: string;
-let previousHome: string | undefined;
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "envpilot-sync-home-"));
   dir = mkdtempSync(join(tmpdir(), "envpilot-sync-dir-"));
-  previousHome = process.env.HOME;
-  process.env.HOME = home;
 });
 
 afterEach(() => {
-  process.env.HOME = previousHome;
-  rmSync(home, { recursive: true, force: true });
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -124,7 +117,7 @@ function setup(options: {
       linked = null;
     }),
     updateDirectorySyncTime: async () => {},
-    setProjectUnsyncFlag: async () => {},
+    setProjectAccessFlags: async () => {},
   };
   const sync = new SyncService(api, storage as unknown as StorageService);
   return { sync, storage, project, directory, envPath: join(dir, ".env") };
@@ -187,7 +180,11 @@ describe("SyncService", () => {
     const edited = join(dir, "f2.pem");
     await fs.chmod(edited, 0o600);
     await fs.writeFile(edited, "mine");
-    expect(await sync.cleanupAllDirectories(project)).toBe(1);
+    expect(await sync.cleanupAllDirectories(project)).toEqual({
+      deleted: 2,
+      spared: 1,
+      failed: [],
+    });
     expect(await fs.readFile(edited, "utf-8")).toBe("mine");
     await expect(fs.access(join(dir, "f1.pem"))).rejects.toThrow();
   });
@@ -202,10 +199,11 @@ describe("SyncService", () => {
     const locked = join(dir, "f1.pem");
     await fs.chmod(locked, 0o000);
     try {
-      expect(await sync.cleanupAllDirectories(project)).toBe(1);
+      const real = await fs.realpath(locked);
+      const { failed } = await sync.cleanupAllDirectories(project);
+      expect(failed).toEqual([real]);
       await fs.access(locked);
       const entries = await readManifest(getManifestPath());
-      const real = await fs.realpath(locked);
       expect(entries.map((e) => e.path)).toContain(real);
     } finally {
       await fs.chmod(locked, 0o600);
@@ -247,6 +245,52 @@ describe("SyncService", () => {
     await recordManagedFile(join(dir, "other"), "x");
     await sync.cleanupAllDirectories(project);
     expect(await fs.readFile(envPath, "utf-8")).toBe("MINE=1\n");
+  });
+
+  it("merge keeps the user's own variables on every sync and on cleanup", async () => {
+    const { sync, project, directory, envPath } = setup({});
+    await fs.writeFile(envPath, "export MINE=1\n");
+    const merged = { ...directory, keepLocal: true };
+    const linked = { ...project, directories: [merged] };
+
+    await sync.syncDirectory(linked, merged);
+    await sync.syncDirectory(linked, merged);
+    const synced = await fs.readFile(envPath, "utf-8");
+    expect(synced.match(/export MINE=1/g)).toHaveLength(1);
+    expect(synced.indexOf("MINE=1")).toBeLessThan(synced.indexOf("API_KEY="));
+
+    await sync.cleanupAllDirectories(linked);
+    expect(await fs.readFile(envPath, "utf-8")).toBe("export MINE=1\n");
+  });
+
+  it("refuses to sync over a merged file whose section markers are damaged", async () => {
+    const { sync, project, directory, envPath } = setup({});
+    await fs.writeFile(envPath, "MINE=1\n");
+    const merged = { ...directory, keepLocal: true };
+    await sync.syncDirectory(project, merged);
+    const damaged = (await fs.readFile(envPath, "utf-8")).replace(
+      "# Envpilot - End of your own variables\n",
+      ""
+    );
+    await fs.writeFile(envPath, damaged);
+
+    expect((await sync.syncDirectory(project, merged)).success).toBe(false);
+    expect(await fs.readFile(envPath, "utf-8")).toBe(damaged);
+  });
+
+  it("unlinking a project leaves a nested project's files alone", async () => {
+    const { sync, project, directory, envPath } = setup({});
+    const nested = join(dir, "apps/web");
+    await fs.mkdir(nested, { recursive: true });
+    const other = join(nested, ".env");
+    await sync.syncDirectory(project, directory);
+    await fs.writeFile(other, "OTHER=1\n");
+    await recordManagedFile(other, "OTHER=1\n", undefined, undefined, "p2");
+
+    await sync.cleanupAllDirectories(project);
+
+    await expect(fs.access(envPath)).rejects.toThrow();
+    expect(await fs.readFile(other, "utf-8")).toBe("OTHER=1\n");
   });
 
   it("skip leaves the directory unlinked and the file untouched", async () => {

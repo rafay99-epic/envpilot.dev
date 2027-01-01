@@ -83,7 +83,7 @@ describe("StorageService metadata writes", () => {
       ),
       storage.addDirectoryToProject("p1", directory("/work/c")),
       storage.updateDirectorySyncTime("p1", "/work/a"),
-      storage.setProjectUnsyncFlag("p1", false),
+      storage.setProjectAccessFlags("p1", { autoUnsyncOnClose: false }),
     ]);
 
     const [p1, p2] = storage.getLinkedProjectsMetadataV2();
@@ -97,14 +97,59 @@ describe("StorageService metadata writes", () => {
   });
 });
 
-describe("StorageService account cache", () => {
-  const session = (id: string) => ({
-    user: { id, email: `${id}@x.dev`, name: null, avatarUrl: null },
-    accessToken: "a",
-    refreshToken: `rt-${id}`,
-    expiresAt: 0,
+const session = (id: string) => ({
+  user: { id, email: `${id}@x.dev`, name: null, avatarUrl: null },
+  accessToken: "a",
+  refreshToken: `rt-${id}`,
+  expiresAt: 0,
+});
+
+describe("StorageService links per account", () => {
+  const link = (storage: StorageService, projectId: string) =>
+    storage.addLinkedProjectV2(
+      projectId,
+      projectId,
+      "o1",
+      "Org",
+      "token",
+      0,
+      directory(`/work/${projectId}`),
+      "development"
+    );
+  const visible = async (storage: StorageService) =>
+    (await storage.getLinkedProjectsV2()).map((p) => p.projectId);
+
+  it("shows each account its own links and keeps the others", async () => {
+    const storage = new StorageService(fakeContext());
+    await storage.setAuthSession(session("u1"));
+    await link(storage, "p1");
+    await link(storage, "shared");
+    await storage.setAuthSession(session("u2"));
+    await link(storage, "shared");
+    expect(await visible(storage)).toEqual(["shared"]);
+
+    await storage.removeLinkedProjectV2("shared");
+    expect(await visible(storage)).toEqual([]);
+
+    await storage.setActiveAccount("u1");
+    expect(await visible(storage)).toEqual(["p1", "shared"]);
   });
 
+  it("lets the account that holds an older link claim it", async () => {
+    const storage = new StorageService(fakeContext());
+    await link(storage, "old");
+    await storage.setAuthSession(session("u1"));
+    await storage.setAuthSession(session("u2"));
+    expect(await visible(storage)).toEqual(["old"]);
+
+    await storage.claimProject("old", "u1");
+    expect(await visible(storage)).toEqual([]);
+    await storage.setActiveAccount("u1");
+    expect(await visible(storage)).toEqual(["old"]);
+  });
+});
+
+describe("StorageService account cache", () => {
   it("drops the cache when another window rewrites the accounts secret", async () => {
     const context = fakeContext();
     const storage = new StorageService(context);

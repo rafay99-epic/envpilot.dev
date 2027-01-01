@@ -37,7 +37,7 @@ import {
   setSentryUser,
   clearSentryUser,
 } from "./utils/sentry";
-import { getDeviceInfo } from "./utils/device";
+import { getDeviceId, getDeviceInfo } from "./utils/device";
 import {
   getServerUrl,
   getConvexUrl,
@@ -53,6 +53,7 @@ import {
   readManifest,
   renameManagedFile,
   getManifestPath,
+  retryPendingRemovals,
 } from "./utils/managedFiles";
 import {
   writeSessionMarker,
@@ -68,6 +69,7 @@ import {
   isRequestEligible,
 } from "./utils/requestTarget";
 import type { AuthSession, Project } from "./types";
+import type { ReleaseResult } from "./utils/managedFiles";
 import * as output from "./utils/outputChannel";
 
 function wrapCommand<A extends unknown[]>(
@@ -120,16 +122,18 @@ let isIdlePaused = false;
 let activeSessionId: string | null = null;
 let sessionChanges: Promise<void> = Promise.resolve();
 
-function canRevealSecrets(): boolean {
+async function canRevealSecrets(): Promise<boolean> {
   return syncService.canRevealSecrets(
-    storageService.getLinkedProjectsMetadataV2().map((p) => p.projectId)
+    storageService.getLinkedProjectsMetadataV2(),
+    await storageService.getActiveAccountId()
   );
 }
 
 async function updateContextFlags(): Promise<void> {
-  const [authenticated, linkedProjects] = await Promise.all([
+  const [authenticated, linkedProjects, canReveal] = await Promise.all([
     authService.isAuthenticated(),
     syncService.getAllLinkedProjectsV2(),
+    canRevealSecrets(),
   ]);
   const canSubmitRequests = linkedProjects.some(
     (p) =>
@@ -156,7 +160,7 @@ async function updateContextFlags(): Promise<void> {
     vscode.commands.executeCommand(
       "setContext",
       "envpilot.canRevealSecrets",
-      canRevealSecrets()
+      canReveal
     ),
   ]);
 }
@@ -310,7 +314,8 @@ export async function activate(context: vscode.ExtensionContext) {
   realTimeSyncService = new RealTimeSyncService(
     syncService,
     storageService,
-    tokenManager.getFreshToken
+    tokenManager,
+    () => getDeviceId(context)
   );
   projectsTreeProvider = new ProjectsTreeProvider(apiService, storageService);
   variablesTreeProvider = new VariablesTreeProvider(apiService, storageService);
@@ -412,7 +417,7 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand(
       "envpilot.toggleCloaking",
       wrapCommand(async () => {
-        if (cloakService.isEnabled() && !canRevealSecrets()) {
+        if (cloakService.isEnabled() && !(await canRevealSecrets())) {
           vscode.window.showWarningMessage(
             "Envpilot: your role does not allow unmasking secret values."
           );
@@ -424,7 +429,7 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand(
       "envpilot.revealValues",
       wrapCommand(async () => {
-        if (!canRevealSecrets()) {
+        if (!(await canRevealSecrets())) {
           vscode.window.showWarningMessage(
             "Envpilot: your role does not allow revealing secret values. Ask an organization owner if you need this."
           );
@@ -550,6 +555,8 @@ export async function activate(context: vscode.ExtensionContext) {
       await runUnsyncPurge("crash-sweep", deadFolders);
     }
 
+    await retryPendingRemovals();
+
     convexReady = initializeConvexService();
 
     const session = await authService.getSession();
@@ -636,9 +643,25 @@ async function releaseAllProtection(): Promise<void> {
   cloakService.refresh();
 }
 
+function reportRemovedFiles({ deleted, failed }: ReleaseResult): void {
+  if (failed.length > 0) {
+    vscode.window.showErrorMessage(
+      `Envpilot: ${failed.length} synced file(s) could not be deleted and still hold secrets: ${failed.join(", ")}.`
+    );
+  } else if (deleted > 0) {
+    vscode.window.showInformationMessage(
+      `Envpilot: removed ${deleted} synced file(s). They come back when you sign in again.`
+    );
+  }
+}
+
 async function handleSignOut(): Promise<void> {
+  const accountId = await authService.getActiveAccountId();
   await authService.signOut();
   const remaining = await authService.getCurrentUser();
+  reportRemovedFiles(
+    await syncService.removeAccountFiles(remaining ? accountId : undefined)
+  );
   if (remaining) {
     vscode.window.showInformationMessage(
       `Envpilot: Now signed in as ${remaining.email}.`
@@ -736,6 +759,7 @@ async function handleSignOutAll(): Promise<void> {
   }
 
   await authService.signOutAll();
+  reportRemovedFiles(await syncService.removeAccountFiles());
   await releaseAllProtection();
   vscode.window.showInformationMessage("Signed out of all Envpilot accounts.");
 }
@@ -1170,14 +1194,24 @@ async function handleUnlinkProject(item?: ProjectTreeItem): Promise<void> {
       return;
     }
 
-    const deviceInfo = await getDeviceInfo(storageService.getContext());
-    await apiService.unlinkExtension(
-      targetProject.projectId,
-      deviceInfo.deviceId
-    );
-    await syncService.cleanupAllDirectories(targetProject);
+    const { failed } = await syncService.cleanupAllDirectories(targetProject);
+    const deviceId = await getDeviceId(storageService.getContext());
+    await apiService
+      .unlinkExtension(targetProject.projectId, deviceId)
+      .catch((err: unknown) => {
+        captureError(err, { phase: "unlink-extension" });
+        output.warn("The server did not confirm the unlink", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
 
-    vscode.window.showInformationMessage("Project unlinked");
+    if (failed.length > 0) {
+      vscode.window.showErrorMessage(
+        `Project unlinked, but ${failed.length} synced file(s) could not be deleted and still hold secrets: ${failed.join(", ")}.`
+      );
+    } else {
+      vscode.window.showInformationMessage("Project unlinked");
+    }
     await onLinksChanged();
     return;
   }

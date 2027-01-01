@@ -4,7 +4,7 @@ import * as path from "path";
 import type { ApiService } from "../services/api";
 import type { AuthService } from "../services/auth";
 import type { StorageService } from "../utils/storage";
-import type { LinkedProjectV2 } from "../types";
+import type { LinkedProjectInfo } from "../types";
 import { isPathInside } from "../utils/paths";
 
 export interface IntelliSenseDeps {
@@ -13,14 +13,12 @@ export interface IntelliSenseDeps {
   storage: StorageService;
 }
 
-export type LinkedProjectInfo = Omit<LinkedProjectV2, "accessToken">;
-
-export function resolveProjectForDocument(
+export async function resolveProjectForDocument(
   storage: StorageService,
   documentPath: string
-): { project: LinkedProjectInfo; environments: string[] } | null {
+): Promise<{ project: LinkedProjectInfo; environments: string[] } | null> {
   const docDir = path.dirname(documentPath);
-  for (const project of storage.getLinkedProjectsMetadataV2()) {
+  for (const project of await storage.getActiveProjectsMetadata()) {
     const dir = project.directories.find((d) =>
       isPathInside(docDir, d.directoryPath)
     );
@@ -80,7 +78,10 @@ async function autocomplete(
   if (!(await deps.auth.isAuthenticated())) {
     return null;
   }
-  const resolved = resolveProjectForDocument(deps.storage, document.uri.fsPath);
+  const resolved = await resolveProjectForDocument(
+    deps.storage,
+    document.uri.fsPath
+  );
   if (!resolved) {
     return null;
   }

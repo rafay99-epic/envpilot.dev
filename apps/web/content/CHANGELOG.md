@@ -15,6 +15,23 @@
 
 <!-- entry -->
 ---
+title: The VS Code extension stops removing files it should keep
+version: v1.17.4
+date: 2027-01-02
+types: [fix, security]
+---
+
+Switching accounts in the VS Code extension used to unlink the other account's projects and delete their files. Unlinking a project on one machine did the same on your other machines. Both now affect only the account or machine you chose.
+
+- **Links no longer end after 30 days of normal use.** They renew while you use VS Code, and end after 30 days without it.
+- **Merge keeps your own variables.** They stay on every sync, and when VS Code closes or you unlink the project.
+- **A secret file you already had is left alone.** The extension said it would not overwrite it, then deleted it when VS Code closed.
+- **Unlinking a parent folder leaves a nested project's files in place.**
+- **Signing out removes that account's synced files.** They come back when you sign in again.
+- **A revoked file that cannot be deleted is named.** The extension used to report it as removed. It now keeps trying.
+
+<!-- entry -->
+---
 title: Clearer docs on agent requests and where Docker fits
 version: v1.76.5
 date: 2027-01-02

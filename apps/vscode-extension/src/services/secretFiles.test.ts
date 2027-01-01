@@ -111,8 +111,7 @@ describe("guard registration", () => {
     ).toEqual(["android/app/upload.jks"]);
   });
 
-  it("registers a locally-modified file it refused to overwrite", async () => {
-    const file = row({ sha256: "does-not-match" });
+  it("never registers a file it refused to overwrite", async () => {
     writeFileSync(join(root, "local.key"), "tampered");
     const modified = row({ path: "local.key", sha256: "does-not-match" });
 
@@ -126,8 +125,7 @@ describe("guard registration", () => {
     );
 
     expect(result.conflicts).toEqual(["local.key"]);
-    expect(registered.map((r) => r.path)).toEqual(["local.key"]);
-    void file;
+    expect(registered).toEqual([]);
   });
 
   it("passes the file's own permission bits, never 0444", async () => {

@@ -143,6 +143,7 @@ export interface LinkedDirectory {
   targetFile: string;
   environments: string[];
   displayName?: string;
+  keepLocal?: boolean;
   lastSyncedAt: number | null;
   createdAt: number;
 }
@@ -158,8 +159,12 @@ export interface LinkedProjectV2 {
   defaultEnvironment: string;
   createdAt: number;
   updatedAt: number;
+  accountId?: string;
   autoUnsyncOnClose?: boolean;
+  canReveal?: boolean;
 }
+
+export type LinkedProjectInfo = Omit<LinkedProjectV2, "accessToken">;
 
 export type ConflictStrategy = "overwrite" | "backup" | "merge" | "skip";
 

@@ -2,6 +2,7 @@ import type * as vscode from "vscode";
 import type {
   AuthSession,
   LinkedProject,
+  LinkedProjectInfo,
   LinkedProjectV2,
   LinkedDirectory,
 } from "../types";
@@ -27,17 +28,19 @@ interface LinkedProjectMetadata {
   workspacePath: string;
 }
 
-interface LinkedProjectMetadataV2 {
-  projectId: string;
-  projectName: string;
-  organizationId: string;
-  organizationName: string;
-  expiresAt: number;
-  directories: LinkedDirectory[];
-  defaultEnvironment: string;
-  createdAt: number;
-  updatedAt: number;
-  autoUnsyncOnClose?: boolean;
+function isLink(
+  project: LinkedProjectInfo,
+  projectId: string,
+  accountId: string | undefined
+): boolean {
+  return project.projectId === projectId && isOwnedBy(project, accountId);
+}
+
+export function isOwnedBy(
+  project: LinkedProjectInfo,
+  accountId: string | undefined
+): boolean {
+  return project.accountId === undefined || project.accountId === accountId;
 }
 
 interface AuthAccountsBlob {
@@ -93,7 +96,7 @@ export class StorageService {
 
   private async migrateV1ToV2(): Promise<void> {
     const oldProjects = this.getLinkedProjectsMetadata();
-    const newProjects: LinkedProjectMetadataV2[] = [];
+    const newProjects: LinkedProjectInfo[] = [];
 
     for (const old of oldProjects) {
       const directory: LinkedDirectory = {
@@ -469,57 +472,78 @@ export class StorageService {
     await this.context.secrets.delete(key);
   }
 
-  getLinkedProjectsMetadataV2(): LinkedProjectMetadataV2[] {
+  getLinkedProjectsMetadataV2(): LinkedProjectInfo[] {
     return (
-      this.context.globalState.get<LinkedProjectMetadataV2[]>(
+      this.context.globalState.get<LinkedProjectInfo[]>(
         LINKED_PROJECTS_V2_KEY
       ) || []
     );
   }
 
   async setLinkedProjectsMetadataV2(
-    projects: LinkedProjectMetadataV2[]
+    projects: LinkedProjectInfo[]
   ): Promise<void> {
     await this.context.globalState.update(LINKED_PROJECTS_V2_KEY, projects);
   }
 
-  private updateProject(
+  private async updateProject(
     projectId: string,
-    update: (project: LinkedProjectMetadataV2) => LinkedProjectMetadataV2 | null
+    update: (project: LinkedProjectInfo) => LinkedProjectInfo | null,
+    accountId?: string
   ): Promise<boolean> {
     return this.enqueueWrite(async () => {
       await this.migrateIfNeeded();
+      const owner = accountId ?? (await this.getActiveAccountId());
       const metadata = this.getLinkedProjectsMetadataV2();
-      const index = metadata.findIndex((p) => p.projectId === projectId);
+      const index = metadata.findIndex((p) => isLink(p, projectId, owner));
       if (index === -1) return false;
       const next = update(metadata[index]);
       if (next === metadata[index]) return true;
       if (next) {
         metadata[index] = { ...next, updatedAt: Date.now() };
       } else {
-        await this.deleteAccessTokenForProject(projectId);
         metadata.splice(index, 1);
+        if (!metadata.some((p) => p.projectId === projectId)) {
+          await this.deleteAccessTokenForProject(projectId);
+        }
       }
       await this.setLinkedProjectsMetadataV2(metadata);
       return true;
     });
   }
 
-  async setProjectUnsyncFlag(projectId: string, value: boolean): Promise<void> {
+  async setProjectAccessFlags(
+    projectId: string,
+    flags: Pick<LinkedProjectInfo, "autoUnsyncOnClose" | "canReveal">
+  ): Promise<void> {
     await this.updateProject(projectId, (project) =>
-      project.autoUnsyncOnClose === value
+      project.autoUnsyncOnClose === flags.autoUnsyncOnClose &&
+      project.canReveal === flags.canReveal
         ? project
-        : { ...project, autoUnsyncOnClose: value }
+        : { ...project, ...flags }
+    );
+  }
+
+  async claimProject(projectId: string, accountId: string): Promise<void> {
+    await this.updateProject(
+      projectId,
+      (project) => ({ ...project, accountId }),
+      accountId
+    );
+  }
+
+  async getActiveProjectsMetadata(): Promise<LinkedProjectInfo[]> {
+    await this.migrateIfNeeded();
+    const accountId = await this.getActiveAccountId();
+    if (!accountId) return [];
+    return this.getLinkedProjectsMetadataV2().filter((p) =>
+      isOwnedBy(p, accountId)
     );
   }
 
   async getLinkedProjectsV2(): Promise<LinkedProjectV2[]> {
-    await this.migrateIfNeeded();
-
-    const metadata = this.getLinkedProjectsMetadataV2();
-
     const projects = await Promise.all(
-      metadata.map(async (m) => {
+      (await this.getActiveProjectsMetadata()).map(async (m) => {
         const accessToken = await this.getAccessTokenForProject(m.projectId);
         return { ...m, accessToken: accessToken || "" };
       })
@@ -529,21 +553,8 @@ export class StorageService {
   }
 
   async getLinkedProjectV2(projectId: string): Promise<LinkedProjectV2 | null> {
-    await this.migrateIfNeeded();
-
-    const metadata = this.getLinkedProjectsMetadataV2();
-    const project = metadata.find((p) => p.projectId === projectId);
-
-    if (!project) {
-      return null;
-    }
-
-    const accessToken = await this.getAccessTokenForProject(projectId);
-    if (!accessToken) {
-      return null;
-    }
-
-    return { ...project, accessToken };
+    const projects = await this.getLinkedProjectsV2();
+    return projects.find((p) => p.projectId === projectId) ?? null;
   }
 
   async addLinkedProjectV2(
@@ -559,10 +570,11 @@ export class StorageService {
     return this.enqueueWrite(async () => {
       await this.migrateIfNeeded();
 
+      const accountId = await this.getActiveAccountId();
       const metadata = this.getLinkedProjectsMetadataV2();
 
-      const existingIndex = metadata.findIndex(
-        (p) => p.projectId === projectId
+      const existingIndex = metadata.findIndex((p) =>
+        isLink(p, projectId, accountId)
       );
 
       if (existingIndex !== -1) {
@@ -599,6 +611,7 @@ export class StorageService {
           defaultEnvironment,
           createdAt: Date.now(),
           updatedAt: Date.now(),
+          accountId,
         });
       }
 
@@ -655,7 +668,10 @@ export class StorageService {
     }));
   }
 
-  async removeLinkedProjectV2(projectId: string): Promise<void> {
-    await this.updateProject(projectId, () => null);
+  async removeLinkedProjectV2(
+    projectId: string,
+    accountId?: string
+  ): Promise<void> {
+    await this.updateProject(projectId, () => null, accountId);
   }
 }

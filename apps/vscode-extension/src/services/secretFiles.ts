@@ -90,7 +90,6 @@ export async function materialiseSecretFiles(
       )
     ) {
       result.conflicts.push(file.path);
-      alreadyPresent.push(file);
     } else {
       pending.push(file);
     }

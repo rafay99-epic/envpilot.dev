@@ -28,7 +28,10 @@ async function hover(
   if (!(await deps.auth.isAuthenticated())) {
     return null;
   }
-  const resolved = resolveProjectForDocument(deps.storage, document.uri.fsPath);
+  const resolved = await resolveProjectForDocument(
+    deps.storage,
+    document.uri.fsPath
+  );
   if (!resolved) {
     return null;
   }
@@ -107,9 +110,9 @@ export async function revealHoverValue(
     return;
   }
   if (
-    !storage
-      .getLinkedProjectsMetadataV2()
-      .some((project) => project.projectId === projectId)
+    !(await storage.getActiveProjectsMetadata()).some(
+      (project) => project.projectId === projectId
+    )
   ) {
     vscode.window.showWarningMessage(
       "Envpilot: this project is no longer linked."
