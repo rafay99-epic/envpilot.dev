@@ -45,10 +45,10 @@ const EVENTS: {
   },
   {
     time: "12:58:40",
-    actor: "claude-agent",
-    event: "project.docs.create",
+    actor: "omar@acme.dev",
+    event: "doc.created",
     resource: "runbook/deploys (draft)",
-    origin: "MCP · scoped key",
+    origin: "MCP · signed in",
   },
   {
     time: "11:19:58",

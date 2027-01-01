@@ -40,7 +40,7 @@ envpilot requests cancel  k5738xq2…
 
 `approve`, `reject`, and `cancel` also accept a change-request id (from `envpilot requests --changes`) — they look it up in the linked project automatically and route it to the right queue. Pass `--project` if the id belongs to a different linked project.
 
-Approving a **machine-filed** request — one with no value, because an agent may never propose secret material — prompts you, masked, for the value:
+A request carries the value the developer typed. An older **machine-filed** request has none: an agent filed it with an API key, before the MCP server moved to sign-in. Approving one prompts you, masked, for the value:
 
 ```bash
 # CI: read the value from stdin so it never lands in argv or shell history
@@ -53,11 +53,10 @@ printf %s "$SECRET" | envpilot requests approve k5738xq2… --value-stdin
 
 - `--status`, `--json` and `--changes` apply to listing only; `--value`, `--value-stdin` and `--reason` apply to review subcommands only.
 - Cancelling is the requester's action, on their own pending request.
-- A rejected request for a given key cannot be re-filed by the same API key for **24 hours**. A rejection is a decision, not a retry prompt.
-- Machine-filed requests are capped at 5 per hour per key with at most 5 open at once. See [Rate limits](/limits/rate-limits).
+- Agents can no longer file requests. See [Agent requests](/mcp/agent-requests).
 - Requests create variables. Editing an existing value is a direct write by someone who holds the capability.
 
 ## Next
 
 - [Requests & approvals](/platform/requests) — the model behind this
-- [MCP agent requests](/mcp/agent-requests)
+- [MCP overview](/mcp/overview) — what a coding agent can do under your role

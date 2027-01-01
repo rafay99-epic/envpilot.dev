@@ -54,18 +54,18 @@ Every member holds one organization role, plus optional per-project roles and pe
 
 ## Request
 
-A request is an ask, not a write: "I need `STRIPE_SECRET_KEY` in production, here is why." Developers file them, reviewers approve them and supply the value. Coding agents can file them too over the MCP server — which is the only mutation any machine credential is allowed to perform. See [Requests & approvals](/platform/requests).
+A request is a proposal, not a write: "add `STRIPE_SECRET_KEY` to development, with this value." Developers file them, and nothing is created until a reviewer approves. A coding agent on the [MCP server](/mcp/overview) does not file these: it is signed in as you and works under your role. See [Requests & approvals](/platform/requests).
 
 ## How the pieces map to surfaces
 
-| You want to…                      | Use                                      |
-| --------------------------------- | ---------------------------------------- |
-| Manage everything, invite people  | [Dashboard](/dashboard/overview)         |
-| Work in a terminal, script CI     | [CLI](/cli/overview)                     |
-| Stay in the editor                | [VS Code extension](/extension/overview) |
-| Pull secrets in a workflow run    | [GitHub Action](/action/overview)        |
-| Read from your own program        | [REST API](/api/overview)                |
-| Give a coding agent scoped access | [MCP server](/mcp/overview)              |
+| You want to…                     | Use                                      |
+| -------------------------------- | ---------------------------------------- |
+| Manage everything, invite people | [Dashboard](/dashboard/overview)         |
+| Work in a terminal, script CI    | [CLI](/cli/overview)                     |
+| Stay in the editor               | [VS Code extension](/extension/overview) |
+| Pull secrets in a workflow run   | [GitHub Action](/action/overview)        |
+| Read from your own program       | [REST API](/api/overview)                |
+| Connect a coding agent           | [MCP server](/mcp/overview)              |
 
 ## Next
 

@@ -33,7 +33,7 @@ Revoking a key from the dashboard takes effect on the **next request** — there
 ## Why 401 vs 403 vs 404 are deliberately uninformative
 
 - **401** covers every reason a key doesn't work — missing, malformed, invalid, expired, or revoked — as one message. This stops an attacker from using error responses to fingerprint _why_ a specific key failed.
-- **403** means the key is valid but the org's plan or the key's own resource scope doesn't cover this call (e.g. a `variables`-only key hitting `/accounts`, or the org isn't on a plan with `public_api`/`mcp_server` enabled).
+- **403** means the key is valid but the org's plan or the key's own resource scope doesn't cover this call (e.g. a `variables`-only key hitting `/accounts`, or the org isn't on a plan with `public_api` or `docker_image` enabled).
 - **404** means the target doesn't exist **or** exists but is outside the key's scope — both return the same 404. A key is never allowed to confirm the existence of a project it can't see.
 
 ## Fail-loud, never partial
@@ -70,12 +70,12 @@ GitHub-hosted (and most self-hosted) runners are torn down after each job. A pul
 
 ## Tier downgrades
 
-If an organization's plan is downgraded below the tier that grants `public_api`/`mcp_server`, existing keys aren't proactively deleted — the same per-request gate check simply starts returning `403` on the next call. There's no background sweep to race and no window where a downgraded org's keys keep working past the next request.
+If an organization's plan is downgraded below the tier that grants `public_api` or `docker_image`, existing keys aren't proactively deleted — the same per-request gate check simply starts returning `403` on the next call. There's no background sweep to race and no window where a downgraded org's keys keep working past the next request.
 
 ## Limits
 
 - **Scope is immutable.** Projects, environments, resources and surfaces are fixed at creation.
 - **The plaintext is shown once.** There is no recovery and no rotate-in-place — revoke and re-issue.
 - **Org-wide key creation is owner-only**; team leads can mint keys limited to specific projects.
-- **Pro plan required** (`public_api` / `mcp_server`), re-checked per request.
+- **Pro plan required** (`public_api`, or `docker_image` for Docker), re-checked per request.
 - Keys are bearer credentials with no IP allowlist and no per-key CORS exemption.

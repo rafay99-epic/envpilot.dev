@@ -32,7 +32,7 @@ const ITEMS = [
     kind: "docs",
     count: "8",
     title: "The ones explaining the rest",
-    body: "Markdown pages living beside the secrets they describe. An agent can draft the runbook over MCP; shipping it needs a human holding project.docs.publish.",
+    body: "Markdown pages living beside the secrets they describe. An agent can draft the runbook over MCP; shipping it takes a role that holds project.docs.publish.",
     keys: ["runbook/deploys", "rotate-stripe-keys", "+ 6 more"],
   },
 ];

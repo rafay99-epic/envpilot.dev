@@ -1,12 +1,12 @@
 ---
 title: Requests & approvals
-description: How a developer asks for a secret, and how a reviewer approves it and supplies the value.
+description: How a developer asks for a secret, and how a reviewer approves it.
 icon: users
 ---
 
 # Requests & approvals
 
-A request is an ask, not a change: _"I need `STRIPE_SECRET_KEY` in production, here is why."_ It lands in a reviewer's queue, and if the reviewer approves, **the reviewer supplies the value**. The requester never proposes secret material.
+A request is a proposal, not a change: _"add `STRIPE_SECRET_KEY` to development, with this value."_ Envpilot encrypts the value when the request is filed. The request lands in a reviewer's queue, and **nothing is created until the reviewer approves it**.
 
 ## Who can file, who can review
 
@@ -24,15 +24,11 @@ Reviewing needs the `project.requests.review` capability. Developers see only th
 
 ### File it
 
-From the dashboard (**Request Variable**), the CLI (`envpilot request`), or VS Code (**Envpilot: Request Variable**). You supply the key, the environments, and why you need it. A developer's environment choices are limited to their assigned scope.
+From the dashboard (**Request Variable**), the CLI (`envpilot request`), or VS Code (**Envpilot: Request Variable**). You supply the key, its value, the environments, and an optional description. A developer's environment choices are limited to their assigned scope.
 
 ### Review it
 
 The reviewer sees the request in the project's Requests inbox, in `envpilot requests`, or via email. They approve, reject with a reason, or leave it pending.
-
-### Supply the value
-
-Approval is where the value is entered. In the CLI that is a masked prompt; in CI, `--value-stdin` keeps it out of `argv` and out of shell history.
 
 ### Use it
 
@@ -52,7 +48,7 @@ Other boundaries worth knowing:
 
 - Requests create variables. They are not a channel for editing an existing value — that is a direct write by someone who holds the capability.
 - The GitHub Action can never file a request. CI reads; it does not negotiate.
-- On approval, a human always types the value.
+- An older request that an agent filed has no value. The reviewer types it when approving: in the dashboard, at the CLI's masked prompt, or through `--value-stdin`.
 
 ## See also
 

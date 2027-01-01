@@ -11,6 +11,8 @@ author:
   name: "Abdul Rafay"
 ---
 
+> **Update, January 2027.** This post describes the design as it was in July 2026. The MCP server now uses sign-in and rejects API keys, and agents no longer file variable requests. API keys still work for the REST API, the GitHub Action and the Docker image. To connect an agent today, see [MCP setup](https://docs.envpilot.dev/mcp/setup).
+
 On 2026-07-11 I merged two pull requests into Envpilot.
 
 [#101](https://github.com/rafay99-epic/envpilot.dev/pull/101) added CI/CD service tokens, so a GitHub Action could pull secrets during a build. [#103](https://github.com/rafay99-epic/envpilot.dev/pull/103) added the public REST API, an MCP server, and a whole API keys platform.

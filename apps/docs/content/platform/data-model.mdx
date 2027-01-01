@@ -63,7 +63,7 @@ The third row is the honest one: once you pull, the plaintext is on your disk un
 - **(path, environment) is unique per project** for secret files, with the same logic.
 - **Deletes are soft** for 7 days, then purged with their vault objects. Restores re-run the uniqueness check rather than merging silently.
 - **Reads are bounded and never partial.** A read that cannot be completed in full fails loudly instead of returning a truncated set — a half-populated `.env` is worse than an error, because the process starts and then misbehaves.
-- **Every value-returning machine read is audited** against the API key that made it.
+- **Every value-returning machine read is audited** against the API key that made it, or the signed-in person for MCP.
 
 ## Identifiers you will see
 

@@ -47,7 +47,7 @@ Revoking access takes effect everywhere, not on the next login:
 
 ## Audit trail
 
-Over 40 action types are recorded — variable reads, writes and deletions, secret-file downloads, permission grants and revocations, authentication events, invitations and role changes, CLI and extension sessions, and every API-key use that returned secret material.
+Over 40 action types are recorded — variable reads, writes and deletions, secret-file downloads, permission grants and revocations, authentication events, invitations and role changes, CLI and extension sessions, and every API-key or MCP call that returned secret material.
 
 Each entry carries the actor, IP address, user agent, and timestamp. Denials are logged too: the authorizer returns denials rather than throwing, precisely so the audit write survives the refusal. Logs can be filtered in the dashboard and exported as JSON.
 
@@ -55,12 +55,13 @@ Retention is tier-dependent: **7 days** on Free, **365 days** on Pro (`audit_log
 
 ## Authentication
 
-| Surface             | Method                                                                              |
-| ------------------- | ----------------------------------------------------------------------------------- |
-| Web dashboard       | WorkOS AuthKit SSO — Google, GitHub, email                                          |
-| CLI                 | Device-code flow: one-time code, browser confirmation, polling; tokens auto-refresh |
-| VS Code extension   | OAuth in the browser; the session is stored in VS Code's secure credential storage  |
-| REST / MCP / Action | API key (`envpk_…`) — SHA-256 hash stored, plaintext shown once                     |
+| Surface                | Method                                                                              |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| Web dashboard          | WorkOS AuthKit SSO — Google, GitHub, email                                          |
+| CLI                    | Device-code flow: one-time code, browser confirmation, polling; tokens auto-refresh |
+| VS Code extension      | OAuth in the browser; the session is stored in VS Code's secure credential storage  |
+| REST / Action / Docker | API key (`envpk_…`) — SHA-256 hash stored, plaintext shown once                     |
+| MCP server             | OAuth sign-in in the browser; the token works on the MCP server only                |
 
 Sessions use short-lived access tokens with automatic refresh, and individual sessions can be revoked from Settings.
 

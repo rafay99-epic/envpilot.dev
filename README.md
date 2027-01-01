@@ -68,9 +68,9 @@ breach yields zero plaintext secrets.
 
 **Built for AI agents**
 
-Agents (Claude Code, Cursor, anything MCP-capable) get scoped, audited,
-revocable access to exactly the secrets you grant — via the MCP server and
-scoped API keys. Your raw `.env` never enters a prompt.
+Agents (Claude Code, Cursor, anything that supports MCP sign-in) connect to the
+MCP server and work under your role, with every value read and every change
+audited. Scripts and CI use scoped, revocable API keys instead.
 
 ## Getting started
 

@@ -102,7 +102,8 @@ Envpilot emails an **Accept Invitation** link that expires after 7 days. The inv
 ## What this does not cover
 
 - Secrets that are not text — keystores, SSH keys, `.p12` certificates and service-account JSON are [secret files](/platform/secret-files), a separate object with its own upload flow.
-- CI and agents — machine access uses [API keys](/api/authentication), not your login.
+- CI and scripts — machine access uses [API keys](/api/authentication), not your login.
+- Coding agents — they connect to the [MCP server](/mcp/setup) and sign in as you, with no key.
 - Free-plan ceilings — 3 projects, 50 variables per project, 3 members. Full table in [Plans & limits](/limits/plans).
 
 ## Where to go next
@@ -110,4 +111,5 @@ Envpilot emails an **Accept Invitation** link that expires after 7 days. The inv
 - [Core concepts](/start/concepts) — the object model in one page
 - [Architecture](/start/architecture) — how the five surfaces share one enforcement core
 - [CLI](/cli/overview) · [VS Code](/extension/overview) · [Dashboard](/dashboard/overview)
-- [API quickstart](/api/quickstart) — read variables from CI or an agent
+- [API quickstart](/api/quickstart) — read variables from CI or a script
+- [MCP setup](/mcp/setup) — connect a coding agent
