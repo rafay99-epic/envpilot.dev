@@ -123,6 +123,19 @@ async function isHolderGone(lockPath: string): Promise<boolean> {
   return pid > 0 && !isPidAlive(pid);
 }
 
+async function createLock(lockPath: string): Promise<void> {
+  const claimPath = `${lockPath}.${process.pid}`;
+  await fs.writeFile(claimPath, String(process.pid));
+  try {
+    await fs.link(claimPath, lockPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
+    await fs.writeFile(lockPath, String(process.pid), { flag: "wx" });
+  } finally {
+    await fs.unlink(claimPath).catch(() => {});
+  }
+}
+
 async function withFileLock<T>(
   manifestPath: string,
   fn: () => Promise<T>
@@ -133,7 +146,7 @@ async function withFileLock<T>(
   const deadline = Date.now() + LOCK_MAX_WAIT_MS;
   for (;;) {
     try {
-      await fs.writeFile(lockPath, String(process.pid), { flag: "wx" });
+      await createLock(lockPath);
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
