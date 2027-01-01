@@ -67,7 +67,8 @@ Any write that touches a protected environment, before or after the change: crea
 | Dashboard                      | Save becomes "Propose change". The request appears in the Requests page.                                          |
 | CLI `push`                     | Refuses and lists the protected environments. `envpilot push --request` files one change request per changed key. |
 | CLI `secrets set`, `files add` | Offers to file a change request.                                                                                  |
-| MCP, VS Code, JetBrains        | Already request-only. Unchanged.                                                                                  |
+| MCP                            | Files a change request and returns its id and review link.                                                        |
+| VS Code, JetBrains             | Already request-only. Unchanged.                                                                                  |
 | GitHub Action, REST API        | Read-only. Unchanged.                                                                                             |
 
 ## Activity log

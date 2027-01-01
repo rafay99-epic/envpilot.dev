@@ -15,6 +15,18 @@
 
 <!-- entry -->
 ---
+title: MCP instructions now match how you connect
+version: v1.76.4
+date: 2027-01-02
+types: [fix]
+---
+
+The MCP server takes a sign-in, not an API key. Our home page and the blog post about Claude Code still showed the old key, which the server rejects, so following them ended in an error. Both now show the working setup: add `https://www.envpilot.dev/api/mcp` with no header, then sign in.
+
+The docs now agree with that on every page. An agent works under your role, so it can write if you can, and it no longer files variable requests. If your client still has an `envpk_` key, follow [Moving from an API key](https://docs.envpilot.dev/mcp/setup#moving-from-an-api-key).
+
+<!-- entry -->
+---
 title: What envpilot run keeps on disk, said correctly
 version: v1.76.3
 date: 2027-01-01

@@ -77,7 +77,8 @@ export function Intro() {
           A .env file is a secret with no owner, no expiry, and no memory of who
           read it. Envpilot gives every secret your team shares all three —
           variables, files, and logins alike — then hands them to your terminal,
-          your editor, your CI, your API, and your agent from one scoped key.
+          your editor, your CI, your API, and your agent, under the access you
+          set.
         </p>
 
         <div className="mt-10 flex flex-col items-start gap-3 sm:flex-row sm:items-center">

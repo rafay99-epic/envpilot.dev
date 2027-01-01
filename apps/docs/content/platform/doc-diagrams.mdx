@@ -49,11 +49,11 @@ A flowchart of the documentation review gate:
 
 ```mermaid
 flowchart TD
-  A[Agent drafts a page over MCP] --> B{A human reviews it}
-  B -- Not yet --> C[Stays a draft]
-  B -- Approved --> D[Published]
-  D --> E[Readable by the team]
-  D --> F[Shareable]
+  A[Agent drafts a page over MCP] --> B{May its author publish?}
+  B -- Yes --> C[The author publishes it]
+  B -- No --> D[A reviewer publishes it in the dashboard]
+  C --> E[Readable by the team, and shareable]
+  D --> E
 ```
 
 A sequence diagram of a CLI pull:
@@ -112,5 +112,5 @@ a page, not a resource of its own.
 ## See also
 
 - [Sharing documentation](/platform/doc-sharing) — handing a published page to a teammate or minting a public link
-- [MCP tools](/mcp/tools) — how an agent drafts a page, and what a human must do to publish it
+- [MCP tools](/mcp/tools) — how an agent drafts a page, and who can publish it
 - [Plans & limits](/limits/plans) — documentation page caps per project and per organization

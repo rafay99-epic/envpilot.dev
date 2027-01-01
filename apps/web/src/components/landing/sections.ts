@@ -12,7 +12,7 @@ export const SECTIONS: readonly PageSection[] = [
     id: "integrations",
     n: "02",
     label: "surfaces",
-    status: "backend-api · 6 surfaces · 1 scoped key",
+    status: "backend-api · 6 surfaces · 1 audit log",
   },
   {
     id: "access",

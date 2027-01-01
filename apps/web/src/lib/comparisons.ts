@@ -255,7 +255,7 @@ export const COMPARISONS: Comparison[] = [
       {
         feature: "Editor and agent access",
         envpilot:
-          "VS Code and JetBrains plugins, plus a read-only MCP server with scoped keys",
+          "VS Code and JetBrains plugins, plus an MCP server where an agent signs in and works under your role",
         competitor: "CLI and SDKs; integrations for deployment targets",
       },
       {

@@ -64,7 +64,7 @@ Every account lifecycle event is audited as a sensitive-data action: creation, u
 - Available on both tiers, capped at **5 accounts on Free**, unlimited on Pro (`shared_accounts_limit`).
 - Credentials are a username/password pair plus metadata — not arbitrary files. For those, see [secret files](/platform/secret-files).
 - Deletion is a soft delete with the same **7-day** trash window as variables.
-- Machine credentials can read accounts with the `accounts` resource; nothing machine-driven can create or rotate one.
+- An API key with the `accounts` resource can read accounts; no key can create or rotate one. An agent on the [MCP server](/mcp/overview) can do what your role can.
 
 ## See also
 

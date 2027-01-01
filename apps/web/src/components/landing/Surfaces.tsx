@@ -81,17 +81,17 @@ const SURFACES: Surface[] = [
   {
     id: "mcp",
     label: "mcp",
-    body: "Give Claude, Codex, or Cursor the projects you approve and nothing else. The agent holds a scoped key, and every tool call it makes lands in the same log you read.",
+    body: "Add one URL to Claude, Codex, or Cursor and sign in. The agent works under your role, and every value it reads and every change it makes lands in the same log you read.",
     lines: [
-      { text: '"envpilot": {', tone: "cmd" },
-      { text: '  "url": "https://www.envpilot.dev/api/mcp",', tone: "val" },
+      { text: "❯ claude mcp add --transport http \\", tone: "cmd" },
       {
-        text: '  "headers": { "Authorization": "Bearer envpk_…" }',
-        tone: "val",
+        text: "    envpilot https://www.envpilot.dev/api/mcp",
+        tone: "cmd",
       },
-      { text: "}", tone: "cmd" },
+      { text: "❯ /mcp", tone: "cmd" },
+      { text: "✓ envpilot connected, signed in as you", tone: "ok" },
     ],
-    note: "scoped keys · every call audited · no .env in the repo",
+    note: "no key to paste · follows your role · no .env in the repo",
   },
 ];
 
@@ -138,7 +138,7 @@ export function Surfaces() {
       <div className={terminal.shell}>
         <TerminalCommand
           cmd="envpilot surfaces --list"
-          comment="one scoped key. the denial an agent gets is the denial CI gets."
+          comment="people and agents sign in. CI and scripts get a scoped key. one audit log."
         />
 
         <TerminalTabs
