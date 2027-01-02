@@ -88,13 +88,14 @@ export class ConvexService {
   }
 
   subscribeToRevocations(
+    deviceId: string,
     callback: (events: RevocationEvent[]) => void
   ): string {
     const id = `revocations-${this.nextSubscriptionId++}`;
 
     const unsubscribe = this.client.onUpdate(
       anyApi.features.permissions.revocationEvents.listMine,
-      {},
+      { deviceId },
       (events: unknown) => {
         const arr = (events as RevocationEvent[]) ?? [];
         if (arr.length > 0) {

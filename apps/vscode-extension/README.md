@@ -7,11 +7,12 @@ Securely sync environment variables from Envpilot to your local projects. This e
 - **Secure Authentication**: Sign in with your Envpilot account in the browser (device code flow); several accounts can be signed in at once
 - **Project Linking**: Link your workspace to an Envpilot project
 - **Automatic Sync**: Environment variables are synced to your local `.env` file
-- **Real-time Revocation**: When permissions are revoked, synced files are instantly removed via WebSocket
+- **Real-time Revocation**: When permissions are revoked, synced files are removed via WebSocket. Revoking or unlinking one machine leaves your other machines alone
 - **Clipboard Protection**: Copy/cut is blocked in every Envpilot-managed file by default (`envpilot.clipboardGuard.scope`)
 - **File Protection**: Read-only `.env` files are automatically reverted if edited
 - **Commit Guard**: Dual-layer protection prevents accidental `.env` commits (VS Code staging guard + pre-commit hook in repositories that contain a linked directory). `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are allowed
 - **Multi-Environment**: Sync variables for development, staging, or production
+- **Multiple accounts**: Each account keeps its own linked projects. Switching accounts leaves the other account's files in place
 - **Multi-Directory**: Link multiple directories within the same project
 - **CodeLens Annotations**: Inline sync status and actions above `.env` files
 - **Role-Based Access**: Owner, project manager, team lead, developer and custom roles; what you can do (write, request, reveal) follows the capabilities your organization gives your role
@@ -61,6 +62,10 @@ Variables are synced automatically, but you can manually pull:
 2. Run `Envpilot: Unlink Project`
 3. This will remove the synced `.env` file
 
+### Existing `.env` files
+
+If the directory already has a `.env` file, you choose what happens to it. **Merge** keeps your variables in a marked section at the top of the synced file. Synced variables win when a key is in both. When you unlink, or when VS Code closes with unsync on close enabled, your variables stay and only the synced ones are removed.
+
 ## Configuration
 
 Open VS Code settings and search for "Envpilot" to configure:
@@ -90,7 +95,7 @@ Open VS Code settings and search for "Envpilot" to configure:
 - **Clipboard protection**: Copy/cut is blocked in Envpilot-managed files (all of them by default, or only read-only ones with `readonly-roles`)
 - **File protection**: Unauthorized edits to read-only `.env` files are automatically reverted
 - **Commit guard**: Dual-layer protection prevents committing `.env` files to git
-- **Token expiration**: Access tokens expire after 30 days and are automatically refreshed
+- **Link expiration**: A link lasts 30 days and is renewed while you keep using VS Code. After 30 days without use it ends, the synced files are removed, and you link the project again
 - **Audit logging**: All extension activity is logged in Envpilot's audit log
 
 ## Activity Bar
@@ -114,8 +119,8 @@ The status bar shows:
 | Command                                  | Description                                                               |
 | ---------------------------------------- | ------------------------------------------------------------------------- |
 | `Envpilot: Sign In`                      | Sign in, or add another account                                           |
-| `Envpilot: Sign Out`                     | Sign out of the active account; other signed-in accounts stay             |
-| `Envpilot: Sign Out of All Accounts`     | Sign out of every account on this machine                                 |
+| `Envpilot: Sign Out`                     | Sign out of the active account and remove its synced files                |
+| `Envpilot: Sign Out of All Accounts`     | Sign out of every account and remove all synced files                     |
 | `Envpilot: Switch Account`               | Switch between signed-in accounts                                         |
 | `Envpilot: Link Project`                 | Link a directory to a project                                             |
 | `Envpilot: Unlink Project`               | Unlink a project and remove its synced files                              |

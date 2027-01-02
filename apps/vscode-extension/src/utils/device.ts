@@ -2,17 +2,18 @@ import * as os from "os";
 import * as crypto from "crypto";
 import * as vscode from "vscode";
 import type { DeviceInfo } from "../types";
+import { globalStateOf } from "./settledState";
 
 const DEVICE_ID_KEY = "envpilot.deviceId";
 
 export async function getDeviceId(
   context: vscode.ExtensionContext
 ): Promise<string> {
-  let deviceId = context.globalState.get<string>(DEVICE_ID_KEY);
+  let deviceId = globalStateOf(context).get<string>(DEVICE_ID_KEY);
 
   if (!deviceId) {
     deviceId = `vscode_${crypto.randomUUID()}`;
-    await context.globalState.update(DEVICE_ID_KEY, deviceId);
+    await globalStateOf(context).update(DEVICE_ID_KEY, deviceId);
   }
 
   return deviceId;

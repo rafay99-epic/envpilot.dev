@@ -1857,6 +1857,7 @@ export default defineSchema({
   permissionRevocationEvents: defineTable({
     // The access token that was revoked
     accessToken: v.string(),
+    deviceId: v.optional(v.string()),
     // Reference to the project
     projectId: v.id("projects"),
     // Reference to the user whose access was revoked

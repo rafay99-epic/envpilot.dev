@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { computeCloakRanges, detectCloakFormat } from "../utils/cloakRanges";
+import { pathKey } from "../utils/paths";
 
 const MASK = "••••••";
 
@@ -10,7 +11,7 @@ export class CloakService {
   private disposables: vscode.Disposable[] = [];
   private debounceTimer: NodeJS.Timeout | null = null;
   private revealTimer: NodeJS.Timeout | null = null;
-  private revealed = false;
+  private revealed = new Set<string>();
   private pending = new Set<vscode.TextDocument>();
 
   constructor(private isManaged: (fsPath: string) => boolean) {
@@ -64,7 +65,7 @@ export class CloakService {
     if (document.uri.scheme !== "file") return;
     if (
       !this.isEnabled() ||
-      this.revealed ||
+      this.revealed.has(pathKey(document.uri.fsPath)) ||
       !this.isManaged(document.uri.fsPath)
     ) {
       editor.setDecorations(this.decoration, []);
@@ -96,18 +97,26 @@ export class CloakService {
     );
   }
 
-  reveal(): void {
+  reveal(filePaths: string[]): void {
     if (this.revealTimer) clearTimeout(this.revealTimer);
-    this.revealed = true;
+    this.revealed = new Set(filePaths.map(pathKey));
     this.refresh();
     this.revealTimer = setTimeout(() => {
       this.revealTimer = null;
-      this.revealed = false;
+      this.revealed.clear();
       this.refresh();
     }, REVEAL_MS);
     vscode.window.showInformationMessage(
       "Envpilot: Values revealed for 30 seconds."
     );
+  }
+
+  limitReveal(filePaths: string[]): void {
+    const allowed = new Set(filePaths.map(pathKey));
+    const kept = [...this.revealed].filter((key) => allowed.has(key));
+    if (kept.length === this.revealed.size) return;
+    this.revealed = new Set(kept);
+    this.refresh();
   }
 
   dispose(): void {

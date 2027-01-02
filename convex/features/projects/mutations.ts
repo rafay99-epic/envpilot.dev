@@ -567,6 +567,7 @@ export const move = mutation({
       await ctx.db.patch(token._id, { isActive: false });
       await ctx.db.insert("permissionRevocationEvents", {
         accessToken: token.accessToken,
+        deviceId: token.deviceId,
         projectId: args.projectId,
         userId: token.userId,
         reason: "Project moved to another organization",

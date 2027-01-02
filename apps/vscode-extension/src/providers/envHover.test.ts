@@ -21,7 +21,7 @@ function setup(reveal: boolean, linked = "p1") {
     getVariables,
   } as unknown as ApiService;
   const storage = {
-    getLinkedProjectsMetadataV2: () => [{ projectId: linked }],
+    getActiveProjectsMetadata: async () => [{ projectId: linked }],
   } as unknown as StorageService;
   return { api, storage, getVariables };
 }

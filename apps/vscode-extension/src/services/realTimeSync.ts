@@ -2,22 +2,58 @@ import * as vscode from "vscode";
 import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
 import { SyncService } from "./sync";
-import { StorageService } from "../utils/storage";
+import { isOwnedBy, type StorageService } from "../utils/storage";
 import {
   ConvexService,
   type CallerProjectAccess,
   type RevocationEvent,
-  type TokenFetcher,
 } from "./convex";
+import type { TokenManager } from "./tokenManager";
+import {
+  retryPendingRemovals,
+  type ReleaseResult,
+} from "../utils/managedFiles";
 import { getConvexUrl } from "../utils/config";
 import { captureError } from "../utils/sentry";
-import type { LinkedProjectV2 } from "../types";
+import type { AuthSession, LinkedProjectInfo } from "../types";
+
+const RENEW_INTERVAL_MS = 12 * 60 * 60 * 1000;
+const LINK_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 10_000;
+
+function projectsOnDevice(
+  records: CallerProjectAccess[],
+  deviceId: string
+): Set<string> {
+  return new Set(
+    records
+      .filter((r) => r.deviceId === undefined || r.deviceId === deviceId)
+      .map((r) => r.projectId)
+  );
+}
+
+async function withTimeout<T>(request: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Request timed out")),
+      REQUEST_TIMEOUT_MS
+    );
+  });
+  return Promise.race([request, timeout]).finally(() => clearTimeout(timer));
+}
 
 export class RealTimeSyncService {
   private convexService: ConvexService | null = null;
   private syncService: SyncService;
   private storage: StorageService;
-  private getFreshToken: TokenFetcher;
+  private tokens: Pick<
+    TokenManager,
+    "getFreshToken" | "getFreshTokenForAccount"
+  >;
+  private getDeviceId: () => Promise<string>;
+  private renewedAt = new Map<string, number>();
+  private recheckNeeded = false;
   private revocationSubId: string | null = null;
   private accessSubId: string | null = null;
   private isRunning = false;
@@ -29,7 +65,7 @@ export class RealTimeSyncService {
   private static readonly RECONNECT_CHECK_INTERVAL_MS = 3 * 60 * 1000;
 
   private _onRevocationDetected = new vscode.EventEmitter<{
-    project: LinkedProjectV2;
+    project: LinkedProjectInfo;
     reason: string;
   }>();
 
@@ -38,11 +74,13 @@ export class RealTimeSyncService {
   constructor(
     syncService: SyncService,
     storage: StorageService,
-    getFreshToken: TokenFetcher
+    tokens: Pick<TokenManager, "getFreshToken" | "getFreshTokenForAccount">,
+    getDeviceId: () => Promise<string>
   ) {
     this.syncService = syncService;
     this.storage = storage;
-    this.getFreshToken = getFreshToken;
+    this.tokens = tokens;
+    this.getDeviceId = getDeviceId;
   }
 
   setConvexService(convexService: ConvexService): void {
@@ -62,12 +100,15 @@ export class RealTimeSyncService {
 
     console.log("[RealTimeSync] Starting WebSocket subscriptions");
     this.isRunning = true;
+    await this.renewLinks();
+    if (!this.isRunning) return;
     await this.setupSubscriptions().catch((error: unknown) => {
       this.isRunning = false;
       this.teardownSubscriptions();
       throw error;
     });
     this.syncService.setConnectionState("connected");
+    await this.checkInactiveLinks();
   }
 
   stopRealTimeSync(): void {
@@ -110,6 +151,9 @@ export class RealTimeSyncService {
 
   private async checkConnectionAndReconnect(): Promise<void> {
     if (!this.desiredRunning || this.reconnecting) return;
+    void retryPendingRemovals().catch(captureError);
+    void this.renewLinks();
+    void this.checkInactiveLinks().catch(captureError);
     if (
       this.convexService &&
       this.isRunning &&
@@ -126,7 +170,10 @@ export class RealTimeSyncService {
           this.syncService.setConnectionState("disconnected");
           return;
         }
-        const convexService = new ConvexService(convexUrl, this.getFreshToken);
+        const convexService = new ConvexService(
+          convexUrl,
+          this.tokens.getFreshToken
+        );
         this.setConvexService(convexService);
         this.syncService.setConvexService(convexService);
       } else if (!this.convexService.isAuthenticated) {
@@ -134,6 +181,7 @@ export class RealTimeSyncService {
       }
 
       this.isRunning = false;
+      this.teardownSubscriptions();
       await this.startRealTimeSync();
       this.syncService.startPeriodicSync();
     } catch (error) {
@@ -150,13 +198,20 @@ export class RealTimeSyncService {
 
     const linkedProjects = await this.storage.getLinkedProjectsV2();
     if (linkedProjects.length === 0) return;
+    const deviceId = await this.getDeviceId();
+    if (!this.isRunning) return;
+    this.teardownSubscriptions();
 
-    this.revocationSubId = this.convexService.subscribeToRevocations((events) =>
-      this.enqueueRevocationWork(() => this.handleRevocationEvents(events))
+    this.revocationSubId = this.convexService.subscribeToRevocations(
+      deviceId,
+      (events) =>
+        this.enqueueRevocationWork(() => this.handleRevocationEvents(events))
     );
 
     this.accessSubId = this.convexService.subscribeToProjectAccess((records) =>
-      this.enqueueRevocationWork(() => this.handleProjectAccessUpdate(records))
+      this.enqueueRevocationWork(() =>
+        this.handleProjectAccessUpdate(records, deviceId)
+      )
     );
   }
 
@@ -198,6 +253,12 @@ export class RealTimeSyncService {
     events: RevocationEvent[]
   ): Promise<void> {
     const linkedProjects = await this.storage.getLinkedProjectsV2();
+    const session = await this.storage.getAuthSession();
+    const access = session ? await this.fetchAccess(session) : null;
+    if (!access) {
+      this.recheckNeeded = true;
+      return;
+    }
     console.log(`[RealTimeSync] Detected ${events.length} revocation event(s)`);
 
     const eventIds = events.map((e) => e.eventId);
@@ -218,6 +279,7 @@ export class RealTimeSyncService {
         console.warn("[RealTimeSync] Revocation event for unknown project");
         continue;
       }
+      if (access.has(event.projectId)) continue;
 
       await this.revokeProject(project, event.reason);
     }
@@ -230,46 +292,68 @@ export class RealTimeSyncService {
   }
 
   private async handleProjectAccessUpdate(
-    records: Array<{ projectId: string }>
+    records: CallerProjectAccess[],
+    deviceId: string
   ): Promise<void> {
-    const linkedProjects = await this.storage.getLinkedProjectsV2();
-    if (linkedProjects.length === 0) return;
-
-    const activeProjectIds = new Set(records.map((r) => r.projectId));
-    const orphaned = linkedProjects.filter(
-      (p) => !activeProjectIds.has(p.projectId)
+    const active = projectsOnDevice(records, deviceId);
+    const links = await this.storage.getActiveProjectsMetadata();
+    const settled = links.every(
+      (link) => link.accountId && active.has(link.projectId)
     );
-    if (orphaned.length === 0) return;
+    if (!settled) await this.reconcileAccess();
+  }
 
-    const authoritative = await this.fetchAuthoritativeAccessIds();
-    if (!authoritative) {
-      console.warn(
-        "[RealTimeSync] Skipping access cleanup, authoritative re-check unavailable"
-      );
-      return;
+  private async checkInactiveLinks(): Promise<void> {
+    const links = this.storage.getLinkedProjectsMetadataV2();
+    if (links.length === 0) return;
+    const activeAccountId = await this.storage.getActiveAccountId();
+    if (
+      this.recheckNeeded ||
+      links.some((link) => link.accountId !== activeAccountId)
+    ) {
+      this.enqueueRevocationWork(() => this.reconcileAccess());
     }
-    const confirmed = orphaned.filter((p) => {
-      if (authoritative.has(p.projectId)) {
-        console.log(
-          `[RealTimeSync] Snapshot lag for ${p.projectName}, access still active, skipping cleanup`
-        );
-        return false;
+  }
+
+  private async reconcileAccess(): Promise<void> {
+    const links = this.storage.getLinkedProjectsMetadataV2();
+    const accounts = await this.storage.listAccounts();
+    const access = new Map(
+      await Promise.all(
+        accounts.map(
+          async (session) =>
+            [session.user.id, await this.fetchAccess(session)] as const
+        )
+      )
+    );
+    const everyAccountAnswered =
+      access.size > 0 && [...access.values()].every((ids) => ids !== null);
+    this.recheckNeeded = !everyAccountAnswered;
+
+    let revoked = false;
+    for (const link of links) {
+      const holder = link.accountId
+        ? access.get(link.accountId)?.has(link.projectId) && link.accountId
+        : [...access].find(([, ids]) => ids?.has(link.projectId))?.[0];
+      if (holder) {
+        if (!link.accountId) {
+          await this.storage.claimProject(link.projectId, holder);
+        }
+        continue;
       }
-      return true;
-    });
-    if (confirmed.length === 0) return;
+      const isCertain = link.accountId
+        ? Boolean(access.get(link.accountId))
+        : everyAccountAnswered;
+      if (!isCertain) continue;
 
-    for (const project of confirmed) {
-      console.log(
-        `[RealTimeSync] Access ended for project: ${project.projectName}`
-      );
-      await this.revokeProject(project, "Access expired or revoked");
+      await this.revokeProject(link, "Access expired or revoked");
+      revoked = true;
     }
-    await this.refreshSubscriptions();
+    if (revoked) await this.refreshSubscriptions();
   }
 
   private async revokeProject(
-    project: LinkedProjectV2,
+    project: LinkedProjectInfo,
     reason: string
   ): Promise<void> {
     this._onRevocationDetected.fire({ project, reason });
@@ -287,30 +371,89 @@ export class RealTimeSyncService {
     });
   }
 
-  private async fetchAuthoritativeAccessIds(): Promise<Set<string> | null> {
+  private async clientFor(
+    session: AuthSession
+  ): Promise<ConvexHttpClient | null> {
+    const url = getConvexUrl();
+    if (!url) return null;
+    const token = await this.tokens.getFreshTokenForAccount(session);
+    if (!token) return null;
+    const client = new ConvexHttpClient(url);
+    client.setAuth(token);
+    return client;
+  }
+
+  private async fetchAccess(session: AuthSession): Promise<Set<string> | null> {
     try {
-      const url = getConvexUrl();
-      if (!url) return null;
-      const token = await this.getFreshToken();
-      if (!token) return null;
-      const client = new ConvexHttpClient(url);
-      client.setAuth(token);
-      const records = (await Promise.race([
-        client.query(
-          anyApi.features.users.projectAccess.listForCaller as never,
-          {} as never
-        ),
-        new Promise((_, reject) =>
-          setTimeout(
-            () => reject(new Error("Access re-check timed out")),
-            10000
-          )
-        ),
-      ])) as CallerProjectAccess[] | null;
-      return new Set((records ?? []).map((r) => r.projectId));
+      const client = await this.clientFor(session);
+      if (!client) return null;
+      const records: CallerProjectAccess[] = await withTimeout(
+        client.query(anyApi.features.users.projectAccess.listForCaller, {})
+      );
+      return projectsOnDevice(records, await this.getDeviceId());
     } catch (err) {
-      captureError(err, { phase: "access-recheck" });
+      if (!this.recheckNeeded) captureError(err, { phase: "access-recheck" });
       return null;
+    }
+  }
+
+  private async renewLinks(): Promise<void> {
+    const links = this.storage.getLinkedProjectsMetadataV2();
+    for (const session of await this.storage.listAccounts()) {
+      const accountId = session.user.id;
+      await this.finishUnlinks(session);
+      const projectIds = links
+        .filter((link) => isOwnedBy(link, accountId))
+        .map((link) => link.projectId);
+      const last = this.renewedAt.get(accountId) ?? 0;
+      if (projectIds.length === 0 || Date.now() - last < RENEW_INTERVAL_MS) {
+        continue;
+      }
+      try {
+        const client = await this.clientFor(session);
+        if (!client) continue;
+        await withTimeout(
+          client.mutation(anyApi.features.users.projectAccess.renewForCaller, {
+            deviceId: await this.getDeviceId(),
+            projectIds,
+          })
+        );
+        this.renewedAt.set(accountId, Date.now());
+      } catch (err) {
+        captureError(err, { phase: "link-renewal" });
+      }
+    }
+  }
+
+  private async finishUnlinks(session: AuthSession): Promise<void> {
+    const accountId = session.user.id;
+    for (const unlink of this.storage.getPendingUnlinks()) {
+      if (unlink.accountId !== accountId) continue;
+      const isOver = Date.now() - unlink.requestedAt > LINK_LIFETIME_MS;
+      const isLinkedAgain = this.storage
+        .getLinkedProjectsMetadataV2()
+        .some(
+          (link) =>
+            link.projectId === unlink.projectId && isOwnedBy(link, accountId)
+        );
+      try {
+        if (!isOver && !isLinkedAgain) {
+          const client = await this.clientFor(session);
+          if (!client) return;
+          await withTimeout(
+            client.mutation(
+              anyApi.features.users.projectAccess.unlinkExtension,
+              {
+                projectId: unlink.projectId,
+                deviceId: await this.getDeviceId(),
+              }
+            )
+          );
+        }
+        await this.storage.removePendingUnlink(unlink);
+      } catch (err) {
+        captureError(err, { phase: "unlink-retry" });
+      }
     }
   }
 
@@ -336,12 +479,12 @@ export class RealTimeSyncService {
   }
 
   private async triggerRevocationCleanup(
-    project: LinkedProjectV2,
+    project: LinkedProjectInfo,
     reason: string
   ): Promise<void> {
-    let spared: number;
+    let result: ReleaseResult;
     try {
-      spared = await this.syncService.cleanupAllDirectories(project);
+      result = await this.syncService.cleanupAllDirectories(project);
     } catch (error) {
       console.error(
         "[RealTimeSync] Failed to cleanup files after revocation:",
@@ -353,9 +496,16 @@ export class RealTimeSyncService {
       return;
     }
 
+    if (result.failed.length > 0) {
+      vscode.window.showErrorMessage(
+        `Access revoked for "${project.projectName}": ${reason}. ${result.failed.length} synced file(s) could not be deleted and still hold secrets: ${result.failed.join(", ")}. Envpilot will keep trying. Please delete them yourself if you can.`
+      );
+      return;
+    }
+
     const removed =
-      spared > 0
-        ? `Synced files were removed, except ${spared} you edited locally.`
+      result.spared > 0
+        ? `Synced files were removed, except ${result.spared} you edited locally.`
         : "All synced .env files have been removed.";
     vscode.window.showWarningMessage(
       `Access revoked for "${project.projectName}": ${reason}. ${removed}`,

@@ -2,10 +2,12 @@ import type * as vscode from "vscode";
 import type {
   AuthSession,
   LinkedProject,
+  LinkedProjectInfo,
   LinkedProjectV2,
   LinkedDirectory,
 } from "../types";
 import { normalizePath } from "./paths";
+import { globalStateOf } from "./settledState";
 
 const AUTH_SESSION_KEY = "envpilot.authSession";
 const AUTH_ACCOUNTS_KEY = "envpilot.authAccounts";
@@ -13,6 +15,7 @@ const LINKED_PROJECTS_KEY = "envpilot.linkedProjects";
 const LINKED_PROJECTS_V2_KEY = "envpilot.linkedProjectsV2";
 const ACCESS_TOKEN_PREFIX = "envpilot.token.";
 const PROJECT_TOKEN_PREFIX = "envpilot.projectToken.";
+const PENDING_UNLINKS_KEY = "envpilot.pendingUnlinks";
 const STORAGE_VERSION_KEY = "envpilot.storageVersion";
 const CURRENT_STORAGE_VERSION = 2;
 
@@ -27,17 +30,25 @@ interface LinkedProjectMetadata {
   workspacePath: string;
 }
 
-interface LinkedProjectMetadataV2 {
+function isLink(
+  project: LinkedProjectInfo,
+  projectId: string,
+  accountId: string | undefined
+): boolean {
+  return project.projectId === projectId && isOwnedBy(project, accountId);
+}
+
+export function isOwnedBy(
+  project: LinkedProjectInfo,
+  accountId: string | undefined
+): boolean {
+  return project.accountId === undefined || project.accountId === accountId;
+}
+
+export interface PendingUnlink {
   projectId: string;
-  projectName: string;
-  organizationId: string;
-  organizationName: string;
-  expiresAt: number;
-  directories: LinkedDirectory[];
-  defaultEnvironment: string;
-  createdAt: number;
-  updatedAt: number;
-  autoUnsyncOnClose?: boolean;
+  accountId: string;
+  requestedAt: number;
 }
 
 interface AuthAccountsBlob {
@@ -76,13 +87,13 @@ export class StorageService {
     }
 
     const currentVersion =
-      this.context.globalState.get<number>(STORAGE_VERSION_KEY) || 1;
+      globalStateOf(this.context).get<number>(STORAGE_VERSION_KEY) || 1;
 
     if (currentVersion < CURRENT_STORAGE_VERSION) {
       if (currentVersion === 1) {
         await this.migrateV1ToV2();
       }
-      await this.context.globalState.update(
+      await globalStateOf(this.context).update(
         STORAGE_VERSION_KEY,
         CURRENT_STORAGE_VERSION
       );
@@ -93,7 +104,7 @@ export class StorageService {
 
   private async migrateV1ToV2(): Promise<void> {
     const oldProjects = this.getLinkedProjectsMetadata();
-    const newProjects: LinkedProjectMetadataV2[] = [];
+    const newProjects: LinkedProjectInfo[] = [];
 
     for (const old of oldProjects) {
       const directory: LinkedDirectory = {
@@ -136,7 +147,10 @@ export class StorageService {
       }
     }
 
-    await this.context.globalState.update(LINKED_PROJECTS_V2_KEY, newProjects);
+    await globalStateOf(this.context).update(
+      LINKED_PROJECTS_V2_KEY,
+      newProjects
+    );
   }
 
   private async loadAccounts(): Promise<AuthAccountsBlob> {
@@ -331,17 +345,16 @@ export class StorageService {
   }
 
   getLinkedProjectsMetadata(): LinkedProjectMetadata[] {
-    const projects =
-      this.context.globalState.get<LinkedProjectMetadata[]>(
-        LINKED_PROJECTS_KEY
-      );
+    const projects = globalStateOf(this.context).get<LinkedProjectMetadata[]>(
+      LINKED_PROJECTS_KEY
+    );
     return projects || [];
   }
 
   async setLinkedProjectsMetadata(
     projects: LinkedProjectMetadata[]
   ): Promise<void> {
-    await this.context.globalState.update(LINKED_PROJECTS_KEY, projects);
+    await globalStateOf(this.context).update(LINKED_PROJECTS_KEY, projects);
   }
 
   async getAccessToken(
@@ -469,36 +482,40 @@ export class StorageService {
     await this.context.secrets.delete(key);
   }
 
-  getLinkedProjectsMetadataV2(): LinkedProjectMetadataV2[] {
+  getLinkedProjectsMetadataV2(): LinkedProjectInfo[] {
     return (
-      this.context.globalState.get<LinkedProjectMetadataV2[]>(
+      globalStateOf(this.context).get<LinkedProjectInfo[]>(
         LINKED_PROJECTS_V2_KEY
       ) || []
     );
   }
 
   async setLinkedProjectsMetadataV2(
-    projects: LinkedProjectMetadataV2[]
+    projects: LinkedProjectInfo[]
   ): Promise<void> {
-    await this.context.globalState.update(LINKED_PROJECTS_V2_KEY, projects);
+    await globalStateOf(this.context).update(LINKED_PROJECTS_V2_KEY, projects);
   }
 
-  private updateProject(
+  private async updateProject(
     projectId: string,
-    update: (project: LinkedProjectMetadataV2) => LinkedProjectMetadataV2 | null
+    update: (project: LinkedProjectInfo) => LinkedProjectInfo | null,
+    accountId?: string
   ): Promise<boolean> {
     return this.enqueueWrite(async () => {
       await this.migrateIfNeeded();
+      const owner = accountId ?? (await this.getActiveAccountId());
       const metadata = this.getLinkedProjectsMetadataV2();
-      const index = metadata.findIndex((p) => p.projectId === projectId);
+      const index = metadata.findIndex((p) => isLink(p, projectId, owner));
       if (index === -1) return false;
       const next = update(metadata[index]);
       if (next === metadata[index]) return true;
       if (next) {
         metadata[index] = { ...next, updatedAt: Date.now() };
       } else {
-        await this.deleteAccessTokenForProject(projectId);
         metadata.splice(index, 1);
+        if (!metadata.some((p) => p.projectId === projectId)) {
+          await this.deleteAccessTokenForProject(projectId);
+        }
       }
       await this.setLinkedProjectsMetadataV2(metadata);
       return true;
@@ -513,13 +530,56 @@ export class StorageService {
     );
   }
 
-  async getLinkedProjectsV2(): Promise<LinkedProjectV2[]> {
+  getPendingUnlinks(): PendingUnlink[] {
+    return (
+      globalStateOf(this.context).get<PendingUnlink[]>(PENDING_UNLINKS_KEY) ??
+      []
+    );
+  }
+
+  async addPendingUnlink(unlink: PendingUnlink): Promise<void> {
+    await this.enqueueWrite(async () => {
+      await globalStateOf(this.context).update(PENDING_UNLINKS_KEY, [
+        ...this.getPendingUnlinks(),
+        unlink,
+      ]);
+    });
+  }
+
+  async removePendingUnlink(unlink: PendingUnlink): Promise<void> {
+    await this.enqueueWrite(async () => {
+      await globalStateOf(this.context).update(
+        PENDING_UNLINKS_KEY,
+        this.getPendingUnlinks().filter(
+          (other) =>
+            other.projectId !== unlink.projectId ||
+            other.accountId !== unlink.accountId ||
+            other.requestedAt !== unlink.requestedAt
+        )
+      );
+    });
+  }
+
+  async claimProject(projectId: string, accountId: string): Promise<void> {
+    await this.updateProject(
+      projectId,
+      (project) => ({ ...project, accountId }),
+      accountId
+    );
+  }
+
+  async getActiveProjectsMetadata(): Promise<LinkedProjectInfo[]> {
     await this.migrateIfNeeded();
+    const accountId = await this.getActiveAccountId();
+    if (!accountId) return [];
+    return this.getLinkedProjectsMetadataV2().filter((p) =>
+      isOwnedBy(p, accountId)
+    );
+  }
 
-    const metadata = this.getLinkedProjectsMetadataV2();
-
+  async getLinkedProjectsV2(): Promise<LinkedProjectV2[]> {
     const projects = await Promise.all(
-      metadata.map(async (m) => {
+      (await this.getActiveProjectsMetadata()).map(async (m) => {
         const accessToken = await this.getAccessTokenForProject(m.projectId);
         return { ...m, accessToken: accessToken || "" };
       })
@@ -529,21 +589,8 @@ export class StorageService {
   }
 
   async getLinkedProjectV2(projectId: string): Promise<LinkedProjectV2 | null> {
-    await this.migrateIfNeeded();
-
-    const metadata = this.getLinkedProjectsMetadataV2();
-    const project = metadata.find((p) => p.projectId === projectId);
-
-    if (!project) {
-      return null;
-    }
-
-    const accessToken = await this.getAccessTokenForProject(projectId);
-    if (!accessToken) {
-      return null;
-    }
-
-    return { ...project, accessToken };
+    const projects = await this.getLinkedProjectsV2();
+    return projects.find((p) => p.projectId === projectId) ?? null;
   }
 
   async addLinkedProjectV2(
@@ -559,10 +606,11 @@ export class StorageService {
     return this.enqueueWrite(async () => {
       await this.migrateIfNeeded();
 
+      const accountId = await this.getActiveAccountId();
       const metadata = this.getLinkedProjectsMetadataV2();
 
-      const existingIndex = metadata.findIndex(
-        (p) => p.projectId === projectId
+      const existingIndex = metadata.findIndex((p) =>
+        isLink(p, projectId, accountId)
       );
 
       if (existingIndex !== -1) {
@@ -571,6 +619,7 @@ export class StorageService {
           (d) => normalizePath(d.directoryPath) === normalizedPath
         );
 
+        metadata[existingIndex].accountId ??= accountId;
         if (!existingDir) {
           metadata[existingIndex] = {
             ...metadata[existingIndex],
@@ -599,6 +648,7 @@ export class StorageService {
           defaultEnvironment,
           createdAt: Date.now(),
           updatedAt: Date.now(),
+          accountId,
         });
       }
 
@@ -655,7 +705,10 @@ export class StorageService {
     }));
   }
 
-  async removeLinkedProjectV2(projectId: string): Promise<void> {
-    await this.updateProject(projectId, () => null);
+  async removeLinkedProjectV2(
+    projectId: string,
+    accountId?: string
+  ): Promise<void> {
+    await this.updateProject(projectId, () => null, accountId);
   }
 }

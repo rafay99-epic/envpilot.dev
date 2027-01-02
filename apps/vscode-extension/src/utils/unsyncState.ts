@@ -18,7 +18,7 @@ export function getReportsPath(homedir: string = os.homedir()): string {
   return path.join(homedir, ".envpilot", "vscode-unsync-reports.json");
 }
 
-function defaultIsPidAlive(pid: number): boolean {
+export function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -68,7 +68,7 @@ export async function clearSessionMarker(
 
 export async function reapDeadSessionMarkers(
   sessionsDir: string = getSessionsDir(),
-  isPidAlive: (pid: number) => boolean = defaultIsPidAlive
+  isAlive: (pid: number) => boolean = isPidAlive
 ): Promise<{ crashed: boolean; deadFolders: string[] }> {
   let crashed = false;
   const deadFolders: string[] = [];
@@ -77,7 +77,7 @@ export async function reapDeadSessionMarkers(
     for (const name of names) {
       if (!isPidName(name)) continue;
       const pid = Number(name);
-      if (isPidAlive(pid)) continue;
+      if (isAlive(pid)) continue;
       crashed = true;
       const markerPath = path.join(sessionsDir, name);
       deadFolders.push(...(await readMarkerFolders(markerPath)));
@@ -92,7 +92,7 @@ export async function reapDeadSessionMarkers(
 export async function getLiveSessionFolders(
   excludePid: number,
   sessionsDir: string = getSessionsDir(),
-  isPidAlive: (pid: number) => boolean = defaultIsPidAlive
+  isAlive: (pid: number) => boolean = isPidAlive
 ): Promise<string[]> {
   const folders: string[] = [];
   try {
@@ -100,7 +100,7 @@ export async function getLiveSessionFolders(
     for (const name of names) {
       if (!isPidName(name)) continue;
       const pid = Number(name);
-      if (pid === excludePid || !isPidAlive(pid)) continue;
+      if (pid === excludePid || !isAlive(pid)) continue;
       folders.push(...(await readMarkerFolders(path.join(sessionsDir, name))));
     }
   } catch {}

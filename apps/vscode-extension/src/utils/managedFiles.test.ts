@@ -1,15 +1,20 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { spawnSync } from "child_process";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
 import {
   forgetManagedFile,
+  getManifestPath,
   hashContent,
   purgeManagedFiles,
   purgeManagedFilesFiltered,
   readManifest,
   recordManagedFile,
-  releaseManagedFile,
+  releaseProjectFiles,
+  retryPendingRemovals,
+  splitLocal,
+  wrapLocal,
 } from "./managedFiles";
 
 describe("managedFiles", () => {
@@ -23,6 +28,27 @@ describe("managedFiles", () => {
 
   afterEach(async () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it("resolves the default manifest inside the throwaway test home", () => {
+    expect(getManifestPath()).toContain("envpilot-test-home-");
+  });
+
+  describe("splitLocal", () => {
+    const merged = `# header\n${wrapLocal("MINE=1\n")}K=1\n`;
+    const [start, , end] = wrapLocal("MINE=1\n").split("\n");
+
+    it("finds the user's section, also after a CRLF save", () => {
+      expect(splitLocal(merged).local).toBe("MINE=1\n");
+      const crlf = splitLocal(merged.replace(/\n/g, "\r\n"));
+      expect(crlf).toMatchObject({ local: "MINE=1\r\n", isDamaged: false });
+    });
+
+    it("notices when either marker line is missing", () => {
+      expect(splitLocal(merged.replace(`${start}\n`, "")).isDamaged).toBe(true);
+      expect(splitLocal(merged.replace(`${end}\n`, "")).isDamaged).toBe(true);
+      expect(splitLocal(`K="${start}"\n`).isDamaged).toBe(false);
+    });
   });
 
   describe("recordManagedFile", () => {
@@ -90,6 +116,16 @@ describe("managedFiles", () => {
         path.join(tmpDir, "does-not-exist.json")
       );
       expect(entries).toEqual([]);
+    });
+
+    it("ignores a list of environments that is not all text", async () => {
+      await fs.writeFile(
+        manifestPath,
+        JSON.stringify([{ path: "/a", sha256: "x", environments: [123] }])
+      );
+      expect(await readManifest(manifestPath)).toEqual([
+        { path: "/a", sha256: "x" },
+      ]);
     });
 
     it("returns [] for a corrupt-JSON manifest", async () => {
@@ -176,6 +212,19 @@ describe("managedFiles", () => {
   });
 
   describe("purgeManagedFilesFiltered", () => {
+    it("gives back the user's own variables, even ones edited since the sync", async () => {
+      const filePath = path.join(tmpDir, "merged.env");
+      const render = (local: string) =>
+        `# header\n${wrapLocal(local)}K=secret\n`;
+      await recordManagedFile(filePath, render("MINE=1\n"), manifestPath);
+      await fs.writeFile(filePath, render("MINE=2\n"));
+
+      const result = await purgeManagedFilesFiltered(() => true, manifestPath);
+
+      expect(result).toEqual({ deleted: 1, spared: 0, failed: 0 });
+      expect(await fs.readFile(filePath, "utf-8")).toBe("MINE=2\n");
+    });
+
     it("deletes only files selected by the filter, keeps the rest listed", async () => {
       const inScope = path.join(tmpDir, "workspace", "a.env");
       const outOfScope = path.join(tmpDir, "elsewhere", "b.env");
@@ -214,6 +263,25 @@ describe("managedFiles", () => {
       await expect(fs.access(filePath)).resolves.toBeUndefined();
       const entries = await readManifest(manifestPath);
       expect(entries).toHaveLength(1);
+    });
+
+    it("retries a file that could not be deleted", async () => {
+      const folder = path.join(tmpDir, "locked");
+      const filePath = path.join(folder, ".env");
+      await fs.mkdir(folder);
+      await fs.writeFile(filePath, "K=1");
+      await recordManagedFile(filePath, "K=1", manifestPath);
+      await fs.chmod(folder, 0o500);
+      try {
+        const result = await purgeManagedFilesFiltered(
+          () => true,
+          manifestPath
+        );
+        expect(result.failed).toBe(1);
+      } finally {
+        await fs.chmod(folder, 0o700);
+      }
+      expect((await retryPendingRemovals(manifestPath)).deleted).toBe(1);
     });
 
     it("keeps the manifest file itself (unlike purgeManagedFiles)", async () => {
@@ -266,75 +334,77 @@ describe("managedFiles", () => {
   });
 });
 
-describe("multi-project ownership (release signal)", () => {
+describe("releaseProjectFiles", () => {
   let dir: string;
   let manifest: string;
+  let file: string;
 
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), "envpilot-owners-"));
     manifest = path.join(dir, "manifest.json");
+    file = path.join(dir, "shared.pem");
   });
 
   afterEach(async () => {
+    await fs.chmod(dir, 0o700);
     await fs.rm(dir, { recursive: true, force: true });
   });
 
-  it("SIGNALS keep when another linked project still owns the path", async () => {
-    const file = path.join(dir, "shared.pem");
-    await fs.writeFile(file, "key-bytes");
+  const write = async (content: string, projectId: string) => {
+    await fs.writeFile(file, content);
+    await recordManagedFile(file, content, manifest, undefined, projectId);
+  };
+  const release = (projectId: string) =>
+    releaseProjectFiles(projectId, () => true, undefined, manifest);
 
-    await recordManagedFile(
-      file,
-      "key-bytes",
-      manifest,
-      "strict-readonly",
-      "proj-a"
-    );
-    await recordManagedFile(
-      file,
-      "key-bytes",
-      manifest,
-      "strict-readonly",
-      "proj-b"
-    );
+  it("keeps a file another project wrote last, then deletes it with its last owner", async () => {
+    await write("bytes", "proj-a");
+    await write("bytes", "proj-b");
 
-    expect(await releaseManagedFile(file, "proj-a", manifest)).toBe(false);
-    const afterFirst = await readManifest(manifest);
-    expect(afterFirst[0].projectIds).toEqual(["proj-b"]);
+    expect(await release("proj-a")).toEqual({
+      deleted: 0,
+      spared: 0,
+      failed: [],
+    });
+    expect((await readManifest(manifest))[0].projectIds).toEqual(["proj-b"]);
 
-    expect(await releaseManagedFile(file, "proj-b", manifest)).toBe(true);
+    expect((await release("proj-b")).deleted).toBe(1);
+    await expect(fs.access(file)).rejects.toThrow();
     expect(await readManifest(manifest)).toHaveLength(0);
   });
 
-  it("SIGNALS delete for the departing project's bytes when an owner remains", async () => {
-    const file = path.join(dir, "shared.pem");
-    await fs.writeFile(file, "a-bytes");
-    await recordManagedFile(file, "a-bytes", manifest, undefined, "proj-a");
-    await fs.writeFile(file, "b-bytes");
-    await recordManagedFile(file, "b-bytes", manifest, undefined, "proj-b");
+  it("deletes the departing project's bytes even when another owner remains", async () => {
+    await write("a-bytes", "proj-a");
+    await write("b-bytes", "proj-b");
 
-    expect(await releaseManagedFile(file, "proj-b", manifest)).toBe(true);
-    const after = await readManifest(manifest);
-    expect(after[0].projectIds).toEqual(["proj-a"]);
-    expect(after[0].lastWriter).toBeUndefined();
+    expect((await release("proj-b")).deleted).toBe(1);
+    await expect(fs.access(file)).rejects.toThrow();
+    expect((await readManifest(manifest))[0].projectIds).toEqual(["proj-a"]);
   });
 
-  it("SIGNALS keep for a file whose bytes belong to a project that is staying", async () => {
-    const file = path.join(dir, "shared2.pem");
-    await fs.writeFile(file, "a-bytes");
-    await recordManagedFile(file, "a-bytes", manifest, undefined, "proj-a");
-    await recordManagedFile(file, "a-bytes", manifest, undefined, "proj-b");
-    await fs.writeFile(file, "a-bytes");
-    await recordManagedFile(file, "a-bytes", manifest, undefined, "proj-a");
+  it("names a file it could not delete and removes it on a later retry", async () => {
+    await write("secret", "proj-a");
+    await fs.chmod(dir, 0o500);
+    const held = path.join(os.tmpdir(), `envpilot-held-${process.pid}.json`);
+    await fs.copyFile(manifest, held);
+    const onRelease = vi.fn();
+    try {
+      const result = await releaseProjectFiles(
+        "proj-a",
+        () => true,
+        onRelease,
+        held
+      );
+      expect(onRelease).not.toHaveBeenCalled();
+      expect(result).toEqual({ deleted: 0, spared: 0, failed: [file] });
+      expect(await fs.readFile(file, "utf-8")).toBe("secret");
 
-    expect(await releaseManagedFile(file, "proj-b", manifest)).toBe(false);
-  });
-
-  it("SIGNALS delete for an unowned legacy entry", async () => {
-    const file = path.join(dir, "legacy.pem");
-    await fs.writeFile(file, "x");
-    await recordManagedFile(file, "x", manifest);
-    expect(await releaseManagedFile(file, "proj-a", manifest)).toBe(true);
+      await fs.chmod(dir, 0o700);
+      expect((await retryPendingRemovals(held)).deleted).toBe(1);
+      await expect(fs.access(file)).rejects.toThrow();
+    } finally {
+      await fs.rm(held, { force: true });
+    }
   });
 
   it("migrates the single-owner shape written by earlier builds", async () => {
@@ -378,6 +448,15 @@ describe("manifest locking", () => {
       "proj-b",
       "proj-c",
     ]);
+  });
+
+  it("takes over at once when the process holding the lock is gone", async () => {
+    const { pid } = spawnSync(process.execPath, ["-e", ""]);
+    await fs.writeFile(`${manifest}.lock`, String(pid));
+    const startedAt = Date.now();
+    await recordManagedFile(path.join(dir, "a"), "x", manifest);
+    expect(await readManifest(manifest)).toHaveLength(1);
+    expect(Date.now() - startedAt).toBeLessThan(2000);
   });
 
   it("releases the lock so later writers are not blocked by a dead one", async () => {

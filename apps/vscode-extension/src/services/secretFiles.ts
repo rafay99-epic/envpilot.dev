@@ -26,6 +26,7 @@ export interface WrittenSecretFile {
   absolutePath: string;
   mode: string;
   numericMode: number;
+  environments: string[];
 }
 
 export interface MaterialiseResult {
@@ -90,7 +91,6 @@ export async function materialiseSecretFiles(
       )
     ) {
       result.conflicts.push(file.path);
-      alreadyPresent.push(file);
     } else {
       pending.push(file);
     }
@@ -107,6 +107,7 @@ export async function materialiseSecretFiles(
           absolutePath,
           mode: file.mode,
           numericMode: numericMode(file.mode),
+          environments: file.environments,
         },
         readFileSync(absolutePath)
       );
@@ -138,6 +139,7 @@ export async function materialiseSecretFiles(
           absolutePath,
           mode: content.mode,
           numericMode: numericMode(content.mode),
+          environments: file.environments,
         };
         result.written.push(content.path);
         await options.onWritten?.(written, bytes);

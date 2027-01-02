@@ -15,7 +15,10 @@ import { createAuditLog } from "../../lib/audit";
  * events. Identity is the WorkOS JWT (requireAuthedUser); the token is never an
  * auth credential a client presents to prove who it is.
  */
-const REVOCATION_EVENT_TTL_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const REVOCATION_EVENT_TTL_MS = DAY_MS;
+const LINK_LIFETIME_MS = 30 * DAY_MS;
+const RENEW_BELOW_MS = 23 * DAY_MS;
 
 /**
  * Generate a project-access token using a CSPRNG. It keys revocation events and
@@ -131,6 +134,55 @@ export const listForCaller = query({
   },
 });
 
+export const renewForCaller = mutation({
+  args: { deviceId: v.string(), projectIds: v.array(v.id("projects")) },
+  returns: v.object({ renewed: v.number() }),
+  handler: async (ctx, args) => {
+    const actor = await requireAuthedUser(ctx);
+    const now = Date.now();
+
+    const rows = await ctx.db
+      .query("projectAccess")
+      .withIndex("by_user", (q) => q.eq("userId", actor._id))
+      .collect();
+    const due = rows.filter(
+      (row) =>
+        row.isActive &&
+        row.deviceId === args.deviceId &&
+        args.projectIds.includes(row.projectId) &&
+        row.expiresAt >= now &&
+        row.expiresAt < now + RENEW_BELOW_MS
+    );
+
+    let renewed = 0;
+    for (const row of due) {
+      const project = await ctx.db.get(row.projectId);
+      if (!project || project.deletedAt) continue;
+
+      const membership = await ctx.db
+        .query("organizationMembers")
+        .withIndex("by_org_and_user", (q) =>
+          q.eq("organizationId", project.organizationId).eq("userId", actor._id)
+        )
+        .first();
+      if (!membership || isSuspendedMembership(membership)) continue;
+
+      const expiresAt = now + LINK_LIFETIME_MS;
+      await ctx.db.patch(row._id, { expiresAt, lastUsedAt: now });
+      await createAuditLog(ctx, {
+        organizationId: project.organizationId,
+        projectId: project._id,
+        userId: actor._id,
+        action: "access.token_refreshed",
+        details: { deviceName: row.deviceName, newExpiresAt: expiresAt },
+      });
+      renewed++;
+    }
+
+    return { renewed };
+  },
+});
+
 export const updateLastUsed = mutation({
   args: { accessToken: v.string() },
   handler: async (ctx, args) => {
@@ -175,6 +227,7 @@ export const updateLastUsed = mutation({
       if (!pendingRevocation) {
         await ctx.db.insert("permissionRevocationEvents", {
           accessToken: access.accessToken,
+          deviceId: access.deviceId,
           projectId: access.projectId,
           userId: access.userId,
           reason: "Organization membership removed",
@@ -254,6 +307,7 @@ export const refresh = mutation({
       if (!pendingRevocation) {
         await ctx.db.insert("permissionRevocationEvents", {
           accessToken: access.accessToken,
+          deviceId: access.deviceId,
           projectId: access.projectId,
           userId: access.userId,
           reason: "Organization membership removed",
@@ -439,9 +493,7 @@ export const unlinkExtension = mutation({
           ) ?? null
       );
 
-    if (!access) {
-      throw new Error("Extension not linked");
-    }
+    if (!access) return null;
 
     await ctx.db.patch(access._id, {
       isActive: false,
@@ -450,6 +502,7 @@ export const unlinkExtension = mutation({
     // Create a revocation event for real-time sync
     await ctx.db.insert("permissionRevocationEvents", {
       accessToken: access.accessToken,
+      deviceId: access.deviceId,
       projectId: args.projectId,
       userId: actor._id,
       reason: "Extension unlinked",

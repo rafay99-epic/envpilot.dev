@@ -20,7 +20,7 @@ const EVENT_TTL_MS = 24 * 60 * 60 * 1000;
  * tokens it holds. Events for other users are structurally unreachable.
  */
 export const listMine = query({
-  args: {},
+  args: { deviceId: v.optional(v.string()) },
   returns: v.array(
     v.object({
       accessToken: v.string(),
@@ -31,7 +31,7 @@ export const listMine = query({
       revokedAt: v.number(),
     })
   ),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
     const actor = await requireAuthedUser(ctx);
 
     const rows = await ctx.db
@@ -40,7 +40,13 @@ export const listMine = query({
       .collect();
 
     return rows
-      .filter((doc) => doc.acknowledged === false)
+      .filter(
+        (doc) =>
+          doc.acknowledged === false &&
+          (args.deviceId === undefined ||
+            doc.deviceId === undefined ||
+            doc.deviceId === args.deviceId)
+      )
       .map((event) => ({
         accessToken: event.accessToken,
         eventId: event._id,
