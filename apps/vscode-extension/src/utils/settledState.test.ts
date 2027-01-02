@@ -41,7 +41,7 @@ describe("globalStateOf", () => {
     await globalStateOf(context).update("links", ["p1"]);
     replay(0);
     await globalStateOf(context).update("notice", true);
-    expect(writes.at(-1)).toEqual({
+    expect(writes.at(-1)).toMatchObject({
       device: "d1",
       links: ["p1"],
       notice: true,
@@ -54,7 +54,17 @@ describe("globalStateOf", () => {
     otherWindow({ links: [] });
     expect(globalStateOf(context).get("links")).toEqual([]);
     await globalStateOf(context).update("notice", true);
-    expect(writes.at(-1)).toEqual({ links: [], notice: true });
+    expect(writes.at(-1)).toMatchObject({ links: [], notice: true });
+  });
+
+  it("follows another window that goes back to the previous value", async () => {
+    const { context, otherWindow, writes } = lateEchoes();
+    await globalStateOf(context).update("links", []);
+    await globalStateOf(context).update("links", ["p1"]);
+    otherWindow({ links: [] });
+    expect(globalStateOf(context).get("links")).toEqual([]);
+    await globalStateOf(context).update("notice", true);
+    expect(writes.at(-1)).toMatchObject({ links: [], notice: true });
   });
 
   it("sees through replays of several quick writes, also when a value returns", async () => {
@@ -96,7 +106,7 @@ describe("globalStateOf", () => {
     };
     const state = globalStateOf({ globalState } as unknown as ExtensionContext);
     await state.update("links", ["p1"]);
-    expect(saved).toEqual({ links: ["p1"] });
+    expect(saved).toMatchObject({ links: ["p1"] });
   });
 
   it("does not show an old value while a slow write is still running", async () => {

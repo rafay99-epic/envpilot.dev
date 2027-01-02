@@ -1,14 +1,21 @@
+import { randomUUID } from "crypto";
 import type { ExtensionContext, Memento } from "vscode";
 
 const SETTLE_MS = 3000;
+const SEEN_KEY = "envpilot.seenWrites";
+const SEEN_MS = 60_000;
+
+type SeenWrites = Record<string, { write: number; at: number }>;
 
 interface Written {
   value: unknown;
   at: number;
-  replaced: Set<string | undefined>;
+  write: number;
 }
 
 export class SettledState {
+  private readonly windowId = randomUUID();
+  private writes = 0;
   private recent = new Map<string, Written>();
 
   constructor(private memento: Memento) {}
@@ -21,14 +28,10 @@ export class SettledState {
   }
 
   async update(key: string, value: unknown): Promise<void> {
-    const replaced = new Set(this.freshWrite(key)?.replaced);
-    replaced.add(JSON.stringify(this.get(key)));
-    replaced.add(JSON.stringify(this.memento.get(key)));
-    replaced.delete(JSON.stringify(value));
     const written = {
       value: structuredClone(value),
       at: Infinity,
-      replaced,
+      write: ++this.writes,
     };
     this.recent.set(key, written);
     try {
@@ -40,25 +43,31 @@ export class SettledState {
   }
 
   private async save(key: string): Promise<void> {
-    await Promise.all(
-      [...this.recent]
-        .filter(([name]) => name === key || this.hiddenWrite(name))
-        .map(([name, { value }]) => this.memento.update(name, value))
+    const values = [...this.recent].filter(
+      ([name]) => name === key || this.hiddenWrite(name)
     );
+    const now = Date.now();
+    const seen = Object.entries(this.seenWrites()).filter(
+      ([, { at }]) => now - at < SEEN_MS
+    );
+    await Promise.all([
+      ...values.map(([name, { value }]) => this.memento.update(name, value)),
+      this.memento.update(SEEN_KEY, {
+        ...Object.fromEntries(seen),
+        [this.windowId]: { write: this.writes, at: now },
+      }),
+    ]);
+  }
+
+  private seenWrites(): SeenWrites {
+    return this.memento.get<SeenWrites>(SEEN_KEY) ?? {};
   }
 
   private hiddenWrite(key: string): Written | undefined {
-    const written = this.freshWrite(key);
-    return written?.replaced.has(JSON.stringify(this.memento.get(key)))
-      ? written
-      : undefined;
-  }
-
-  private freshWrite(key: string): Written | undefined {
     const written = this.recent.get(key);
-    return written && performance.now() - written.at < SETTLE_MS
-      ? written
-      : undefined;
+    if (!written || performance.now() - written.at >= SETTLE_MS) return;
+    const seen = this.seenWrites()[this.windowId]?.write ?? 0;
+    return seen < written.write ? written : undefined;
   }
 }
 
