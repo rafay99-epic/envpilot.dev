@@ -223,9 +223,9 @@ function notifyHookSkipped(
   context: vscode.ExtensionContext,
   repoRoot: string
 ): void {
-  const notified = context.globalState.get<string[]>(HOOK_SKIPPED_KEY) ?? [];
+  const notified = globalStateOf(context).get<string[]>(HOOK_SKIPPED_KEY) ?? [];
   if (notified.includes(repoRoot)) return;
-  void context.globalState.update(HOOK_SKIPPED_KEY, [...notified, repoRoot]);
+  void globalStateOf(context).update(HOOK_SKIPPED_KEY, [...notified, repoRoot]);
   void vscode.window
     .showWarningMessage(
       `Envpilot: the .env commit guard is not installed in ${getDisplayPath(repoRoot)}, because this repository manages its own git hooks. Add the guard to its pre-commit hook to block .env commits.`,
@@ -1512,7 +1512,7 @@ async function handleShowStatus(): Promise<void> {
 }
 
 async function handleInstallCommitGuard(): Promise<void> {
-  await storageService.getContext().globalState.update(HOOK_SKIPPED_KEY, []);
+  await globalStateOf(storageService.getContext()).update(HOOK_SKIPPED_KEY, []);
   await gitCommitGuardService.initialize();
   const installed = await gitCommitGuardService.installHooks();
   vscode.window.showInformationMessage(
