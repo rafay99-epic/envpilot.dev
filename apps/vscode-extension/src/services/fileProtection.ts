@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import * as fs from "fs/promises";
 import {
   getManifestPath,
-  hashContent,
+  isUnchanged,
   loadManifest,
 } from "../utils/managedFiles";
 import { pathKey, pathsEqual } from "../utils/paths";
@@ -94,7 +94,9 @@ export class FileProtectionService {
         this.unwatchFile(filePath);
         return;
       }
-      if (content && hashContent(content) === manifestEntry?.sha256) return;
+      if (content && manifestEntry && isUnchanged(manifestEntry, content)) {
+        return;
+      }
     } catch (error) {
       captureError(error, { phase: "file-protection-check" });
     }

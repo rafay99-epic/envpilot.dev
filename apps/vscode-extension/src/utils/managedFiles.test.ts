@@ -408,6 +408,41 @@ describe("releaseProjectFiles", () => {
     await expect(fs.access(file)).rejects.toThrow();
   });
 
+  it("puts the old file back when it could not record the new one", async () => {
+    const old = `K=1\n${wrapLocal("MINE=1")}`;
+    await fs.writeFile(file, old, { mode: 0o400 });
+    await fs.mkdir(`${manifest}.tmp`);
+    await expect(
+      writeManagedFile(file, "K=2", 0o600, {}, manifest)
+    ).rejects.toThrow();
+    expect(await fs.readFile(file, "utf-8")).toBe(old);
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o400);
+    expect((await fs.readdir(dir)).sort()).toEqual([
+      "manifest.json.tmp",
+      "shared.pem",
+    ]);
+  });
+
+  it("leaves no copy of the old file behind after a write", async () => {
+    await fs.writeFile(file, "old", { mode: 0o400 });
+    await writeManagedFile(file, "new", 0o400, {}, manifest);
+    expect(await fs.readFile(file, "utf-8")).toBe("new");
+    expect((await fs.readdir(dir)).sort()).toEqual([
+      "manifest.json",
+      "shared.pem",
+    ]);
+  });
+
+  it("keeps a downloaded file the user edited between our section comments", async () => {
+    const details = { projectId: "proj-a", fromServer: true };
+    const original = `x\n${wrapLocal("A=1")}`;
+    await recordManagedFile(file, original, manifest, details);
+    const edited = `x\n${wrapLocal("A=2")}`;
+    await fs.writeFile(file, edited);
+    expect(await release("proj-a")).toMatchObject({ deleted: 0, spared: 1 });
+    expect(await fs.readFile(file, "utf-8")).toBe(edited);
+  });
+
   it("names a file it could not delete and removes it on a later retry", async () => {
     await write("secret", "proj-a");
     await fs.chmod(dir, 0o500);

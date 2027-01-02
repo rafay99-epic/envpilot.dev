@@ -32,7 +32,7 @@ const vscodeMock = vi.hoisted(() => {
 vi.mock("vscode", () => vscodeMock.module);
 vi.mock("../utils/managedFiles", () => ({
   getManifestPath: () => "/nonexistent",
-  hashContent: () => "",
+  isUnchanged: () => false,
   loadManifest: async () => {
     if (!vscodeMock.manifest) throw new Error("unreadable");
     return vscodeMock.manifest;

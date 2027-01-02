@@ -71,8 +71,19 @@ export function splitLocal(content: string | Buffer): {
   };
 }
 
-export function hashContent(content: string | Buffer): string {
-  return createHash("sha256").update(splitLocal(content).managed).digest("hex");
+export function hashContent(
+  content: string | Buffer,
+  fromServer = false
+): string {
+  const bytes = fromServer ? content : splitLocal(content).managed;
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+export function isUnchanged(
+  entry: Pick<ManagedFileEntry, "sha256" | "fromServer">,
+  content: string | Buffer
+): boolean {
+  return hashContent(content, entry.fromServer) === entry.sha256;
 }
 
 export async function readManifest(
@@ -259,6 +270,17 @@ function tempPathFor(filePath: string): string {
   return `${filePath}.tmp-envpilot.${randomBytes(6).toString("hex")}`;
 }
 
+async function copyOf(filePath: string): Promise<string | null> {
+  const copyPath = tempPathFor(filePath);
+  try {
+    await fs.copyFile(filePath, copyPath, fs.constants.COPYFILE_EXCL);
+    return copyPath;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 type EntryDetails = Pick<
   ManagedFileEntry,
   "mode" | "root" | "environments" | "fromServer"
@@ -281,7 +303,7 @@ function withEntry(
     ...entries.filter((e) => !pathsEqual(e.path, resolved)),
     {
       path: resolved,
-      sha256: hashContent(content),
+      sha256: hashContent(content, fromServer),
       ...(mode ? { mode } : {}),
       ...(owners.size > 0 ? { projectIds: [...owners] } : {}),
       ...(projectId ? { lastWriter: projectId } : {}),
@@ -319,23 +341,26 @@ export async function writeManagedFile(
   await withManifestLock(manifestPath, async () => {
     const entries = await readManifest(manifestPath);
     const tmpPath = tempPathFor(filePath);
+    const oldPath = await copyOf(filePath);
     try {
       await fs.writeFile(tmpPath, content, { mode: 0o600, flag: "wx" });
       await fs.chmod(tmpPath, permissions);
       await fs.chmod(filePath, 0o600).catch(() => {});
       await fs.rename(tmpPath, filePath);
-    } catch (error) {
-      await fs.unlink(tmpPath).catch(() => {});
-      throw error;
-    }
-    try {
       await writeManifest(
         manifestPath,
         withEntry(entries, filePath, content, details)
       );
     } catch (error) {
-      await fs.unlink(filePath).catch(() => {});
+      await fs.unlink(tmpPath).catch(() => {});
+      await fs.chmod(filePath, 0o600).catch(() => {});
+      if (oldPath) await fs.rename(oldPath, filePath);
+      else await fs.unlink(filePath).catch(() => {});
       throw error;
+    }
+    if (oldPath) {
+      await fs.chmod(oldPath, 0o600);
+      await fs.unlink(oldPath);
     }
   });
 }
@@ -381,7 +406,7 @@ async function removeIfUnchanged(
       ? "missing"
       : "failed";
   }
-  if (hashContent(content) !== entry.sha256) return "spared";
+  if (!isUnchanged(entry, content)) return "spared";
 
   const local = entry.fromServer ? null : splitLocal(content).local;
   const tmpPath = tempPathFor(entry.path);

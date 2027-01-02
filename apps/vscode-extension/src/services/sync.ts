@@ -30,7 +30,7 @@ import {
   recordManagedFile,
   forgetManagedFile,
   getManifestPath,
-  hashContent,
+  isUnchanged,
   readManifest,
   releaseProjectFiles,
   writeManagedFile,
@@ -565,7 +565,7 @@ export class SyncService {
               entry?.root !== undefined &&
               pathsEqual(entry.root, root) &&
               entry.lastWriter === projectId &&
-              entry.sha256 === hashContent(await fs.readFile(absolutePath))
+              isUnchanged(entry, await fs.readFile(absolutePath))
             );
           },
           onWritten: async (file, contents) => {
