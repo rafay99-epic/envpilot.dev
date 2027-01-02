@@ -299,9 +299,13 @@ export class SyncService {
     state: string
   ): void {
     const key = this.hashKey(project.projectId, directory.directoryPath);
-    if (this.syncedState.get(`${key}|${source}`) === state) return;
-
     const states = this.pendingState.get(key)?.states ?? new Map();
+    if (
+      !states.has(source) &&
+      this.syncedState.get(`${key}|${source}`) === state
+    ) {
+      return;
+    }
     this.pendingState.set(key, {
       states: states.set(source, state),
       arrivedAt: performance.now(),
@@ -331,6 +335,9 @@ export class SyncService {
 
     const lastStart = this.lastSyncStartedAt.get(key) ?? -1;
     if (lastStart < pending.arrivedAt) {
+      for (const source of pending.states.keys()) {
+        this.syncedState.delete(`${key}|${source}`);
+      }
       const { success } = await this.syncDirectory(project, directory);
       if (!success) return;
     }

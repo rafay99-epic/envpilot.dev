@@ -360,7 +360,10 @@ describe("SyncService", () => {
     const secret = join(dir, "dev.pem");
     for (const file of [theirs, secret]) {
       await fs.writeFile(file, "x");
-      await recordManagedFile(file, "x", undefined, undefined, "p1", dir);
+      await recordManagedFile(file, "x", undefined, {
+        projectId: "p1",
+        root: dir,
+      });
     }
 
     await sync.cleanupAllDirectories(project);
@@ -407,7 +410,7 @@ describe("SyncService", () => {
     const files = ["parent.pem", ".env"].map((name) => join(nested, name));
     for (const file of files) {
       await fs.writeFile(file, "x");
-      await recordManagedFile(file, "x", undefined, undefined, "p1");
+      await recordManagedFile(file, "x", undefined, { projectId: "p1" });
     }
     project.directories.push({ ...directory, directoryPath: nested });
     storage.removeDirectoryFromProject.mockImplementation(async () => {
@@ -426,8 +429,14 @@ describe("SyncService", () => {
     await fs.mkdir(nested);
     const file = join(nested, ".env");
     await fs.writeFile(file, "x");
-    await recordManagedFile(file, "x", undefined, undefined, "p1", dir);
-    await recordManagedFile(file, "x", undefined, undefined, "p2", nested);
+    await recordManagedFile(file, "x", undefined, {
+      projectId: "p1",
+      root: dir,
+    });
+    await recordManagedFile(file, "x", undefined, {
+      projectId: "p2",
+      root: nested,
+    });
 
     await sync.cleanupAllDirectories(project);
 
@@ -546,6 +555,56 @@ describe("SyncService", () => {
       await calls(getVariables, 2);
       release[1]();
     });
+
+    it.each(["before the pull", "during the pull"])(
+      "follows a change that is undone %s and then made again",
+      async (moment) => {
+        let server = 1;
+        let hold: Promise<void> | undefined;
+        const getVariables = vi.fn(async () => {
+          const value = String(server);
+          await hold;
+          return [variable("API_KEY", value)];
+        });
+        const { sync, envPath } = setup({ getVariables });
+        const listeners = watch(sync);
+        const publish = (version: number) => {
+          server = version;
+          listeners[0](at(version));
+        };
+        const settled = (version: number) =>
+          vi.waitFor(
+            async () => {
+              expect(await fs.readFile(envPath, "utf-8")).toContain(
+                `API_KEY=${version}`
+              );
+              expect([...sync["syncedState"].values()]).toEqual([
+                `API_KEY:${version}`,
+              ]);
+              expect(sync["pendingState"].size).toBe(0);
+            },
+            { timeout: 4000 }
+          );
+        sync.startPeriodicSync();
+        await vi.waitFor(() => expect(listeners).toHaveLength(1));
+        publish(1);
+        await settled(1);
+
+        let release = () => {};
+        if (moment === "during the pull") {
+          hold = new Promise((resolve) => (release = resolve));
+        }
+        publish(2);
+        if (moment === "during the pull") await calls(getVariables, 2);
+        publish(1);
+        release();
+        if (moment === "during the pull") await calls(getVariables, 3);
+        await settled(1);
+        publish(2);
+        await settled(2);
+      },
+      15000
+    );
 
     it("does not watch until syncing starts, nor while it is paused", async () => {
       const { sync } = setup({});
