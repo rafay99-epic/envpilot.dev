@@ -272,13 +272,18 @@ function tempPathFor(filePath: string): string {
   return `${filePath}${TEMP_SUFFIX}${randomBytes(6).toString("hex")}`;
 }
 
+async function allowReplacing(filePath: string): Promise<void> {
+  if (process.platform !== "win32") return;
+  await fs.chmod(filePath, 0o600).catch(() => {});
+}
+
 async function removeTempFilesOf(filePath: string): Promise<void> {
   const directory = path.dirname(filePath);
   const prefix = `${path.basename(filePath)}${TEMP_SUFFIX}`;
   const names = await fs.readdir(directory).catch((): string[] => []);
   for (const name of names.filter((name) => name.startsWith(prefix))) {
     const tempPath = path.join(directory, name);
-    await fs.chmod(tempPath, 0o600).catch(() => {});
+    await allowReplacing(tempPath);
     await fs.unlink(tempPath).catch(() => {});
   }
 }
@@ -294,6 +299,11 @@ export async function removeTempFiles(
 
 async function copyOf(filePath: string): Promise<string | null> {
   const copyPath = tempPathFor(filePath);
+  const linkTarget = await fs.readlink(filePath).catch(() => null);
+  if (linkTarget !== null) {
+    await fs.symlink(linkTarget, copyPath);
+    return copyPath;
+  }
   try {
     await fs.copyFile(filePath, copyPath, fs.constants.COPYFILE_EXCL);
     return copyPath;
@@ -368,14 +378,14 @@ export async function writeManagedFile(
     try {
       await fs.writeFile(tmpPath, content, { mode: 0o600, flag: "wx" });
       await fs.chmod(tmpPath, permissions);
-      await fs.chmod(filePath, 0o600).catch(() => {});
+      await allowReplacing(filePath);
       await fs.rename(tmpPath, filePath);
       await writeManifest(
         manifestPath,
         withEntry(entries, filePath, content, details)
       );
     } catch (error) {
-      await fs.chmod(filePath, 0o600).catch(() => {});
+      await allowReplacing(filePath);
       if (oldPath) await fs.rename(oldPath, filePath);
       else await fs.unlink(filePath).catch(() => {});
       throw error;

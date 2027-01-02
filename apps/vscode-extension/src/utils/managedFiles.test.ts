@@ -461,6 +461,19 @@ describe("releaseProjectFiles", () => {
     ]);
   });
 
+  it("puts a symlink back as a symlink, and leaves its target alone", async () => {
+    const target = path.join(dir, "target");
+    await fs.writeFile(target, "theirs", { mode: 0o640 });
+    await fs.symlink(target, file);
+    await fs.mkdir(`${manifest}.tmp`);
+    await expect(
+      writeManagedFile(file, "new", 0o600, {}, manifest)
+    ).rejects.toThrow();
+    expect(await fs.readlink(file)).toBe(target);
+    expect(await fs.readFile(target, "utf-8")).toBe("theirs");
+    expect((await fs.stat(target)).mode & 0o777).toBe(0o640);
+  });
+
   it("leaves no copy of the old file behind after a write", async () => {
     await fs.writeFile(file, "old", { mode: 0o400 });
     await writeManagedFile(file, "new", 0o400, {}, manifest);

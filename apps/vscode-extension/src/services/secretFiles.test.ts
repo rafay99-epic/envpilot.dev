@@ -79,6 +79,31 @@ const materialise = async (
     options
   );
 
+describe("read-only files on Windows", () => {
+  const platform = process.platform;
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", { value: "win32" });
+  });
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: platform });
+    chmodSync(root, 0o700);
+  });
+
+  it("stays read-only when the replacement fails", async () => {
+    const file = row({ path: "upload.jks" });
+    const existing = join(root, "upload.jks");
+    writeFileSync(existing, "old", { mode: 0o400 });
+    writeFileSync(join(root, ".gitignore"), "upload.jks\n");
+    chmodSync(root, 0o500);
+    const result = await materialise(fakeApi([file], "keystore"), {
+      force: true,
+    });
+    expect(result.failed).toHaveLength(1);
+    expect(readFileSync(existing, "utf-8")).toBe("old");
+    expect(statSync(existing).mode & 0o777).toBe(0o400);
+  });
+});
+
 describe("guard registration", () => {
   it("registers a file it just wrote", async () => {
     const file = row();

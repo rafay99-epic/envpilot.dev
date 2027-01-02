@@ -9,7 +9,7 @@ import {
   writeSecretFile,
   type FileStatus,
 } from "@envpilot/secret-files";
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, statSync } from "node:fs";
 import type { ApiService, SecretFileRow } from "./api";
 
 export {
@@ -148,11 +148,7 @@ export async function materialiseSecretFiles(
         const content = await api.getSecretFileContent(file._id);
         assertSafeSecretFilePath(content.path);
         const bytes = Buffer.from(content.content, "base64");
-        const existing = resolveInsideRoot(root, content.path);
-        if (process.platform === "win32" && existsSync(existing)) {
-          chmodSync(existing, 0o600);
-        }
-        const absolutePath = await writeSecretFile(
+        const absolutePath = await replaceSecretFile(
           root,
           content.path,
           bytes,
@@ -179,6 +175,24 @@ export async function materialiseSecretFiles(
   }
 
   return result;
+}
+
+async function replaceSecretFile(
+  ...args: Parameters<typeof writeSecretFile>
+): Promise<string> {
+  const [root, filePath] = args;
+  const existing = resolveInsideRoot(root, filePath);
+  if (process.platform !== "win32" || !existsSync(existing)) {
+    return writeSecretFile(...args);
+  }
+  const { mode } = statSync(existing);
+  chmodSync(existing, 0o600);
+  try {
+    return await writeSecretFile(...args);
+  } catch (error) {
+    chmodSync(existing, mode);
+    throw error;
+  }
 }
 
 async function isUntouched(
