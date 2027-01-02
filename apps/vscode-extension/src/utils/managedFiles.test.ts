@@ -118,6 +118,16 @@ describe("managedFiles", () => {
       expect(entries).toEqual([]);
     });
 
+    it("ignores a list of environments that is not all text", async () => {
+      await fs.writeFile(
+        manifestPath,
+        JSON.stringify([{ path: "/a", sha256: "x", environments: [123] }])
+      );
+      expect(await readManifest(manifestPath)).toEqual([
+        { path: "/a", sha256: "x" },
+      ]);
+    });
+
     it("returns [] for a corrupt-JSON manifest", async () => {
       await fs.mkdir(path.dirname(manifestPath), { recursive: true });
       await fs.writeFile(manifestPath, "not valid json{{{");

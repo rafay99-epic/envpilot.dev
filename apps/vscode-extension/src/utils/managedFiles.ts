@@ -91,7 +91,12 @@ export async function readManifest(
         e.projectIds = [legacy];
       }
       if (typeof e.lastWriter !== "string") delete e.lastWriter;
-      if (!Array.isArray(e.environments)) delete e.environments;
+      if (
+        !Array.isArray(e.environments) ||
+        e.environments.some((name) => typeof name !== "string")
+      ) {
+        delete e.environments;
+      }
       delete (e as { projectId?: unknown }).projectId;
       if (
         !Array.isArray(e.projectIds) ||
