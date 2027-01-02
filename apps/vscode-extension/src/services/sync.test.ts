@@ -652,6 +652,16 @@ describe("SyncService", () => {
     await fs.access(join(dir, "keep.pem"));
   });
 
+  it("never mistakes an older link's own target file for a deleted secret file", async () => {
+    const { sync, project, directory } = setup({ writable: false });
+    directory.targetFile = "config";
+    await sync.syncDirectory(project, directory);
+    await sync.syncDirectory(project, directory);
+    expect(await fs.readFile(join(dir, "config"), "utf-8")).toContain(
+      "API_KEY=secret"
+    );
+  });
+
   it("skip leaves the directory unlinked and the file untouched", async () => {
     const { sync, storage, envPath } = setup({});
     await fs.writeFile(envPath, "MINE=1\n");

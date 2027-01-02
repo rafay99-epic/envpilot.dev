@@ -644,7 +644,8 @@ export class SyncService {
       (entry.root
         ? pathsEqual(entry.root, root)
         : isPathInside(entry.path, root)) &&
-      !expected.has(pathKey(entry.path));
+      !expected.has(pathKey(entry.path)) &&
+      !project?.directories.some((d) => isEnvFileOf(d, entry.path));
     if (!(await readManifest(getManifestPath())).some(isUnlisted)) return;
 
     await releaseProjectFiles(projectId, isUnlisted, (filePath) => {
