@@ -266,8 +266,30 @@ async function writeManifest(
   }
 }
 
+const TEMP_SUFFIX = ".tmp-envpilot.";
+
 function tempPathFor(filePath: string): string {
-  return `${filePath}.tmp-envpilot.${randomBytes(6).toString("hex")}`;
+  return `${filePath}${TEMP_SUFFIX}${randomBytes(6).toString("hex")}`;
+}
+
+async function removeTempFilesOf(filePath: string): Promise<void> {
+  const directory = path.dirname(filePath);
+  const prefix = `${path.basename(filePath)}${TEMP_SUFFIX}`;
+  const names = await fs.readdir(directory).catch((): string[] => []);
+  for (const name of names.filter((name) => name.startsWith(prefix))) {
+    const tempPath = path.join(directory, name);
+    await fs.chmod(tempPath, 0o600).catch(() => {});
+    await fs.unlink(tempPath).catch(() => {});
+  }
+}
+
+export async function removeTempFiles(
+  manifestPath: string = getManifestPath()
+): Promise<void> {
+  await withManifestLock(manifestPath, async () => {
+    const entries = await readManifest(manifestPath);
+    await Promise.all(entries.map((entry) => removeTempFilesOf(entry.path)));
+  });
 }
 
 async function copyOf(filePath: string): Promise<string | null> {
@@ -340,6 +362,7 @@ export async function writeManagedFile(
 ): Promise<void> {
   await withManifestLock(manifestPath, async () => {
     const entries = await readManifest(manifestPath);
+    await removeTempFilesOf(filePath);
     const tmpPath = tempPathFor(filePath);
     const oldPath = await copyOf(filePath);
     try {
@@ -352,15 +375,12 @@ export async function writeManagedFile(
         withEntry(entries, filePath, content, details)
       );
     } catch (error) {
-      await fs.unlink(tmpPath).catch(() => {});
       await fs.chmod(filePath, 0o600).catch(() => {});
       if (oldPath) await fs.rename(oldPath, filePath);
       else await fs.unlink(filePath).catch(() => {});
       throw error;
-    }
-    if (oldPath) {
-      await fs.chmod(oldPath, 0o600);
-      await fs.unlink(oldPath);
+    } finally {
+      await removeTempFilesOf(filePath);
     }
   });
 }
@@ -398,6 +418,7 @@ export async function forgetManagedFile(
 async function removeIfUnchanged(
   entry: ManagedFileEntry
 ): Promise<"deleted" | "spared" | "failed" | "missing"> {
+  await removeTempFilesOf(entry.path);
   let content: Buffer;
   try {
     content = await fs.readFile(entry.path);

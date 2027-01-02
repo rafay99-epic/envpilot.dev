@@ -12,6 +12,7 @@ import {
   readManifest,
   recordManagedFile,
   releaseProjectFiles,
+  removeTempFiles,
   retryPendingRemovals,
   splitLocal,
   wrapLocal,
@@ -419,6 +420,43 @@ describe("releaseProjectFiles", () => {
     expect((await fs.stat(file)).mode & 0o777).toBe(0o400);
     expect((await fs.readdir(dir)).sort()).toEqual([
       "manifest.json.tmp",
+      "shared.pem",
+    ]);
+  });
+
+  it("removes copies left by a window that was killed while saving", async () => {
+    const leftover = `${file}.tmp-envpilot.0123456789ab`;
+    await write("secret", "proj-a");
+    await fs.writeFile(leftover, "old secret", { mode: 0o400 });
+    await release("proj-a");
+    await expect(fs.access(leftover)).rejects.toThrow();
+
+    await fs.writeFile(leftover, "old secret", { mode: 0o400 });
+    await writeManagedFile(file, "new", 0o600, {}, manifest);
+    await expect(fs.access(leftover)).rejects.toThrow();
+  });
+
+  it("removes those copies even when the file itself is kept or gone", async () => {
+    const leftover = `${file}.tmp-envpilot.0123456789ab`;
+    await write("secret", "proj-a");
+    await fs.writeFile(file, "edited");
+    await fs.writeFile(leftover, "old secret");
+    expect(await release("proj-a")).toMatchObject({ spared: 1 });
+    await expect(fs.access(leftover)).rejects.toThrow();
+
+    await write("secret", "proj-a");
+    await fs.unlink(file);
+    await fs.writeFile(leftover, "old secret");
+    await release("proj-a");
+    await expect(fs.access(leftover)).rejects.toThrow();
+  });
+
+  it("removes the copies of every recorded file at startup", async () => {
+    await write("secret", "proj-a");
+    await fs.writeFile(`${file}.tmp-envpilot.0123456789ab`, "old secret");
+    await removeTempFiles(manifest);
+    expect((await fs.readdir(dir)).sort()).toEqual([
+      "manifest.json",
       "shared.pem",
     ]);
   });

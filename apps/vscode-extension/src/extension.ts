@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import { existsSync } from "fs";
-import { chmod, readdir, stat, unlink } from "fs/promises";
+import { chmod } from "fs/promises";
 import { AuthService } from "./services/auth";
 import { ApiService } from "./services/api";
 import { SyncService } from "./services/sync";
@@ -51,6 +51,7 @@ import { envFileNamesFor } from "./utils/envFiles";
 import {
   purgeManagedFilesFiltered,
   readManifest,
+  removeTempFiles,
   renameManagedFile,
   getManifestPath,
   retryPendingRemovals,
@@ -308,29 +309,6 @@ async function initializeConvexService(): Promise<void> {
     output.error(
       `Failed to initialize Convex service: ${error instanceof Error ? error.message : String(error)}`
     );
-  }
-}
-
-async function sweepStaleTemp(targetPath: string): Promise<void> {
-  const dir = path.dirname(targetPath);
-  const prefix = `${path.basename(targetPath)}.tmp-envpilot.`;
-
-  let entries: string[];
-  try {
-    entries = await readdir(dir);
-  } catch {
-    return;
-  }
-
-  for (const entry of entries) {
-    if (!entry.startsWith(prefix)) continue;
-    const tmpPath = path.join(dir, entry);
-    try {
-      const s = await stat(tmpPath);
-      if (Date.now() - s.mtimeMs > 60_000) {
-        await unlink(tmpPath);
-      }
-    } catch {}
   }
 }
 
@@ -606,13 +584,13 @@ export async function activate(context: vscode.ExtensionContext) {
     }
 
     await retryPendingRemovals();
+    void removeTempFiles().catch(captureError);
 
     convexReady = initializeConvexService();
 
     const session = await authService.getSession();
     activeSessionId = session?.user.id ?? null;
     for (const entry of await readManifest(getManifestPath())) {
-      void sweepStaleTemp(entry.path).catch(captureError);
       if (session && existsSync(entry.path)) {
         clipboardGuardService.protectFile(
           entry.path,
