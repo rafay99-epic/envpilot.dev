@@ -4,7 +4,7 @@ import * as path from "path";
 import type { ApiService } from "../services/api";
 import type { AuthService } from "../services/auth";
 import type { StorageService } from "../utils/storage";
-import type { LinkedProjectInfo } from "../types";
+import type { LinkedDirectory, LinkedProjectInfo } from "../types";
 import { isPathInside } from "../utils/paths";
 
 export interface IntelliSenseDeps {
@@ -18,19 +18,27 @@ export async function resolveProjectForDocument(
   documentPath: string
 ): Promise<{ project: LinkedProjectInfo; environments: string[] } | null> {
   const docDir = path.dirname(documentPath);
+  let closest: {
+    project: LinkedProjectInfo;
+    directory: LinkedDirectory;
+  } | null = null;
   for (const project of await storage.getActiveProjectsMetadata()) {
-    const dir = project.directories.find((d) =>
-      isPathInside(docDir, d.directoryPath)
-    );
-    if (dir) {
-      const environments =
-        dir.environments.length > 0
-          ? dir.environments
-          : [project.defaultEnvironment];
-      return { project, environments };
+    for (const directory of project.directories) {
+      const depth = directory.directoryPath.length;
+      if (!isPathInside(docDir, directory.directoryPath)) continue;
+      if (closest && depth <= closest.directory.directoryPath.length) continue;
+      closest = { project, directory };
     }
   }
-  return null;
+  if (!closest) return null;
+  const { project, directory } = closest;
+  return {
+    project,
+    environments:
+      directory.environments.length > 0
+        ? directory.environments
+        : [project.defaultEnvironment],
+  };
 }
 
 export async function fetchKeyEnvironments(
@@ -41,11 +49,7 @@ export async function fetchKeyEnvironments(
   const perEnv = await Promise.all(
     environments.map(async (environment) => ({
       environment,
-      variables: await api.getVariablesMetadata(
-        project.projectId,
-        environment,
-        project.organizationId
-      ),
+      variables: await api.getVariablesMetadata(project.projectId, environment),
     }))
   );
 

@@ -14,6 +14,7 @@ import {
   getTargetFile,
 } from "../utils/config";
 import { envFileNamesFor } from "../utils/envFiles";
+import { ENV_NAME } from "../services/gitCommitGuard";
 
 const AVAILABLE_ENVIRONMENTS = ["development", "staging", "production"];
 
@@ -78,11 +79,11 @@ export class LinkProjectDialog {
         if (!value) {
           return "Filename is required";
         }
-        if (!value.startsWith(".env")) {
-          return "File should start with .env (e.g., .env.local, .env.development)";
-        }
         if (value.includes("/") || value.includes("\\")) {
           return "Filename cannot contain path separators";
+        }
+        if (!ENV_NAME.test(value)) {
+          return "Use a name like .env, .env.local or .env-local";
         }
         return undefined;
       },

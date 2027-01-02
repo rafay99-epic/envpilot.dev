@@ -16,7 +16,7 @@
 export const APP_VERSIONS = {
   web: "1.76.5",
   cli: "1.27.1",
-  extension: "1.17.4",
+  extension: "1.17.5",
   // JetBrains plugin: `latest` must track what is live on the Marketplace,
   // or the plugin's /api/version poll tells every user they are current.
   // 0.1.0 stays the supported floor — no breaking contract change since.

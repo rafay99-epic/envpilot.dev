@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 vi.mock("vscode", () => ({
-  workspace: { isTrusted: true },
+  workspace: {
+    isTrusted: true,
+    get workspaceFolders() {
+      return [{ uri: { fsPath: openFolder } }];
+    },
+  },
   window: { showWarningMessage: vi.fn() },
   EventEmitter: class<T> {
     private listeners: Array<(value: T) => void> = [];
@@ -32,6 +37,7 @@ import {
   getManifestPath,
 } from "../utils/managedFiles";
 import type { ApiService, SecretFileRow } from "./api";
+import type { ConvexService } from "./convex";
 import type { StorageService } from "../utils/storage";
 import type {
   EnvironmentVariable,
@@ -40,6 +46,7 @@ import type {
 } from "../types";
 
 let dir: string;
+let openFolder = "/nowhere";
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "envpilot-sync-dir-"));
@@ -113,6 +120,7 @@ function setup(options: {
     getLinkedProjectsMetadataV2: () => [...(linked ? [linked] : []), ...others],
     listAccounts: async () => signedIn.map((id) => ({ user: { id } })),
     getActiveProjectsMetadata: async () => (linked ? [linked] : []),
+    getLinkedProjectsV2: async () => (linked ? [linked] : []),
     addLinkedProjectV2: vi.fn(async () => {}),
     addDirectoryToProject: vi.fn(async () => {}),
     removeDirectoryFromProject: vi.fn(async () => {
@@ -175,7 +183,14 @@ describe("SyncService", () => {
     await atSecretFiles;
     const cleanup = sync.cleanupAllDirectories(project);
     expect(storage.removeLinkedProjectV2).toHaveBeenCalled();
-    release([{ _id: "f1", path: "f1.pem", mode: "0600" } as SecretFileRow]);
+    release([
+      {
+        _id: "f1",
+        path: "f1.pem",
+        mode: "0600",
+        environments: ["development"],
+      } as SecretFileRow,
+    ]);
     await Promise.all([pending, cleanup]);
     await expect(fs.access(envPath)).rejects.toThrow();
     await expect(fs.access(join(dir, "f1.pem"))).rejects.toThrow();
@@ -186,7 +201,12 @@ describe("SyncService", () => {
       listSecretFiles: async () =>
         ["f1", "f2"].map(
           (id) =>
-            ({ _id: id, path: `${id}.pem`, mode: "0600" }) as SecretFileRow
+            ({
+              _id: id,
+              path: `${id}.pem`,
+              mode: "0600",
+              environments: ["development"],
+            }) as SecretFileRow
         ),
     });
     await sync.syncDirectory(project, directory);
@@ -205,7 +225,12 @@ describe("SyncService", () => {
   it("an unreadable secret file keeps its manifest record through cleanup", async () => {
     const { sync, project, directory } = setup({
       listSecretFiles: async () => [
-        { _id: "f1", path: "f1.pem", mode: "0600" } as SecretFileRow,
+        {
+          _id: "f1",
+          path: "f1.pem",
+          mode: "0600",
+          environments: ["development"],
+        } as SecretFileRow,
       ],
     });
     await sync.syncDirectory(project, directory);
@@ -298,7 +323,9 @@ describe("SyncService", () => {
     const other = join(nested, ".env");
     await sync.syncDirectory(project, directory);
     await fs.writeFile(other, "OTHER=1\n");
-    await recordManagedFile(other, "OTHER=1\n", undefined, undefined, "p2");
+    await recordManagedFile(other, "OTHER=1\n", undefined, {
+      projectId: "p2",
+    });
 
     await sync.cleanupAllDirectories(project);
 
@@ -333,7 +360,10 @@ describe("SyncService", () => {
     const secret = join(dir, "dev.pem");
     for (const file of [theirs, secret]) {
       await fs.writeFile(file, "x");
-      await recordManagedFile(file, "x", undefined, undefined, "p1", dir);
+      await recordManagedFile(file, "x", undefined, {
+        projectId: "p1",
+        root: dir,
+      });
     }
 
     await sync.cleanupAllDirectories(project);
@@ -380,7 +410,7 @@ describe("SyncService", () => {
     const files = ["parent.pem", ".env"].map((name) => join(nested, name));
     for (const file of files) {
       await fs.writeFile(file, "x");
-      await recordManagedFile(file, "x", undefined, undefined, "p1");
+      await recordManagedFile(file, "x", undefined, { projectId: "p1" });
     }
     project.directories.push({ ...directory, directoryPath: nested });
     storage.removeDirectoryFromProject.mockImplementation(async () => {
@@ -399,8 +429,14 @@ describe("SyncService", () => {
     await fs.mkdir(nested);
     const file = join(nested, ".env");
     await fs.writeFile(file, "x");
-    await recordManagedFile(file, "x", undefined, undefined, "p1", dir);
-    await recordManagedFile(file, "x", undefined, undefined, "p2", nested);
+    await recordManagedFile(file, "x", undefined, {
+      projectId: "p1",
+      root: dir,
+    });
+    await recordManagedFile(file, "x", undefined, {
+      projectId: "p2",
+      root: nested,
+    });
 
     await sync.cleanupAllDirectories(project);
 
@@ -416,7 +452,7 @@ describe("SyncService", () => {
     await fs.mkdir(nested);
     const record = async (file: string, root: string) => {
       await fs.writeFile(file, "x");
-      await recordManagedFile(file, "x", undefined, undefined, "p1", root);
+      await recordManagedFile(file, "x", undefined, { projectId: "p1", root });
     };
     await record(join(nested, "parent.pem"), dir);
     await record(join(nested, "own.pem"), nested);
@@ -441,12 +477,224 @@ describe("SyncService", () => {
     const { sync, project, directory, envPath } = setup({});
     const content = "# Envpilot - Synced Environment Variables\nOTHER=1\n";
     await fs.writeFile(envPath, content);
-    await recordManagedFile(envPath, content, undefined, undefined, "p2");
+    await recordManagedFile(envPath, content, undefined, { projectId: "p2" });
     await sync.syncDirectory(project, {
       ...directory,
       environments: ["staging", "production"],
     });
     expect(await fs.readFile(envPath, "utf-8")).toBe(content);
+  });
+
+  describe("server changes", () => {
+    type Listener = (rows: Array<{ key: string; version: number }>) => void;
+    const watch = (sync: SyncService) => {
+      const listeners: Listener[] = [];
+      sync.setConvexService({
+        subscribeToVariableMetadata: (_: string, __: string, cb: Listener) =>
+          `v${listeners.push(cb)}`,
+        subscribeToSecretFiles: () => "f",
+        unsubscribe: () => {},
+      } as unknown as ConvexService);
+      return listeners;
+    };
+
+    beforeEach(() => {
+      openFolder = dir;
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const at = (version: number) => [{ key: "API_KEY", version }];
+    const calls = (fn: () => unknown, count: number) =>
+      vi.waitFor(() => expect(fn).toHaveBeenCalledTimes(count), {
+        timeout: 4000,
+      });
+
+    it("syncs a change that arrives right before the subscriptions restart", async () => {
+      const getVariables = vi.fn(async () => [variable("API_KEY", "1")]);
+      const { sync } = setup({ getVariables });
+      const listeners = watch(sync);
+      sync.startPeriodicSync();
+      await vi.waitFor(() => expect(listeners).toHaveLength(1));
+      listeners[0](at(1));
+      await calls(getVariables, 1);
+      await vi.waitFor(() =>
+        expect(sync["syncedState"].size).toBeGreaterThan(0)
+      );
+
+      listeners[0](at(2));
+      await sync.refreshSubscriptions();
+      listeners[1](at(2));
+      await calls(getVariables, 2);
+      await vi.waitFor(() =>
+        expect([...sync["syncedState"].values()]).toEqual(["API_KEY:2"])
+      );
+
+      listeners[1](at(2));
+      expect(sync["pendingState"].size).toBe(0);
+    });
+
+    it("syncs again when a change arrives while the first sync is running", async () => {
+      const release: Array<() => void> = [];
+      const getVariables = vi.fn(
+        () =>
+          new Promise<EnvironmentVariable[]>((resolve) => {
+            release.push(() => resolve([variable("API_KEY", "1")]));
+          })
+      );
+      const { sync, project, directory } = setup({ getVariables });
+      const listeners = watch(sync);
+      sync.startPeriodicSync();
+      await vi.waitFor(() => expect(listeners).toHaveLength(1));
+      const first = sync.syncDirectory(project, directory);
+      listeners[0](at(1));
+      listeners[0](at(2));
+      release[0]();
+      await first;
+      await calls(getVariables, 2);
+      release[1]();
+    });
+
+    it.each(["before the pull", "during the pull"])(
+      "follows a change that is undone %s and then made again",
+      async (moment) => {
+        let server = 1;
+        let hold: Promise<void> | undefined;
+        const getVariables = vi.fn(async () => {
+          const value = String(server);
+          await hold;
+          return [variable("API_KEY", value)];
+        });
+        const { sync, envPath } = setup({ getVariables });
+        const listeners = watch(sync);
+        const publish = (version: number) => {
+          server = version;
+          listeners[0](at(version));
+        };
+        const settled = (version: number) =>
+          vi.waitFor(
+            async () => {
+              expect(await fs.readFile(envPath, "utf-8")).toContain(
+                `API_KEY=${version}`
+              );
+              expect([...sync["syncedState"].values()]).toEqual([
+                `API_KEY:${version}`,
+              ]);
+              expect(sync["pendingState"].size).toBe(0);
+            },
+            { timeout: 4000 }
+          );
+        sync.startPeriodicSync();
+        await vi.waitFor(() => expect(listeners).toHaveLength(1));
+        publish(1);
+        await settled(1);
+
+        let release = () => {};
+        if (moment === "during the pull") {
+          hold = new Promise((resolve) => (release = resolve));
+        }
+        publish(2);
+        if (moment === "during the pull") await calls(getVariables, 2);
+        publish(1);
+        release();
+        if (moment === "during the pull") await calls(getVariables, 3);
+        await settled(1);
+        publish(2);
+        await settled(2);
+      },
+      15000
+    );
+
+    it("does not watch until syncing starts, nor while it is paused", async () => {
+      const { sync } = setup({});
+      const listeners = watch(sync);
+      await sync.refreshSubscriptions();
+      expect(listeners).toHaveLength(0);
+      sync.startPeriodicSync();
+      await vi.waitFor(() => expect(listeners).toHaveLength(1));
+      sync.pause();
+      await sync.refreshSubscriptions();
+      expect(listeners).toHaveLength(1);
+    });
+
+    it("a refresh that was already waiting does not outlive a pause", async () => {
+      const { sync } = setup({});
+      const listeners = watch(sync);
+      sync.startPeriodicSync();
+      const refresh = sync.refreshSubscriptions();
+      sync.pause();
+      await refresh;
+      expect(listeners).toHaveLength(0);
+    });
+
+    it("watches only directories inside the open folders", async () => {
+      const { sync } = setup({});
+      const listeners = watch(sync);
+      openFolder = join(dir, "somewhere-else");
+      sync.startPeriodicSync();
+      await sync.refreshSubscriptions();
+      expect(listeners).toHaveLength(0);
+      openFolder = dir;
+      await sync.refreshSubscriptions();
+      expect(listeners).toHaveLength(1);
+    });
+  });
+
+  it("removes a secret file that was deleted on the server", async () => {
+    const file = (id: string) =>
+      ({
+        _id: id,
+        path: `${id}.pem`,
+        mode: "0600",
+        environments: ["development"],
+      }) as SecretFileRow;
+    let files = [file("keep"), file("gone")];
+    const { sync, project, directory } = setup({
+      listSecretFiles: async () => files,
+    });
+    await sync.syncDirectory(project, directory);
+    await fs.access(join(dir, "gone.pem"));
+
+    files = [file("keep")];
+    await sync.syncDirectory(project, directory);
+    await expect(fs.access(join(dir, "gone.pem"))).rejects.toThrow();
+    await fs.access(join(dir, "keep.pem"));
+  });
+
+  it("never mistakes an older link's own target file for a deleted secret file", async () => {
+    const { sync, project, directory } = setup({ writable: false });
+    directory.targetFile = "config";
+    await sync.syncDirectory(project, directory);
+    await sync.syncDirectory(project, directory);
+    expect(await fs.readFile(join(dir, "config"), "utf-8")).toContain(
+      "API_KEY=secret"
+    );
+  });
+
+  it.each([
+    ["another project", { projectId: "p2" }],
+    ["another linked folder", { projectId: "p1", root: "/elsewhere" }],
+  ])("does not replace a secret file that %s synced", async (_, owner) => {
+    const { sync, project, directory } = setup({
+      listSecretFiles: async () => [
+        {
+          _id: "key",
+          path: "key.pem",
+          mode: "0600",
+          environments: ["development"],
+        } as SecretFileRow,
+      ],
+    });
+    const file = join(dir, "key.pem");
+    await fs.writeFile(file, "theirs");
+    await recordManagedFile(file, "theirs", undefined, {
+      root: dir,
+      fromServer: true,
+      ...owner,
+    });
+    await sync.syncDirectory(project, directory);
+    expect(await fs.readFile(file, "utf-8")).toBe("theirs");
   });
 
   it("skip leaves the directory unlinked and the file untouched", async () => {

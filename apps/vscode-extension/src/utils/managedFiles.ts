@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "crypto";
+import { createHash, randomBytes, randomUUID } from "crypto";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
@@ -14,6 +14,7 @@ export interface ManagedFileEntry {
   environments?: string[];
   lastWriter?: string;
   removalPending?: boolean;
+  fromServer?: boolean;
 }
 
 export interface ReleaseResult {
@@ -70,17 +71,34 @@ export function splitLocal(content: string | Buffer): {
   };
 }
 
-export function hashContent(content: string | Buffer): string {
-  return createHash("sha256").update(splitLocal(content).managed).digest("hex");
+export function hashContent(
+  content: string | Buffer,
+  fromServer = false
+): string {
+  const bytes = fromServer ? content : splitLocal(content).managed;
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+export function isUnchanged(
+  entry: Pick<ManagedFileEntry, "sha256" | "fromServer">,
+  content: string | Buffer
+): boolean {
+  return hashContent(content, entry.fromServer) === entry.sha256;
 }
 
 export async function readManifest(
   manifestPath: string
 ): Promise<ManagedFileEntry[]> {
+  return loadManifest(manifestPath).catch(() => []);
+}
+
+export async function loadManifest(
+  manifestPath: string
+): Promise<ManagedFileEntry[]> {
   try {
     const raw = await fs.readFile(manifestPath, "utf-8");
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) throw new Error("Manifest is not a list");
     const entries = parsed.filter(
       (e): e is ManagedFileEntry =>
         typeof e?.path === "string" && typeof e?.sha256 === "string"
@@ -115,8 +133,9 @@ export async function readManifest(
       }
     }
     return entries;
-  } catch {
-    return [];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
   }
 }
 
@@ -247,36 +266,136 @@ async function writeManifest(
   }
 }
 
+const TEMP_SUFFIX = ".tmp-envpilot.";
+
+function tempPathFor(filePath: string): string {
+  return `${filePath}${TEMP_SUFFIX}${randomBytes(6).toString("hex")}`;
+}
+
+async function allowReplacing(filePath: string): Promise<void> {
+  if (process.platform !== "win32") return;
+  await fs.chmod(filePath, 0o600).catch(() => {});
+}
+
+async function removeTempFilesOf(filePath: string): Promise<void> {
+  const directory = path.dirname(filePath);
+  const prefix = `${path.basename(filePath)}${TEMP_SUFFIX}`;
+  const names = await fs.readdir(directory).catch((): string[] => []);
+  for (const name of names.filter((name) => name.startsWith(prefix))) {
+    const tempPath = path.join(directory, name);
+    await allowReplacing(tempPath);
+    await fs.unlink(tempPath).catch(() => {});
+  }
+}
+
+export async function removeTempFiles(
+  manifestPath: string = getManifestPath()
+): Promise<void> {
+  await withManifestLock(manifestPath, async () => {
+    const entries = await readManifest(manifestPath);
+    await Promise.all(entries.map((entry) => removeTempFilesOf(entry.path)));
+  });
+}
+
+async function copyOf(filePath: string): Promise<string | null> {
+  const copyPath = tempPathFor(filePath);
+  const isLinkCopied = await fs
+    .readlink(filePath)
+    .then((target) => fs.symlink(target, copyPath))
+    .then(
+      () => true,
+      () => false
+    );
+  if (isLinkCopied) return copyPath;
+  try {
+    await fs.copyFile(filePath, copyPath, fs.constants.COPYFILE_EXCL);
+    return copyPath;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+type EntryDetails = Pick<
+  ManagedFileEntry,
+  "mode" | "root" | "environments" | "fromServer"
+> & {
+  projectId?: string;
+};
+
+function withEntry(
+  entries: ManagedFileEntry[],
+  filePath: string,
+  content: string | Buffer,
+  { mode, projectId, root, environments, fromServer }: EntryDetails
+): ManagedFileEntry[] {
+  const resolved = path.resolve(filePath);
+  const previous = entries.find((e) => pathsEqual(e.path, resolved));
+  const owners = new Set(previous?.projectIds ?? []);
+  if (projectId) owners.add(projectId);
+
+  return [
+    ...entries.filter((e) => !pathsEqual(e.path, resolved)),
+    {
+      path: resolved,
+      sha256: hashContent(content, fromServer),
+      ...(mode ? { mode } : {}),
+      ...(owners.size > 0 ? { projectIds: [...owners] } : {}),
+      ...(projectId ? { lastWriter: projectId } : {}),
+      ...(root ? { root } : {}),
+      ...(environments ? { environments } : {}),
+      ...(fromServer ? { fromServer } : {}),
+    },
+  ];
+}
+
 export async function recordManagedFile(
   filePath: string,
   content: string | Buffer,
   manifestPath: string = getManifestPath(),
-  mode?: ManagedFileEntry["mode"],
-  projectId?: string,
-  root?: string,
-  environments?: string[]
+  details: EntryDetails = {}
 ): Promise<void> {
   try {
     await withManifestLock(manifestPath, async () => {
-      const resolved = path.resolve(filePath);
       const entries = await readManifest(manifestPath);
-      const previous = entries.find((e) => pathsEqual(e.path, resolved));
-      const owners = new Set(previous?.projectIds ?? []);
-      if (projectId) owners.add(projectId);
-
-      const next = entries.filter((e) => !pathsEqual(e.path, resolved));
-      next.push({
-        path: resolved,
-        sha256: hashContent(content),
-        ...(mode ? { mode } : {}),
-        ...(owners.size > 0 ? { projectIds: [...owners] } : {}),
-        ...(projectId ? { lastWriter: projectId } : {}),
-        ...(root ? { root } : {}),
-        ...(environments ? { environments } : {}),
-      });
-      await writeManifest(manifestPath, next);
+      await writeManifest(
+        manifestPath,
+        withEntry(entries, filePath, content, details)
+      );
     });
   } catch {}
+}
+
+export async function writeManagedFile(
+  filePath: string,
+  content: string,
+  permissions: number,
+  details: EntryDetails,
+  manifestPath: string = getManifestPath()
+): Promise<void> {
+  await withManifestLock(manifestPath, async () => {
+    const entries = await readManifest(manifestPath);
+    await removeTempFilesOf(filePath);
+    const tmpPath = tempPathFor(filePath);
+    const oldPath = await copyOf(filePath);
+    try {
+      await fs.writeFile(tmpPath, content, { mode: 0o600, flag: "wx" });
+      await fs.chmod(tmpPath, permissions);
+      await allowReplacing(filePath);
+      await fs.rename(tmpPath, filePath);
+      await writeManifest(
+        manifestPath,
+        withEntry(entries, filePath, content, details)
+      );
+    } catch (error) {
+      await allowReplacing(filePath);
+      if (oldPath) await fs.rename(oldPath, filePath);
+      else await fs.unlink(filePath).catch(() => {});
+      throw error;
+    } finally {
+      await removeTempFilesOf(filePath);
+    }
+  });
 }
 
 export async function renameManagedFile(
@@ -312,6 +431,7 @@ export async function forgetManagedFile(
 async function removeIfUnchanged(
   entry: ManagedFileEntry
 ): Promise<"deleted" | "spared" | "failed" | "missing"> {
+  await removeTempFilesOf(entry.path);
   let content: Buffer;
   try {
     content = await fs.readFile(entry.path);
@@ -320,14 +440,14 @@ async function removeIfUnchanged(
       ? "missing"
       : "failed";
   }
-  if (hashContent(content) !== entry.sha256) return "spared";
+  if (!isUnchanged(entry, content)) return "spared";
 
-  const { local } = splitLocal(content);
-  const tmpPath = `${entry.path}.tmp-envpilot.${process.pid}.restore`;
+  const local = entry.fromServer ? null : splitLocal(content).local;
+  const tmpPath = tempPathFor(entry.path);
   try {
     await fs.chmod(entry.path, 0o600);
     if (local?.trim()) {
-      await fs.writeFile(tmpPath, local, { mode: 0o600 });
+      await fs.writeFile(tmpPath, local, { mode: 0o600, flag: "wx" });
       await fs.rename(tmpPath, entry.path);
     } else {
       await fs.unlink(entry.path);

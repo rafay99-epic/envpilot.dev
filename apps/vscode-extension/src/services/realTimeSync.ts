@@ -120,20 +120,6 @@ export class RealTimeSyncService {
     this.syncService.setConnectionState("disconnected");
   }
 
-  pause(): void {
-    if (!this.isRunning && !this.reconnectTimer) return;
-    console.log("[RealTimeSync] Pausing WebSocket subscriptions (idle)");
-    this.isRunning = false;
-    this.teardownSubscriptions();
-    this.stopReconnectTimer();
-    this.syncService.setConnectionState("disconnected");
-  }
-
-  async resume(): Promise<void> {
-    if (this.isRunning) return;
-    await this.startRealTimeSync();
-  }
-
   private startReconnectTimer(): void {
     if (this.reconnectTimer) return;
     this.reconnectTimer = setInterval(() => {
@@ -183,7 +169,7 @@ export class RealTimeSyncService {
       this.isRunning = false;
       this.teardownSubscriptions();
       await this.startRealTimeSync();
-      this.syncService.startPeriodicSync();
+      await this.syncService.refreshSubscriptions();
     } catch (error) {
       captureError(error, { phase: "realtime-reconnect" });
       console.error("[RealTimeSync] Reconnect attempt failed:", error);

@@ -67,3 +67,29 @@ test("renewing extends this machine's links and never revives a revoked one", as
   expect(await renew("desktop")).toEqual({ renewed: 0 });
   expect(await links(world)).toEqual([]);
 });
+
+test("a person lists only their own project assignments", async () => {
+  const world = await createWorld();
+  const mine = (name: "lead" | "colleague") =>
+    world[name].convex.query(api.features.projects.members.listForCaller, {});
+
+  expect((await mine("lead")).map((row) => row.projectId)).toEqual([
+    world.projectId,
+  ]);
+  expect(await mine("colleague")).toEqual([]);
+
+  await world.owner.convex.mutation(
+    api.features.projects.members.setMemberEnvironments,
+    {
+      projectId: world.projectId,
+      userId: world.dev.userId,
+      environments: ["development"],
+    }
+  );
+  expect(
+    await world.dev.convex.query(
+      api.features.projects.members.listForCaller,
+      {}
+    )
+  ).toEqual([{ projectId: world.projectId, environments: ["development"] }]);
+});

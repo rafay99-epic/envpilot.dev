@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { spawnSync } from "child_process";
-import * as fs from "fs/promises";
+import builtinFs, * as fs from "fs/promises";
+import { syncBuiltinESMExports } from "module";
 import * as os from "os";
 import * as path from "path";
 import {
@@ -12,9 +13,11 @@ import {
   readManifest,
   recordManagedFile,
   releaseProjectFiles,
+  removeTempFiles,
   retryPendingRemovals,
   splitLocal,
   wrapLocal,
+  writeManagedFile,
 } from "./managedFiles";
 
 describe("managedFiles", () => {
@@ -352,7 +355,7 @@ describe("releaseProjectFiles", () => {
 
   const write = async (content: string, projectId: string) => {
     await fs.writeFile(file, content);
-    await recordManagedFile(file, content, manifest, undefined, projectId);
+    await recordManagedFile(file, content, manifest, { projectId: projectId });
   };
   const release = (projectId: string) =>
     releaseProjectFiles(projectId, () => true, undefined, manifest);
@@ -382,6 +385,135 @@ describe("releaseProjectFiles", () => {
     expect((await readManifest(manifest))[0].projectIds).toEqual(["proj-a"]);
   });
 
+  it("writes the file and its record as one step across windows", async () => {
+    await Promise.all(
+      ["one", "two", "three"].map((content) =>
+        writeManagedFile(
+          file,
+          content,
+          0o400,
+          { mode: "writable", projectId: "proj-a" },
+          manifest
+        )
+      )
+    );
+    const [entry] = await readManifest(manifest);
+    expect(entry.sha256).toBe(hashContent(await fs.readFile(file)));
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o400);
+  });
+
+  it("never leaves a secret on disk that it could not record", async () => {
+    await fs.mkdir(`${manifest}.tmp`);
+    await expect(
+      writeManagedFile(file, "secret", 0o600, {}, manifest)
+    ).rejects.toThrow();
+    await expect(fs.access(file)).rejects.toThrow();
+  });
+
+  it("puts the old file back when it could not record the new one", async () => {
+    const old = `K=1\n${wrapLocal("MINE=1")}`;
+    await fs.writeFile(file, old, { mode: 0o400 });
+    await fs.mkdir(`${manifest}.tmp`);
+    await expect(
+      writeManagedFile(file, "K=2", 0o600, {}, manifest)
+    ).rejects.toThrow();
+    expect(await fs.readFile(file, "utf-8")).toBe(old);
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o400);
+    expect((await fs.readdir(dir)).sort()).toEqual([
+      "manifest.json.tmp",
+      "shared.pem",
+    ]);
+  });
+
+  it("removes copies left by a window that was killed while saving", async () => {
+    const leftover = `${file}.tmp-envpilot.0123456789ab`;
+    await write("secret", "proj-a");
+    await fs.writeFile(leftover, "old secret", { mode: 0o400 });
+    await release("proj-a");
+    await expect(fs.access(leftover)).rejects.toThrow();
+
+    await fs.writeFile(leftover, "old secret", { mode: 0o400 });
+    await writeManagedFile(file, "new", 0o600, {}, manifest);
+    await expect(fs.access(leftover)).rejects.toThrow();
+  });
+
+  it("removes those copies even when the file itself is kept or gone", async () => {
+    const leftover = `${file}.tmp-envpilot.0123456789ab`;
+    await write("secret", "proj-a");
+    await fs.writeFile(file, "edited");
+    await fs.writeFile(leftover, "old secret");
+    expect(await release("proj-a")).toMatchObject({ spared: 1 });
+    await expect(fs.access(leftover)).rejects.toThrow();
+
+    await write("secret", "proj-a");
+    await fs.unlink(file);
+    await fs.writeFile(leftover, "old secret");
+    await release("proj-a");
+    await expect(fs.access(leftover)).rejects.toThrow();
+  });
+
+  it("removes the copies of every recorded file at startup", async () => {
+    await write("secret", "proj-a");
+    await fs.writeFile(`${file}.tmp-envpilot.0123456789ab`, "old secret");
+    await removeTempFiles(manifest);
+    expect((await fs.readdir(dir)).sort()).toEqual([
+      "manifest.json",
+      "shared.pem",
+    ]);
+  });
+
+  it("puts a symlink back as a symlink, and leaves its target alone", async () => {
+    const target = path.join(dir, "target");
+    await fs.writeFile(target, "theirs", { mode: 0o640 });
+    await fs.symlink(target, file);
+    await fs.mkdir(`${manifest}.tmp`);
+    await expect(
+      writeManagedFile(file, "new", 0o600, {}, manifest)
+    ).rejects.toThrow();
+    expect(await fs.readlink(file)).toBe(target);
+    expect(await fs.readFile(target, "utf-8")).toBe("theirs");
+    expect((await fs.stat(target)).mode & 0o777).toBe(0o640);
+  });
+
+  it("still replaces a symlink where creating symlinks is not allowed", async () => {
+    const target = path.join(dir, "target");
+    await fs.writeFile(target, "theirs");
+    await fs.symlink(target, file);
+    const symlink = builtinFs.symlink;
+    builtinFs.symlink = async () => {
+      throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+    };
+    syncBuiltinESMExports();
+    try {
+      await writeManagedFile(file, "new", 0o600, {}, manifest);
+    } finally {
+      builtinFs.symlink = symlink;
+      syncBuiltinESMExports();
+    }
+    expect(await fs.readFile(file, "utf-8")).toBe("new");
+    expect(await fs.readFile(target, "utf-8")).toBe("theirs");
+  });
+
+  it("leaves no copy of the old file behind after a write", async () => {
+    await fs.writeFile(file, "old", { mode: 0o400 });
+    await writeManagedFile(file, "new", 0o400, {}, manifest);
+    expect(await fs.readFile(file, "utf-8")).toBe("new");
+    expect((await fs.readdir(dir)).sort()).toEqual([
+      "manifest.json",
+      "shared.pem",
+    ]);
+  });
+
+  it("keeps a downloaded file the user edited between our section comments", async () => {
+    const details = { projectId: "proj-a", fromServer: true };
+    const original = `x\n${wrapLocal("A=1")}`;
+    await recordManagedFile(file, original, manifest, details);
+    const edited = `x\n${wrapLocal("A=2")}`;
+    await fs.writeFile(file, edited);
+    expect(await release("proj-a")).toMatchObject({ deleted: 0, spared: 1 });
+    expect(await fs.readFile(file, "utf-8")).toBe(edited);
+  });
+
   it("names a file it could not delete and removes it on a later retry", async () => {
     await write("secret", "proj-a");
     await fs.chmod(dir, 0o500);
@@ -405,6 +537,18 @@ describe("releaseProjectFiles", () => {
     } finally {
       await fs.rm(held, { force: true });
     }
+  });
+
+  it("deletes a downloaded secret file whole, even if it holds our section comments", async () => {
+    const file = path.join(dir, "key.pem");
+    const content = `x\n${wrapLocal("SECRET=token")}`;
+    await fs.writeFile(file, content);
+    await recordManagedFile(file, content, manifest, {
+      projectId: "proj-a",
+      fromServer: true,
+    });
+    await releaseProjectFiles("proj-a", () => true, undefined, manifest);
+    await expect(fs.access(file)).rejects.toThrow();
   });
 
   it("migrates the single-owner shape written by earlier builds", async () => {
@@ -436,9 +580,9 @@ describe("manifest locking", () => {
     await fs.writeFile(file, "bytes");
 
     await Promise.all([
-      recordManagedFile(file, "bytes", manifest, undefined, "proj-a"),
-      recordManagedFile(file, "bytes", manifest, undefined, "proj-b"),
-      recordManagedFile(file, "bytes", manifest, undefined, "proj-c"),
+      recordManagedFile(file, "bytes", manifest, { projectId: "proj-a" }),
+      recordManagedFile(file, "bytes", manifest, { projectId: "proj-b" }),
+      recordManagedFile(file, "bytes", manifest, { projectId: "proj-c" }),
     ]);
 
     const entries = await readManifest(manifest);
@@ -462,7 +606,7 @@ describe("manifest locking", () => {
   it("releases the lock so later writers are not blocked by a dead one", async () => {
     const file = path.join(dir, "a.pem");
     await fs.writeFile(file, "x");
-    await recordManagedFile(file, "x", manifest, undefined, "proj-a");
+    await recordManagedFile(file, "x", manifest, { projectId: "proj-a" });
     await expect(fs.access(`${manifest}.lock`)).rejects.toBeTruthy();
   });
 
@@ -474,7 +618,7 @@ describe("manifest locking", () => {
 
     const file = path.join(dir, "b.pem");
     await fs.writeFile(file, "y");
-    await recordManagedFile(file, "y", manifest, undefined, "proj-a");
+    await recordManagedFile(file, "y", manifest, { projectId: "proj-a" });
 
     const entries = await readManifest(manifest);
     expect(entries).toHaveLength(1);

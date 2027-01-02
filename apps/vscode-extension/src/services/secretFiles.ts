@@ -9,7 +9,7 @@ import {
   writeSecretFile,
   type FileStatus,
 } from "@envpilot/secret-files";
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, statSync } from "node:fs";
 import type { ApiService, SecretFileRow } from "./api";
 
 export {
@@ -36,16 +36,35 @@ export interface MaterialiseResult {
   failed: Array<{ path: string; message: string }>;
 }
 
+const isCaseInsensitive =
+  process.platform === "darwin" || process.platform === "win32";
+
+export function selectSecretFiles(
+  files: SecretFileRow[],
+  environments: string[]
+): SecretFileRow[] {
+  const byPath = new Map<string, SecretFileRow>();
+  for (const environment of environments) {
+    for (const file of files) {
+      if (!file.environments.includes(environment)) continue;
+      const key = isCaseInsensitive ? file.path.toLowerCase() : file.path;
+      if (!byPath.has(key)) byPath.set(key, file);
+    }
+  }
+  return [...byPath.values()];
+}
+
 export async function materialiseSecretFiles(
   api: ApiService,
-  projectId: string,
-  environment: string,
+  listed: SecretFileRow[],
+  environments: string[],
   root: string,
   options: {
     force?: boolean;
     forcePaths?: string[];
     onWritten?: (file: WrittenSecretFile, contents: Buffer) => Promise<void>;
     setSyncing?: (syncing: boolean) => void;
+    isUntouchedCopy?: (absolutePath: string) => Promise<boolean>;
   } = {}
 ): Promise<MaterialiseResult> {
   const result: MaterialiseResult = {
@@ -56,7 +75,7 @@ export async function materialiseSecretFiles(
   };
 
   const files: SecretFileRow[] = [];
-  for (const file of await api.listSecretFiles(projectId, environment)) {
+  for (const file of selectSecretFiles(listed, environments)) {
     try {
       assertSafeSecretFilePath(file.path);
       files.push(file);
@@ -88,7 +107,8 @@ export async function materialiseSecretFiles(
         options.force &&
         (options.forcePaths === undefined ||
           options.forcePaths.includes(file.path))
-      )
+      ) &&
+      !(await isUntouched(root, file.path, options.isUntouchedCopy))
     ) {
       result.conflicts.push(file.path);
     } else {
@@ -128,7 +148,7 @@ export async function materialiseSecretFiles(
         const content = await api.getSecretFileContent(file._id);
         assertSafeSecretFilePath(content.path);
         const bytes = Buffer.from(content.content, "base64");
-        const absolutePath = await writeSecretFile(
+        const absolutePath = await replaceSecretFile(
           root,
           content.path,
           bytes,
@@ -155,4 +175,34 @@ export async function materialiseSecretFiles(
   }
 
   return result;
+}
+
+async function replaceSecretFile(
+  ...args: Parameters<typeof writeSecretFile>
+): Promise<string> {
+  const [root, filePath] = args;
+  const existing = resolveInsideRoot(root, filePath);
+  if (process.platform !== "win32" || !existsSync(existing)) {
+    return writeSecretFile(...args);
+  }
+  const { mode } = statSync(existing);
+  chmodSync(existing, 0o600);
+  try {
+    return await writeSecretFile(...args);
+  } catch (error) {
+    chmodSync(existing, mode);
+    throw error;
+  }
+}
+
+async function isUntouched(
+  root: string,
+  filePath: string,
+  check?: (absolutePath: string) => Promise<boolean>
+): Promise<boolean> {
+  try {
+    return (await check?.(resolveInsideRoot(root, filePath))) ?? false;
+  } catch {
+    return false;
+  }
 }

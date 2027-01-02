@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type * as vscode from "vscode";
 
 import { StorageService } from "./storage";
@@ -188,8 +188,11 @@ describe("StorageService account cache", () => {
     );
     expect((await storage.getAuthSession())?.refreshToken).toBe("rt-u1");
 
+    const changed = vi.fn();
+    storage.onAccountsChanged(changed);
     context.fireSecretChange("envpilot.authAccounts");
     expect((await storage.getAuthSession())?.refreshToken).toBe("rt-rotated");
+    expect(changed).toHaveBeenCalledTimes(1);
   });
 
   it("a dead session leaves no active account instead of promoting another", async () => {

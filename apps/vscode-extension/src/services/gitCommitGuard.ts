@@ -11,7 +11,7 @@ import { isPathInside } from "../utils/paths";
 
 const execFileAsync = promisify(execFile);
 
-const ENV_NAME = /^\.env($|\.)/;
+export const ENV_NAME = /^\.env($|[._-])/;
 const ENV_TEMPLATE_NAME = /\.env\.(example|sample|template|dist)$/;
 const INDEX_DELETED = 2;
 const SHELL_SHEBANG = /^#!\s*\S*\/(?:env\s+)?(?:ba)?sh(?:\s|$)/;
@@ -20,8 +20,8 @@ const TOP_LEVEL_EXIT = /^exit\b/m;
 const HOOK_START_MARKER = "# ENVPILOT_GUARD_START";
 const HOOK_END_MARKER = "# ENVPILOT_GUARD_END";
 
-const HOOK_BLOCK = `${HOOK_START_MARKER} - Do not remove. Installed by Envpilot VS Code extension.
-ENV_FILES=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '(^|/)\\.env($|\\.)' | grep -vE '\\.env\\.(example|sample|template|dist)$' || true)
+export const HOOK_BLOCK = `${HOOK_START_MARKER} - Do not remove. Installed by Envpilot VS Code extension.
+ENV_FILES=$(git diff --cached --name-only -z --diff-filter=ACMR | tr '\\0' '\\n' | grep -E '(^|/)\\.env($|[._-][^/]*$)' | grep -vE '\\.env\\.(example|sample|template|dist)$' || true)
 if [ -n "$ENV_FILES" ]; then
   echo ""
   echo "\\033[1;31mERROR:\\033[0m Envpilot commit guard blocked this commit."
@@ -61,7 +61,14 @@ export class GitCommitGuardService {
   private lastWarningTime = 0;
   private static readonly WARNING_DEBOUNCE_MS = 5000;
 
-  constructor(private linkedDirectories: () => string[]) {}
+  constructor(
+    private linkedDirectories: () => string[],
+    private onHookSkipped: (repoRoot: string) => void = () => {}
+  ) {}
+
+  private isLinked(repoRoot: string): boolean {
+    return this.linkedDirectories().some((dir) => isPathInside(dir, repoRoot));
+  }
 
   initialize(): Promise<void> {
     this.initialized ??= this.initializeGitApi();
@@ -158,6 +165,7 @@ export class GitCommitGuardService {
   }
 
   private async checkAndUnstageEnvFiles(repo: Repository): Promise<void> {
+    if (!this.isLinked(repo.rootUri.fsPath)) return;
     const envFiles = repo.state.indexChanges.filter(
       (change) =>
         change.status !== INDEX_DELETED && isGuardedEnvFile(change.uri.fsPath)
@@ -223,9 +231,7 @@ export class GitCommitGuardService {
   }
 
   private async installHookIfLinked(repoRoot: string): Promise<boolean> {
-    if (!this.linkedDirectories().some((dir) => isPathInside(dir, repoRoot))) {
-      return false;
-    }
+    if (!this.isLinked(repoRoot)) return false;
     try {
       const hook = await this.hookPath(repoRoot);
       if (!hook) return false;
@@ -233,6 +239,7 @@ export class GitCommitGuardService {
         output.warn(
           `Commit guard hook skipped for ${repoRoot}: core.hooksPath points outside .git.`
         );
+        this.onHookSkipped(repoRoot);
         return false;
       }
       const hookPath = hook.path;
@@ -243,6 +250,7 @@ export class GitCommitGuardService {
         output.warn(
           `Commit guard hook skipped: ${hookPath} is not a sh/bash script.`
         );
+        this.onHookSkipped(repoRoot);
         return false;
       }
 
