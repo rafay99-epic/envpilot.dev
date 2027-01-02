@@ -148,6 +148,10 @@ export async function materialiseSecretFiles(
         const content = await api.getSecretFileContent(file._id);
         assertSafeSecretFilePath(content.path);
         const bytes = Buffer.from(content.content, "base64");
+        const existing = resolveInsideRoot(root, content.path);
+        if (process.platform === "win32" && existsSync(existing)) {
+          chmodSync(existing, 0o600);
+        }
         const absolutePath = await writeSecretFile(
           root,
           content.path,
