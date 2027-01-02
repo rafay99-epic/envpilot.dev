@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { spawnSync } from "child_process";
-import * as fs from "fs/promises";
+import builtinFs, * as fs from "fs/promises";
+import { syncBuiltinESMExports } from "module";
 import * as os from "os";
 import * as path from "path";
 import {
@@ -472,6 +473,25 @@ describe("releaseProjectFiles", () => {
     expect(await fs.readlink(file)).toBe(target);
     expect(await fs.readFile(target, "utf-8")).toBe("theirs");
     expect((await fs.stat(target)).mode & 0o777).toBe(0o640);
+  });
+
+  it("still replaces a symlink where creating symlinks is not allowed", async () => {
+    const target = path.join(dir, "target");
+    await fs.writeFile(target, "theirs");
+    await fs.symlink(target, file);
+    const symlink = builtinFs.symlink;
+    builtinFs.symlink = async () => {
+      throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+    };
+    syncBuiltinESMExports();
+    try {
+      await writeManagedFile(file, "new", 0o600, {}, manifest);
+    } finally {
+      builtinFs.symlink = symlink;
+      syncBuiltinESMExports();
+    }
+    expect(await fs.readFile(file, "utf-8")).toBe("new");
+    expect(await fs.readFile(target, "utf-8")).toBe("theirs");
   });
 
   it("leaves no copy of the old file behind after a write", async () => {

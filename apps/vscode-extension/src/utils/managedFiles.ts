@@ -299,11 +299,14 @@ export async function removeTempFiles(
 
 async function copyOf(filePath: string): Promise<string | null> {
   const copyPath = tempPathFor(filePath);
-  const linkTarget = await fs.readlink(filePath).catch(() => null);
-  if (linkTarget !== null) {
-    await fs.symlink(linkTarget, copyPath);
-    return copyPath;
-  }
+  const isLinkCopied = await fs
+    .readlink(filePath)
+    .then((target) => fs.symlink(target, copyPath))
+    .then(
+      () => true,
+      () => false
+    );
+  if (isLinkCopied) return copyPath;
   try {
     await fs.copyFile(filePath, copyPath, fs.constants.COPYFILE_EXCL);
     return copyPath;
