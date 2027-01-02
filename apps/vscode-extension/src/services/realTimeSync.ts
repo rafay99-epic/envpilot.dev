@@ -392,7 +392,7 @@ export class RealTimeSyncService {
       );
       return projectsOnDevice(records, await this.getDeviceId());
     } catch (err) {
-      captureError(err, { phase: "access-recheck" });
+      if (!this.recheckNeeded) captureError(err, { phase: "access-recheck" });
       return null;
     }
   }
@@ -450,15 +450,7 @@ export class RealTimeSyncService {
             )
           );
         }
-        await this.storage.setPendingUnlinks(
-          this.storage
-            .getPendingUnlinks()
-            .filter(
-              (other) =>
-                other.projectId !== unlink.projectId ||
-                other.accountId !== accountId
-            )
-        );
+        await this.storage.removePendingUnlink(unlink);
       } catch (err) {
         captureError(err, { phase: "unlink-retry" });
       }

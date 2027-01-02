@@ -118,21 +118,51 @@ const LOCK_RENEW_MS = 2_000;
 const LOCK_RETRY_MS = 25;
 const LOCK_MAX_WAIT_MS = 60_000;
 
-async function isHolderGone(lockPath: string): Promise<boolean> {
-  const pid = Number(await fs.readFile(lockPath, "utf-8").catch(() => ""));
+function isHolderGone(holder: string): boolean {
+  const pid = Number.parseInt(holder, 10);
   return pid > 0 && !isPidAlive(pid);
 }
 
-async function createLock(lockPath: string): Promise<void> {
+function readLock(lockPath: string): Promise<string | null> {
+  return fs.readFile(lockPath, "utf-8").catch(() => null);
+}
+
+function ageOf(filePath: string): Promise<number> {
+  return fs.stat(filePath).then(
+    (s) => Date.now() - s.mtimeMs,
+    () => 0
+  );
+}
+
+async function createLock(lockPath: string, holder: string): Promise<void> {
   const claimPath = `${lockPath}.${randomUUID()}`;
-  await fs.writeFile(claimPath, String(process.pid));
+  await fs.writeFile(claimPath, holder);
   try {
     await fs.link(claimPath, lockPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
-    await fs.writeFile(lockPath, String(process.pid), { flag: "wx" });
+    await fs.writeFile(lockPath, holder, { flag: "wx" });
   } finally {
     await fs.unlink(claimPath).catch(() => {});
+  }
+}
+
+async function removeLockOf(lockPath: string, holder: string): Promise<void> {
+  const id = createHash("sha256").update(holder).digest("hex").slice(0, 16);
+  const markerPath = `${lockPath}.${id}.gone`;
+  try {
+    await fs.writeFile(markerPath, "", { flag: "wx" });
+  } catch {
+    if ((await ageOf(markerPath)) > LOCK_STALE_MS) {
+      await fs.unlink(markerPath).catch(() => {});
+    }
+    return;
+  }
+  try {
+    if ((await readLock(lockPath)) === holder) await fs.unlink(lockPath);
+  } catch {
+  } finally {
+    await fs.unlink(markerPath).catch(() => {});
   }
 }
 
@@ -143,20 +173,20 @@ async function withFileLock<T>(
   const lockPath = `${manifestPath}.lock`;
   await fs.mkdir(path.dirname(lockPath), { recursive: true });
 
+  const self = `${process.pid}:${randomUUID()}`;
   const deadline = Date.now() + LOCK_MAX_WAIT_MS;
   for (;;) {
     try {
-      await createLock(lockPath);
+      await createLock(lockPath, self);
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const age = await fs
-        .stat(lockPath)
-        .then((s) => Date.now() - s.mtimeMs)
-        .catch(() => 0);
-      if (age > LOCK_STALE_MS || (await isHolderGone(lockPath))) {
-        await fs.unlink(lockPath).catch(() => {});
-        continue;
+      const holder = await readLock(lockPath);
+      if (
+        holder !== null &&
+        (isHolderGone(holder) || (await ageOf(lockPath)) > LOCK_STALE_MS)
+      ) {
+        await removeLockOf(lockPath, holder);
       }
       if (Date.now() > deadline) {
         throw new Error("Timed out waiting for the managed-file manifest lock");
@@ -175,7 +205,9 @@ async function withFileLock<T>(
     return await fn();
   } finally {
     clearInterval(heartbeat);
-    await fs.unlink(lockPath).catch(() => {});
+    if ((await readLock(lockPath)) === self) {
+      await fs.unlink(lockPath).catch(() => {});
+    }
   }
 }
 

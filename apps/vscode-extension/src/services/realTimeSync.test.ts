@@ -127,8 +127,8 @@ function setup(
     listAccounts: async () => sessions,
     claimProject,
     getPendingUnlinks: () => pendingUnlinks,
-    setPendingUnlinks: async (next: PendingUnlink[]) => {
-      pendingUnlinks = next;
+    removePendingUnlink: async (unlink: PendingUnlink) => {
+      pendingUnlinks = pendingUnlinks.filter((other) => other !== unlink);
     },
   } as unknown as StorageService;
   const service = new RealTimeSyncService(

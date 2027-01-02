@@ -160,17 +160,41 @@ function isFileOf(
   projectId: string
 ): boolean {
   if (entry.projectIds && !entry.projectIds.includes(projectId)) return false;
-  if (entry.root) return pathsEqual(entry.root, directory.directoryPath);
+  if (entry.root && entry.lastWriter === projectId) {
+    return pathsEqual(entry.root, directory.directoryPath);
+  }
+  if (entry.projectIds) {
+    return isPathInside(entry.path, toPlatformPath(directory.directoryPath));
+  }
+  return isEnvFileOf(directory, entry.path);
+}
 
+function isEnvFileOf(directory: LinkedDirectory, filePath: string): boolean {
   const directoryPath = toPlatformPath(directory.directoryPath);
-  if (entry.projectIds) return isPathInside(entry.path, directoryPath);
   return [...envFileNamesFor(directory).values(), directory.targetFile].some(
     (name) => {
       const file = path.resolve(directoryPath, name);
       return (
-        pathsEqual(file, entry.path) || entry.path.startsWith(`${file}.backup-`)
+        pathsEqual(file, filePath) || filePath.startsWith(`${file}.backup-`)
       );
     }
+  );
+}
+
+function isHeldBy(
+  other: LinkedDirectory,
+  released: LinkedDirectory,
+  entry: ManagedFileEntry
+): boolean {
+  if (isEnvFileOf(other, entry.path)) return true;
+  if (isEnvFileOf(released, entry.path)) return false;
+  if (pathsEqual(other.directoryPath, released.directoryPath)) {
+    return released.environments.every((environment) =>
+      other.environments.includes(environment)
+    );
+  }
+  return (
+    !entry.root && isPathInside(entry.path, toPlatformPath(other.directoryPath))
   );
 }
 
@@ -1026,36 +1050,46 @@ export class SyncService {
     const signedIn = new Set(
       (await this.storage.listAccounts()).map((account) => account.user.id)
     );
-    const heldByOthers = this.storage
+    const remaining = this.storage
       .getLinkedProjectsMetadataV2()
-      .filter(
-        (p) =>
-          p.projectId === projectId &&
-          p.accountId !== undefined &&
-          p.accountId !== accountId &&
-          signedIn.has(p.accountId)
-      )
-      .flatMap((p) => p.directories);
-    const released = directories.filter(
-      (directory) =>
-        !heldByOthers.some((other) =>
-          pathsEqual(other.directoryPath, directory.directoryPath)
-        )
-    );
+      .filter((p) => p.projectId === projectId)
+      .flatMap((p) =>
+        p.accountId === accountId
+          ? p.directories.filter(
+              (other) =>
+                !directories.some((directory) =>
+                  pathsEqual(directory.directoryPath, other.directoryPath)
+                )
+            )
+          : p.accountId !== undefined && signedIn.has(p.accountId)
+            ? p.directories
+            : []
+      );
 
     const result = await releaseProjectFiles(
       projectId,
       (entry) =>
-        released.some((directory) => isFileOf(directory, entry, projectId)),
+        directories.some(
+          (directory) =>
+            isFileOf(directory, entry, projectId) &&
+            !remaining.some((other) => isHeldBy(other, directory, entry))
+        ),
       (filePath) => {
         this.fileProtection?.unwatchFile(filePath);
         this.clipboardGuard?.unprotectFile(filePath);
       }
     );
 
-    for (const directory of released) {
+    for (const directory of directories) {
       const derived = new Set(envFileNamesFor(directory).values());
-      if (!derived.has(directory.targetFile)) {
+      const targetPath = path.resolve(
+        toPlatformPath(directory.directoryPath),
+        directory.targetFile
+      );
+      if (
+        !derived.has(directory.targetFile) &&
+        !remaining.some((other) => isEnvFileOf(other, targetPath))
+      ) {
         await this.unlinkDirFile(
           projectId,
           directory.directoryPath,

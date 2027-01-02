@@ -221,6 +221,7 @@ async function applySession(session: AuthSession | null): Promise<void> {
   const sessionId = session?.user.id ?? null;
   if (sessionId === activeSessionId) return;
   activeSessionId = sessionId;
+  cloakService.limitReveal([]);
   apiService.clearCache();
   convexService?.reauthenticate();
   if (session) {
@@ -475,6 +476,10 @@ export async function activate(context: vscode.ExtensionContext) {
     syncService.onSyncComplete(() => {
       envCodeLensProvider.refresh();
       cloakService.refresh();
+      void syncService
+        .listRevealableFiles()
+        .then((files) => cloakService.limitReveal(files))
+        .catch(captureError);
       void updateContextFlags().catch(captureError);
       void maybeShowUnsyncNotice(context);
     }),
@@ -1201,6 +1206,8 @@ async function handleUnlinkProject(item?: ProjectTreeItem): Promise<void> {
       return;
     }
 
+    const accountId =
+      targetProject.accountId ?? (await authService.getActiveAccountId());
     const { failed } = await syncService.cleanupAllDirectories(targetProject);
     const deviceId = await getDeviceId(storageService.getContext());
     await apiService
@@ -1210,16 +1217,12 @@ async function handleUnlinkProject(item?: ProjectTreeItem): Promise<void> {
         output.warn("The server did not confirm the unlink, will retry", {
           error: err instanceof Error ? err.message : String(err),
         });
-        const accountId = await authService.getActiveAccountId();
         if (!accountId) return;
-        await storageService.setPendingUnlinks([
-          ...storageService.getPendingUnlinks(),
-          {
-            projectId: targetProject.projectId,
-            accountId,
-            requestedAt: Date.now(),
-          },
-        ]);
+        await storageService.addPendingUnlink({
+          projectId: targetProject.projectId,
+          accountId,
+          requestedAt: Date.now(),
+        });
       });
 
     if (failed.length > 0) {

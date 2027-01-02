@@ -319,6 +319,67 @@ describe("SyncService", () => {
     await expect(fs.access(envPath)).rejects.toThrow();
   });
 
+  it("deletes an account's own files when another account links the folder for other environments", async () => {
+    const { sync, project, directory, others, signedIn, envPath } = setup({});
+    const shared = { ...directory, environments: ["production"] };
+    others.push({
+      ...project,
+      accountId: "u2",
+      directories: [{ ...shared, targetFile: ".env.production" }],
+    });
+    signedIn.push("u2");
+    await sync.syncDirectory(project, directory);
+    const theirs = join(dir, ".env.production");
+    const secret = join(dir, "dev.pem");
+    for (const file of [theirs, secret]) {
+      await fs.writeFile(file, "x");
+      await recordManagedFile(file, "x", undefined, undefined, "p1", dir);
+    }
+
+    await sync.cleanupAllDirectories(project);
+
+    await expect(fs.access(envPath)).rejects.toThrow();
+    await expect(fs.access(secret)).rejects.toThrow();
+    await fs.access(theirs);
+  });
+
+  it("removing a nested directory spares an older record the parent link may own", async () => {
+    const { sync, storage, project, directory } = setup({});
+    const nested = join(dir, "app");
+    await fs.mkdir(nested);
+    const files = ["parent.pem", ".env"].map((name) => join(nested, name));
+    for (const file of files) {
+      await fs.writeFile(file, "x");
+      await recordManagedFile(file, "x", undefined, undefined, "p1");
+    }
+    project.directories.push({ ...directory, directoryPath: nested });
+    storage.removeDirectoryFromProject.mockImplementation(async () => {
+      project.directories = [directory];
+    });
+
+    await sync.removeDirectoryFromProject("p1", nested);
+
+    await fs.access(files[0]);
+    await expect(fs.access(files[1])).rejects.toThrow();
+  });
+
+  it("unlinking drops a project's claim on a file another project wrote last", async () => {
+    const { sync, project } = setup({});
+    const nested = join(dir, "app");
+    await fs.mkdir(nested);
+    const file = join(nested, ".env");
+    await fs.writeFile(file, "x");
+    await recordManagedFile(file, "x", undefined, undefined, "p1", dir);
+    await recordManagedFile(file, "x", undefined, undefined, "p2", nested);
+
+    await sync.cleanupAllDirectories(project);
+
+    const entries = await readManifest(getManifestPath());
+    expect(entries.find((entry) => entry.path === file)?.projectIds).toEqual([
+      "p2",
+    ]);
+  });
+
   it("removing a nested directory keeps the parent link's files inside it", async () => {
     const { sync, project } = setup({});
     const nested = join(dir, "app");

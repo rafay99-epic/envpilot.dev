@@ -111,6 +111,14 @@ export class CloakService {
     );
   }
 
+  limitReveal(filePaths: string[]): void {
+    const allowed = new Set(filePaths.map(pathKey));
+    const kept = [...this.revealed].filter((key) => allowed.has(key));
+    if (kept.length === this.revealed.size) return;
+    this.revealed = new Set(kept);
+    this.refresh();
+  }
+
   dispose(): void {
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     if (this.revealTimer) clearTimeout(this.revealTimer);

@@ -533,8 +533,27 @@ export class StorageService {
     );
   }
 
-  async setPendingUnlinks(pending: PendingUnlink[]): Promise<void> {
-    await this.context.globalState.update(PENDING_UNLINKS_KEY, pending);
+  async addPendingUnlink(unlink: PendingUnlink): Promise<void> {
+    await this.enqueueWrite(async () => {
+      await this.context.globalState.update(PENDING_UNLINKS_KEY, [
+        ...this.getPendingUnlinks(),
+        unlink,
+      ]);
+    });
+  }
+
+  async removePendingUnlink(unlink: PendingUnlink): Promise<void> {
+    await this.enqueueWrite(async () => {
+      await this.context.globalState.update(
+        PENDING_UNLINKS_KEY,
+        this.getPendingUnlinks().filter(
+          (other) =>
+            other.projectId !== unlink.projectId ||
+            other.accountId !== unlink.accountId ||
+            other.requestedAt !== unlink.requestedAt
+        )
+      );
+    });
   }
 
   async claimProject(projectId: string, accountId: string): Promise<void> {

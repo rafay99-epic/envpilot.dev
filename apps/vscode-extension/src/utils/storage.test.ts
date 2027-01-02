@@ -158,6 +158,20 @@ describe("StorageService links per account", () => {
   });
 });
 
+describe("StorageService pending unlinks", () => {
+  it("removes only the finished request while another one is added", async () => {
+    const storage = new StorageService(fakeContext());
+    const older = { projectId: "p1", accountId: "u1", requestedAt: 1 };
+    const newer = { ...older, requestedAt: 2 };
+    await storage.addPendingUnlink(older);
+    await Promise.all([
+      storage.removePendingUnlink(older),
+      storage.addPendingUnlink(newer),
+    ]);
+    expect(storage.getPendingUnlinks()).toEqual([newer]);
+  });
+});
+
 describe("StorageService account cache", () => {
   it("drops the cache when another window rewrites the accounts secret", async () => {
     const context = fakeContext();
