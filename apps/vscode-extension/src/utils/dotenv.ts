@@ -21,8 +21,9 @@ export function formatEnvValue(value: string, expandsDollar = false): string {
   if (!/["\\]/.test(value)) {
     return `"${text.replace(/\n/g, "\\n").replace(/\r/g, "\\r")}"`;
   }
-  if (!value.includes("'")) return `'${text}'`;
-  if (!value.includes("`")) return `\`${text}\``;
+  const hasOurComment = /^# Envpilot - /m.test(value);
+  if (!hasOurComment && !value.includes("'")) return `'${text}'`;
+  if (!hasOurComment && !value.includes("`")) return `\`${text}\``;
   const escaped = text
     .replace(/\\/g, "\\\\")
     .replace(/"/g, '\\"')

@@ -383,7 +383,7 @@ async function removeIfUnchanged(
   }
   if (hashContent(content) !== entry.sha256) return "spared";
 
-  const { local } = splitLocal(content);
+  const local = entry.fromServer ? null : splitLocal(content).local;
   const tmpPath = tempPathFor(entry.path);
   try {
     await fs.chmod(entry.path, 0o600);

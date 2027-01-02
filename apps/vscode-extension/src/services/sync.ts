@@ -256,6 +256,7 @@ export class SyncService {
     if (this.metadataSubIds.length > 0) return;
 
     const linkedProjects = await this.storage.getLinkedProjectsV2();
+    if (!this.isWatching) return;
 
     for (const project of linkedProjects) {
       for (const directory of project.directories) {

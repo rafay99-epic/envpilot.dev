@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { parseEnv } from "node:util";
 
 import { expandsDollarSigns, formatEnvValue, toComment } from "./dotenv";
+import { splitLocal, wrapLocal } from "./managedFiles";
 
 describe("formatEnvValue", () => {
   it.each([
@@ -22,6 +23,14 @@ describe("formatEnvValue", () => {
   ])("round-trips %j", (value) => {
     expect(parseEnv(`K=${formatEnvValue(value)}\n`).K).toBe(value);
   });
+
+  it.each(['"', "\\", `"'`])(
+    "never writes a value's own copy of our section comments as a line (%j)",
+    (quote) => {
+      const value = `a${quote}\n${wrapLocal("SECRET=token")}`;
+      expect(splitLocal(`K=${formatEnvValue(value)}\n`).local).toBeNull();
+    }
+  );
 
   it("escapes dollar signs only for tools that expand them", () => {
     expect(formatEnvValue("pa$word")).toBe('"pa$word"');

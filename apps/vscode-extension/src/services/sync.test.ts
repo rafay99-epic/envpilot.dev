@@ -618,6 +618,16 @@ describe("SyncService", () => {
       expect(listeners).toHaveLength(1);
     });
 
+    it("a refresh that was already waiting does not outlive a pause", async () => {
+      const { sync } = setup({});
+      const listeners = watch(sync);
+      sync.startPeriodicSync();
+      const refresh = sync.refreshSubscriptions();
+      sync.pause();
+      await refresh;
+      expect(listeners).toHaveLength(0);
+    });
+
     it("watches only directories inside the open folders", async () => {
       const { sync } = setup({});
       const listeners = watch(sync);

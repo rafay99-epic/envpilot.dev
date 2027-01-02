@@ -433,6 +433,18 @@ describe("releaseProjectFiles", () => {
     }
   });
 
+  it("deletes a downloaded secret file whole, even if it holds our section comments", async () => {
+    const file = path.join(dir, "key.pem");
+    const content = `x\n${wrapLocal("SECRET=token")}`;
+    await fs.writeFile(file, content);
+    await recordManagedFile(file, content, manifest, {
+      projectId: "proj-a",
+      fromServer: true,
+    });
+    await releaseProjectFiles("proj-a", () => true, undefined, manifest);
+    await expect(fs.access(file)).rejects.toThrow();
+  });
+
   it("migrates the single-owner shape written by earlier builds", async () => {
     const file = path.join(dir, "old.pem");
     await fs.writeFile(
