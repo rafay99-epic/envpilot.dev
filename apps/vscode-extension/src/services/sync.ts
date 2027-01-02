@@ -189,9 +189,11 @@ function isHeldBy(
   if (isEnvFileOf(other, entry.path)) return true;
   if (isEnvFileOf(released, entry.path)) return false;
   if (pathsEqual(other.directoryPath, released.directoryPath)) {
-    return released.environments.every((environment) =>
-      other.environments.includes(environment)
-    );
+    const isUsed = (environment: string) =>
+      other.environments.includes(environment);
+    return entry.environments
+      ? entry.environments.some(isUsed)
+      : released.environments.every(isUsed);
   }
   return (
     !entry.root && isPathInside(entry.path, toPlatformPath(other.directoryPath))
@@ -489,7 +491,8 @@ export class SyncService {
               undefined,
               "strict-readonly",
               projectId,
-              root
+              root,
+              file.environments
             );
 
             this.clipboardGuard?.protectFile(

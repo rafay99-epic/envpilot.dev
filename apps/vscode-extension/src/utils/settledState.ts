@@ -2,35 +2,63 @@ import type { ExtensionContext, Memento } from "vscode";
 
 const SETTLE_MS = 3000;
 
+interface Written {
+  value: unknown;
+  at: number;
+  replaced: Set<string | undefined>;
+}
+
 export class SettledState {
-  private recent = new Map<string, { value: unknown; at: number }>();
+  private recent = new Map<string, Written>();
 
   constructor(private memento: Memento) {}
 
   get<T>(key: string): T | undefined {
-    const written = this.recent.get(key);
-    return written && this.isFresh(written.at)
-      ? (structuredClone(written.value) as T)
-      : this.memento.get<T>(key);
-  }
-
-  async update(key: string, value: unknown): Promise<void> {
-    this.recent.set(key, {
-      value: structuredClone(value),
-      at: performance.now(),
-    });
-    await Promise.all(
-      [...this.recent].map(([name, written]) => {
-        if (this.isFresh(written.at)) {
-          return this.memento.update(name, written.value);
-        }
-        this.recent.delete(name);
-      })
+    const hidden = this.hiddenWrite(key);
+    return structuredClone(
+      hidden ? (hidden.value as T) : this.memento.get<T>(key)
     );
   }
 
-  private isFresh(at: number): boolean {
-    return performance.now() - at < SETTLE_MS;
+  async update(key: string, value: unknown): Promise<void> {
+    const replaced = new Set(this.freshWrite(key)?.replaced);
+    replaced.add(JSON.stringify(this.get(key)));
+    replaced.add(JSON.stringify(this.memento.get(key)));
+    replaced.delete(JSON.stringify(value));
+    const written = {
+      value: structuredClone(value),
+      at: Infinity,
+      replaced,
+    };
+    this.recent.set(key, written);
+    try {
+      await this.save(key);
+      if (this.hiddenWrite(key)) await this.save(key);
+    } finally {
+      written.at = performance.now();
+    }
+  }
+
+  private async save(key: string): Promise<void> {
+    await Promise.all(
+      [...this.recent]
+        .filter(([name]) => name === key || this.hiddenWrite(name))
+        .map(([name, { value }]) => this.memento.update(name, value))
+    );
+  }
+
+  private hiddenWrite(key: string): Written | undefined {
+    const written = this.freshWrite(key);
+    return written?.replaced.has(JSON.stringify(this.memento.get(key)))
+      ? written
+      : undefined;
+  }
+
+  private freshWrite(key: string): Written | undefined {
+    const written = this.recent.get(key);
+    return written && performance.now() - written.at < SETTLE_MS
+      ? written
+      : undefined;
   }
 }
 

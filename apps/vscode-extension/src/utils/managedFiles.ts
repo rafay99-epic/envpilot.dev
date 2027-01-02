@@ -11,6 +11,7 @@ export interface ManagedFileEntry {
   mode?: "strict-readonly" | "readonly-with-request" | "writable";
   projectIds?: string[];
   root?: string;
+  environments?: string[];
   lastWriter?: string;
   removalPending?: boolean;
 }
@@ -90,6 +91,7 @@ export async function readManifest(
         e.projectIds = [legacy];
       }
       if (typeof e.lastWriter !== "string") delete e.lastWriter;
+      if (!Array.isArray(e.environments)) delete e.environments;
       delete (e as { projectId?: unknown }).projectId;
       if (
         !Array.isArray(e.projectIds) ||
@@ -246,7 +248,8 @@ export async function recordManagedFile(
   manifestPath: string = getManifestPath(),
   mode?: ManagedFileEntry["mode"],
   projectId?: string,
-  root?: string
+  root?: string,
+  environments?: string[]
 ): Promise<void> {
   try {
     await withManifestLock(manifestPath, async () => {
@@ -264,6 +267,7 @@ export async function recordManagedFile(
         ...(owners.size > 0 ? { projectIds: [...owners] } : {}),
         ...(projectId ? { lastWriter: projectId } : {}),
         ...(root ? { root } : {}),
+        ...(environments ? { environments } : {}),
       });
       await writeManifest(manifestPath, next);
     });

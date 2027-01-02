@@ -343,6 +343,36 @@ describe("SyncService", () => {
     await fs.access(theirs);
   });
 
+  it("keeps only the secret files that the other account's environments use", async () => {
+    const row = (id: string, environments: string[]) =>
+      ({
+        _id: id,
+        path: `${id}.pem`,
+        mode: "0600",
+        environments,
+      }) as SecretFileRow;
+    const { sync, project, directory, others, signedIn } = setup({
+      listSecretFiles: async () => [
+        row("shared", ["development", "production"]),
+        row("mine", ["production"]),
+      ],
+    });
+    others.push({
+      ...project,
+      accountId: "u2",
+      directories: [{ ...directory }],
+    });
+    signedIn.push("u2");
+    directory.environments = ["production", "development"];
+    await sync.syncDirectory(project, directory);
+    await fs.access(join(dir, "mine.pem"));
+
+    await sync.cleanupAllDirectories(project);
+
+    await fs.access(join(dir, "shared.pem"));
+    await expect(fs.access(join(dir, "mine.pem"))).rejects.toThrow();
+  });
+
   it("removing a nested directory spares an older record the parent link may own", async () => {
     const { sync, storage, project, directory } = setup({});
     const nested = join(dir, "app");
