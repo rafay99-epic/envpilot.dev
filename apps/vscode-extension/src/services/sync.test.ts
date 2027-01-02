@@ -662,6 +662,31 @@ describe("SyncService", () => {
     );
   });
 
+  it.each([
+    ["another project", { projectId: "p2" }],
+    ["another linked folder", { projectId: "p1", root: "/elsewhere" }],
+  ])("does not replace a secret file that %s synced", async (_, owner) => {
+    const { sync, project, directory } = setup({
+      listSecretFiles: async () => [
+        {
+          _id: "key",
+          path: "key.pem",
+          mode: "0600",
+          environments: ["development"],
+        } as SecretFileRow,
+      ],
+    });
+    const file = join(dir, "key.pem");
+    await fs.writeFile(file, "theirs");
+    await recordManagedFile(file, "theirs", undefined, {
+      root: dir,
+      fromServer: true,
+      ...owner,
+    });
+    await sync.syncDirectory(project, directory);
+    expect(await fs.readFile(file, "utf-8")).toBe("theirs");
+  });
+
   it("skip leaves the directory unlinked and the file untouched", async () => {
     const { sync, storage, envPath } = setup({});
     await fs.writeFile(envPath, "MINE=1\n");

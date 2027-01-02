@@ -85,6 +85,9 @@ export class AuthService {
       );
     } else {
       output.warn("signIn.browser_open_failed");
+      await vscode.env.clipboard
+        .writeText(device.verification_uri_complete)
+        .then(undefined, () => undefined);
       void vscode.window
         .showWarningMessage(
           `Envpilot: open ${device.verification_uri_complete} and enter code "${device.user_code}" to sign in. The URL has been copied to your clipboard.`,

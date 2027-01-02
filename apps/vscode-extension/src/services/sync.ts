@@ -562,6 +562,8 @@ export class SyncService {
             );
             return (
               entry?.root !== undefined &&
+              pathsEqual(entry.root, root) &&
+              entry.lastWriter === projectId &&
               entry.sha256 === hashContent(await fs.readFile(absolutePath))
             );
           },
