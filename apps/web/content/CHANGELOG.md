@@ -29,6 +29,7 @@ Switching accounts in the VS Code extension used to unlink the other account's p
 - **Unlinking a parent folder leaves a nested project's files in place.**
 - **Signing out removes that account's synced files.** They come back when you sign in again.
 - **A revoked file that cannot be deleted is named.** The extension used to report it as removed. It now keeps trying.
+- **A newly linked folder always gets its first sync.** Sometimes the extension said it was linked but wrote no file.
 
 <!-- entry -->
 ---
