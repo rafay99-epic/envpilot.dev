@@ -71,6 +71,7 @@ import {
 import type { AuthSession, Project } from "./types";
 import type { ReleaseResult } from "./utils/managedFiles";
 import * as output from "./utils/outputChannel";
+import { globalStateOf } from "./utils/settledState";
 
 function wrapCommand<A extends unknown[]>(
   fn: (...a: A) => Promise<unknown>
@@ -602,12 +603,12 @@ export async function activate(context: vscode.ExtensionContext) {
         .then((installed) => {
           if (
             installed > 0 &&
-            !context.globalState.get<boolean>("envpilot.commitGuardNotified")
+            !globalStateOf(context).get<boolean>("envpilot.commitGuardNotified")
           ) {
             void vscode.window.showInformationMessage(
               "Envpilot: .env commit guard is active. A pre-commit hook has been installed to protect your secrets."
             );
-            void context.globalState.update(
+            void globalStateOf(context).update(
               "envpilot.commitGuardNotified",
               true
             );
@@ -1565,12 +1566,12 @@ async function maybeShowUnsyncNotice(
   context: vscode.ExtensionContext
 ): Promise<void> {
   try {
-    if (context.globalState.get<boolean>(UNSYNC_NOTICE_KEY)) return;
+    if (globalStateOf(context).get<boolean>(UNSYNC_NOTICE_KEY)) return;
     const armed = storageService
       .getLinkedProjectsMetadataV2()
       .some((project) => project.autoUnsyncOnClose !== false);
     if (!armed) return;
-    await context.globalState.update(UNSYNC_NOTICE_KEY, true);
+    await globalStateOf(context).update(UNSYNC_NOTICE_KEY, true);
     vscode.window.showInformationMessage(
       "Envpilot: Unsync on close is active. Synced .env files are removed when VS Code closes and restored on the next sync. Hand-edited files are never touched. Configure this per project in Project Settings on the web."
     );

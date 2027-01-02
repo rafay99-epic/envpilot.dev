@@ -7,6 +7,7 @@ import type {
   LinkedDirectory,
 } from "../types";
 import { normalizePath } from "./paths";
+import { globalStateOf } from "./settledState";
 
 const AUTH_SESSION_KEY = "envpilot.authSession";
 const AUTH_ACCOUNTS_KEY = "envpilot.authAccounts";
@@ -86,13 +87,13 @@ export class StorageService {
     }
 
     const currentVersion =
-      this.context.globalState.get<number>(STORAGE_VERSION_KEY) || 1;
+      globalStateOf(this.context).get<number>(STORAGE_VERSION_KEY) || 1;
 
     if (currentVersion < CURRENT_STORAGE_VERSION) {
       if (currentVersion === 1) {
         await this.migrateV1ToV2();
       }
-      await this.context.globalState.update(
+      await globalStateOf(this.context).update(
         STORAGE_VERSION_KEY,
         CURRENT_STORAGE_VERSION
       );
@@ -146,7 +147,10 @@ export class StorageService {
       }
     }
 
-    await this.context.globalState.update(LINKED_PROJECTS_V2_KEY, newProjects);
+    await globalStateOf(this.context).update(
+      LINKED_PROJECTS_V2_KEY,
+      newProjects
+    );
   }
 
   private async loadAccounts(): Promise<AuthAccountsBlob> {
@@ -341,17 +345,16 @@ export class StorageService {
   }
 
   getLinkedProjectsMetadata(): LinkedProjectMetadata[] {
-    const projects =
-      this.context.globalState.get<LinkedProjectMetadata[]>(
-        LINKED_PROJECTS_KEY
-      );
+    const projects = globalStateOf(this.context).get<LinkedProjectMetadata[]>(
+      LINKED_PROJECTS_KEY
+    );
     return projects || [];
   }
 
   async setLinkedProjectsMetadata(
     projects: LinkedProjectMetadata[]
   ): Promise<void> {
-    await this.context.globalState.update(LINKED_PROJECTS_KEY, projects);
+    await globalStateOf(this.context).update(LINKED_PROJECTS_KEY, projects);
   }
 
   async getAccessToken(
@@ -481,7 +484,7 @@ export class StorageService {
 
   getLinkedProjectsMetadataV2(): LinkedProjectInfo[] {
     return (
-      this.context.globalState.get<LinkedProjectInfo[]>(
+      globalStateOf(this.context).get<LinkedProjectInfo[]>(
         LINKED_PROJECTS_V2_KEY
       ) || []
     );
@@ -490,7 +493,7 @@ export class StorageService {
   async setLinkedProjectsMetadataV2(
     projects: LinkedProjectInfo[]
   ): Promise<void> {
-    await this.context.globalState.update(LINKED_PROJECTS_V2_KEY, projects);
+    await globalStateOf(this.context).update(LINKED_PROJECTS_V2_KEY, projects);
   }
 
   private async updateProject(
@@ -529,13 +532,14 @@ export class StorageService {
 
   getPendingUnlinks(): PendingUnlink[] {
     return (
-      this.context.globalState.get<PendingUnlink[]>(PENDING_UNLINKS_KEY) ?? []
+      globalStateOf(this.context).get<PendingUnlink[]>(PENDING_UNLINKS_KEY) ??
+      []
     );
   }
 
   async addPendingUnlink(unlink: PendingUnlink): Promise<void> {
     await this.enqueueWrite(async () => {
-      await this.context.globalState.update(PENDING_UNLINKS_KEY, [
+      await globalStateOf(this.context).update(PENDING_UNLINKS_KEY, [
         ...this.getPendingUnlinks(),
         unlink,
       ]);
@@ -544,7 +548,7 @@ export class StorageService {
 
   async removePendingUnlink(unlink: PendingUnlink): Promise<void> {
     await this.enqueueWrite(async () => {
-      await this.context.globalState.update(
+      await globalStateOf(this.context).update(
         PENDING_UNLINKS_KEY,
         this.getPendingUnlinks().filter(
           (other) =>

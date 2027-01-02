@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { getServerUrl } from "../utils/config";
 import * as output from "../utils/outputChannel";
+import { globalStateOf } from "../utils/settledState";
 
 const FETCH_INTERVAL = 60 * 60 * 1000;
 const NOTICE_INTERVAL = 24 * 60 * 60 * 1000;
@@ -56,8 +57,8 @@ export class VersionCheckService {
   private async evaluate(prompt: boolean): Promise<void> {
     try {
       const current = this.context.extension.packageJSON.version as string;
-      const latest = this.context.globalState.get<string>(LATEST_KEY);
-      const min = this.context.globalState.get<string>(MIN_KEY);
+      const latest = globalStateOf(this.context).get<string>(LATEST_KEY);
+      const min = globalStateOf(this.context).get<string>(MIN_KEY);
 
       if (min && compareVersions(current, min) < 0) {
         _outdated = true;
@@ -85,9 +86,9 @@ export class VersionCheckService {
 
       if (latest && compareVersions(current, latest) < 0) {
         const lastNotice =
-          this.context.globalState.get<number>(NOTICE_KEY) ?? 0;
+          globalStateOf(this.context).get<number>(NOTICE_KEY) ?? 0;
         if (Date.now() - lastNotice < NOTICE_INTERVAL) return;
-        await this.context.globalState.update(NOTICE_KEY, Date.now());
+        await globalStateOf(this.context).update(NOTICE_KEY, Date.now());
         await this.promptUpdate(
           `Envpilot v${latest} is available (you have v${current}).`,
           false
@@ -101,10 +102,10 @@ export class VersionCheckService {
   }
 
   private async refreshManifest(): Promise<void> {
-    const lastFetch = this.context.globalState.get<number>(FETCH_KEY) ?? 0;
+    const lastFetch = globalStateOf(this.context).get<number>(FETCH_KEY) ?? 0;
     const haveCached =
-      this.context.globalState.get<string>(MIN_KEY) != null ||
-      this.context.globalState.get<string>(LATEST_KEY) != null;
+      globalStateOf(this.context).get<string>(MIN_KEY) != null ||
+      globalStateOf(this.context).get<string>(LATEST_KEY) != null;
     if (haveCached && Date.now() - lastFetch < FETCH_INTERVAL) return;
 
     const serverUrl = getServerUrl();
@@ -113,14 +114,14 @@ export class VersionCheckService {
       timeout: 5000,
     });
 
-    await this.context.globalState.update(FETCH_KEY, Date.now());
+    await globalStateOf(this.context).update(FETCH_KEY, Date.now());
     const latest = response.data?.extension;
     const min = response.data?.minExtension;
     if (typeof latest === "string") {
-      await this.context.globalState.update(LATEST_KEY, latest);
+      await globalStateOf(this.context).update(LATEST_KEY, latest);
     }
     if (typeof min === "string") {
-      await this.context.globalState.update(MIN_KEY, min);
+      await globalStateOf(this.context).update(MIN_KEY, min);
     }
   }
 
